@@ -1,0 +1,1393 @@
+'use strict';
+/* =====================================================================
+   Pollo Awards
+   Views: ?view=play (default, players) | ?view=stage (screen to share in Meet) | ?view=host (control panel)
+   Data: Firebase Realtime Database, or a local demo backend (localStorage + BroadcastChannel) for rehearsals.
+   ===================================================================== */
+
+/* ---------- utils ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const range = n => Array.from({ length: Math.max(0, n) }, (_, i) => i);
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const params = new URLSearchParams(location.search);
+const VIEW = ['stage', 'host'].includes(params.get('view')) ? params.get('view') : 'play';
+const CFG = window.POLLO_CONFIG || {};
+const DEMO = params.has('demo') || !(CFG.firebase && CFG.firebase.apiKey);
+const app = document.getElementById('app');
+
+function uidColor(uid) { let x = 7; for (const c of String(uid)) x = (x * 31 + c.charCodeAt(0)) >>> 0; return `hsl(${x % 360} 85% 62%)`; }
+function initials(name) { return (name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase() || '?'; }
+function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
+function toast(msg, ms = 2800) {
+  let t = $('#toast'); if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); }
+  t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), ms);
+}
+function avatarHTML(uid, size = 48, extraClass = '') {
+  const p = S.players && S.players[uid];
+  const title = esc(p ? p.name : '');
+  if (p && p.avatar) return `<img class="av ${extraClass}" title="${title}" style="width:${size}px;height:${size}px" src="${p.avatar}" alt="">`;
+  return `<span class="av av-txt ${extraClass}" title="${title}" style="width:${size}px;height:${size}px;background:${uidColor(uid)};font-size:${Math.round(size * 0.4)}px">${esc(initials(p && p.name))}</span>`;
+}
+async function fileToDataURL(file, max = 640, q = 0.78) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+    const k = Math.min(1, max / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', q);
+  } finally { URL.revokeObjectURL(url); }
+}
+function download(name, text) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function throttle(fn, ms) { let last = 0, timer = null, lastArgs; return (...a) => { lastArgs = a; const now = Date.now(); if (now - last >= ms) { last = now; fn(...a); } else if (!timer) { timer = setTimeout(() => { timer = null; last = Date.now(); fn(...lastArgs); }, ms - (now - last)); } }; }
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+function logoSVG(size = 40) {
+  return `<svg class="logo" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true">
+  <circle cx="39" cy="17" r="7" fill="#ff5a36"/><circle cx="50" cy="12" r="8.5" fill="#ff5a36"/><circle cx="61" cy="17" r="7" fill="#ff5a36"/>
+  <path d="M16 28h9M75 28h9" stroke="#f5c518" stroke-width="5" stroke-linecap="round"/>
+  <path d="M16 28c0 12 6 18 12 20M84 28c0 12-6 18-12 20" stroke="#f5c518" stroke-width="5" fill="none" stroke-linecap="round"/>
+  <path d="M24 21h52v18c0 16-12 27-26 27S24 55 24 39z" fill="#f5c518"/>
+  <path d="M73 33l15 6-15 6z" fill="#ff8c1a"/><circle cx="61" cy="34" r="4.2" fill="#1a1200"/>
+  <rect x="44" y="65" width="12" height="13" fill="#d9a90e"/><rect x="31" y="78" width="38" height="10" rx="3" fill="#f5c518"/></svg>`;
+}
+function joinURL() { return location.origin + location.pathname + (DEMO ? '?demo=1' : ''); }
+function viewURL(v) { const u = new URL(location.href); u.search = ''; if (v) u.searchParams.set('view', v); if (DEMO) u.searchParams.set('demo', '1'); return u.toString(); }
+
+/* ---------- data layer ---------- */
+const DB = {
+  mode: DEMO ? 'demo' : 'firebase', uid: null, offset: 0, impl: null,
+  now() { return Date.now() + this.offset; },
+  on(p, cb) { return this.impl.on(p, cb); },
+  get(p) { return this.impl.get(p); },
+  set(p, v) { return this.impl.set(p, v); },
+  update(p, o) { return this.impl.update(p, o); },
+  remove(p) { return this.impl.set(p, null); },
+  txn(p, fn) { return this.impl.txn(p, fn); },
+  async init() { this.impl = DEMO ? demoBackend() : await firebaseBackend(); }
+};
+
+async function firebaseBackend() {
+  const v = '10.12.2';
+  await loadScript(`https://www.gstatic.com/firebasejs/${v}/firebase-app-compat.js`);
+  await loadScript(`https://www.gstatic.com/firebasejs/${v}/firebase-auth-compat.js`);
+  await loadScript(`https://www.gstatic.com/firebasejs/${v}/firebase-database-compat.js`);
+  firebase.initializeApp(CFG.firebase);
+  const cred = await firebase.auth().signInAnonymously();
+  DB.uid = cred.user.uid;
+  const root = firebase.database().ref(CFG.showId || 'pollo-awards');
+  firebase.database().ref('.info/serverTimeOffset').on('value', s => { DB.offset = s.val() || 0; });
+  const ref = p => (p ? root.child(p) : root);
+  firebase.database().ref(`${CFG.showId || 'pollo-awards'}/cursors/${DB.uid}`).onDisconnect().remove();
+  return {
+    on(p, cb) { const r = ref(p); const f = s => { try { cb(s.val()); } catch (e) { console.error(e); } }; r.on('value', f); return () => r.off('value', f); },
+    async get(p) { return (await ref(p).get()).val(); },
+    set(p, v) { return ref(p).set(v); },
+    update(p, o) { return ref(p).update(o); },
+    txn(p, fn) { return ref(p).transaction(fn); }
+  };
+}
+
+function demoBackend() {
+  const KEY = 'pollo_demo_db';
+  let uid = sessionStorage.getItem('pollo_uid');
+  if (!uid) { uid = 'u' + newId(); sessionStorage.setItem('pollo_uid', uid); }
+  DB.uid = uid;
+  let tree = {};
+  const load = () => { try { tree = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch { tree = {}; } };
+  load();
+  const bc = new BroadcastChannel('pollo_demo');
+  const listeners = new Set();
+  const split = p => String(p || '').split('/').filter(Boolean);
+  const getAt = p => { let n = tree; for (const k of split(p)) { if (n == null || typeof n !== 'object') return null; n = n[k]; } return n === undefined ? null : n; };
+  const prune = n => { if (n && typeof n === 'object' && !Array.isArray(n)) { for (const k of Object.keys(n)) { if (n[k] && typeof n[k] === 'object') { prune(n[k]); if (!Array.isArray(n[k]) && !Object.keys(n[k]).length) delete n[k]; } else if (n[k] == null) delete n[k]; } } };
+  const setAt = (p, v) => {
+    const ks = split(p); const val = v == null ? null : JSON.parse(JSON.stringify(v));
+    if (!ks.length) { tree = val || {}; prune(tree); return; }
+    let n = tree;
+    for (let i = 0; i < ks.length - 1; i++) { if (n[ks[i]] == null || typeof n[ks[i]] !== 'object') n[ks[i]] = {}; n = n[ks[i]]; }
+    if (val == null) delete n[ks[ks.length - 1]]; else n[ks[ks.length - 1]] = val;
+    prune(tree);
+  };
+  const notify = () => { for (const l of listeners) fire(l); };
+  const fire = l => { const j = JSON.stringify(getAt(l.path)); if (j !== l.last) { l.last = j; try { l.cb(JSON.parse(j)); } catch (e) { console.error(e); } } };
+  // Changes travel through the channel itself; localStorage is only a snapshot for tabs opened later.
+  const persist = debounce(() => { try { localStorage.setItem(KEY, JSON.stringify(tree)); } catch (e) { console.warn('demo storage full', e); } }, 150);
+  const commit = ops => { ops.forEach(([p, v]) => setAt(p, v)); persist(); bc.postMessage(ops); setTimeout(notify, 0); };
+  bc.onmessage = e => { (e.data || []).forEach(([p, v]) => setAt(p, v)); persist(); notify(); };
+  return {
+    on(p, cb) { const l = { path: p, cb, last: undefined }; listeners.add(l); setTimeout(() => fire(l), 0); return () => listeners.delete(l); },
+    async get(p) { const v = getAt(p); return v == null ? null : JSON.parse(JSON.stringify(v)); },
+    async set(p, v) { commit([[p, v]]); },
+    async update(p, o) { commit(Object.entries(o).map(([k, v]) => [(p ? p + '/' : '') + k, v])); },
+    async txn(p, fn) { commit([[p, fn(getAt(p))]]); }
+  };
+}
+
+/* ---------- store ---------- */
+const S = { config: {}, cats: {}, stage: { phase: 'lobby' }, players: {}, votes: {}, guesses: {}, results: {}, hall: {}, respects: {}, appeals: 0, drawings: {}, collab: {}, ink: {}, cursors: {}, reactions: {} };
+const V = {};
+let ready = false;
+const collabListeners = new Set();
+function bump(k) { V[k] = (V[k] || 0) + 1; }
+function sub(path, key, def, opts = {}) {
+  return DB.on(path, v => {
+    S[key] = v == null ? def : v; bump(key);
+    if (opts.after) opts.after(v);
+    if (!opts.silent) scheduleRender();
+  });
+}
+let catSubs = { cat: undefined, un: [] };
+function ensureCatSubs() {
+  const c = S.stage && S.stage.cat || null;
+  if (c === catSubs.cat) return;
+  catSubs.un.forEach(f => f());
+  catSubs = { cat: c, un: [] };
+  S.drawings = {}; S.collab = {}; bump('drawings');
+  if (c) {
+    catSubs.un.push(sub('drawings/' + c, 'drawings', {}));
+    catSubs.un.push(DB.on('collab/' + c, v => { S.collab = v || {}; collabListeners.forEach(f => f()); }));
+  }
+}
+let renderQueued = false;
+function scheduleRender() {
+  if (!ready || renderQueued) return;
+  renderQueued = true;
+  setTimeout(() => { renderQueued = false; try { VIEWS[VIEW].render(); } catch (e) { console.error(e); } }, 16);
+}
+
+/* ---------- domain helpers ---------- */
+const TYPE_LABEL = {
+  classic: 'Nominados y votación',
+  draw: 'En vivo: todos dibujan',
+  guess: 'En vivo: adiviná quién dibujó',
+  collab: 'En vivo: pizarra colaborativa',
+  memoriam: 'In Memoriam',
+  slide: 'Diapositiva libre'
+};
+const TYPE_SHORT = { classic: 'Votación', draw: 'Dibujo', guess: 'Adiviná', collab: 'Pizarra', memoriam: 'Memoriam', slide: 'Diapositiva' };
+function catsSorted() { return Object.entries(S.cats || {}).map(([id, c]) => ({ ...c, id })).sort((a, b) => (a.order || 0) - (b.order || 0)); }
+function getCat(id) { return id && S.cats && S.cats[id] ? { ...S.cats[id], id } : null; }
+function curCat() { return getCat(S.stage && S.stage.cat); }
+function nomineesOf(cat) { return Object.entries((cat && cat.nominees) || {}).map(([id, n]) => ({ ...n, id })).sort((a, b) => (a.order || 0) - (b.order || 0)); }
+function playerName(uid) { return (S.players && S.players[uid] && S.players[uid].name) || 'Alguien'; }
+function drawingsList(dr) {
+  return Object.entries(dr || {}).map(([uid, d]) => ({ id: uid, uid, img: d.img, t: d.t || 0, name: playerName(uid) }))
+    .sort((a, b) => a.t - b.t).map((d, i) => ({ ...d, n: i + 1 }));
+}
+function candidates(cat, dr = S.drawings) { return cat.type === 'draw' ? drawingsList(dr) : nomineesOf(cat); }
+function isOnline(uid) { const p = S.players && S.players[uid]; return !!(p && p.seen && DB.now() - p.seen < 60000); }
+function onlineUids() { return Object.keys(S.players || {}).filter(isOnline); }
+function revealCount(cat) { return cat.type === 'draw' ? 3 : Math.max(1, Math.min(3, nomineesOf(cat).length)); }
+
+function catSteps(cat) {
+  const s = (phase, idx = 0) => ({ cat: cat.id, phase, idx });
+  const n = nomineesOf(cat).length;
+  switch (cat.type) {
+    case 'classic': return [s('intro'), ...range(n).map(i => s('nominee', i)), s('summary'), s('voting'), s('closed'), ...range(revealCount(cat)).map(i => s('reveal', i + 1))];
+    case 'draw': return [s('intro'), s('drawing'), s('gallery'), s('voting'), s('closed'), s('reveal', 1), s('reveal', 2), s('reveal', 3)];
+    case 'guess': {
+      const m = S.stage && S.stage.cat === cat.id ? Object.keys(S.drawings || {}).length : 0;
+      return [s('intro'), s('drawing'), s('guessing'), ...range(m).map(i => s('guessReveal', i)), s('guessScores')];
+    }
+    case 'collab': return [s('intro'), s('collab'), s('collabDone')];
+    case 'memoriam': return [s('intro'), ...range(n).map(i => s('memoriam', i))];
+    default: return [s('slide')];
+  }
+}
+function allSteps() {
+  const g = phase => ({ cat: null, phase, idx: 0 });
+  return [g('lobby'), ...catsSorted().flatMap(catSteps), g('oracle'), g('hall'), g('end')];
+}
+function sameStep(a, b) { return (a.cat || null) === (b.cat || null) && a.phase === b.phase && (a.idx || 0) === (b.idx || 0); }
+function stepLabel(st) {
+  const cat = getCat(st.cat);
+  switch (st.phase) {
+    case 'lobby': return 'Sala de espera';
+    case 'oracle': return 'Tabla del Oráculo';
+    case 'hall': return 'Salón de la Fama';
+    case 'end': return 'Cierre';
+    case 'intro': return 'Presentar categoría';
+    case 'nominee': { const n = nomineesOf(cat)[st.idx]; return `Nominado ${st.idx + 1}: ${n ? n.name : ''}`; }
+    case 'summary': return 'Resumen de nominados';
+    case 'voting': return 'Abrir votación';
+    case 'closed': return 'Cerrar votación y abrir el sobre';
+    case 'reveal': { const R = revealCount(cat); const place = R - st.idx + 1; return place <= 1 ? 'Revelar GANADOR' : `Revelar ${place}° lugar`; }
+    case 'drawing': return 'A dibujar (arranca el tiempo)';
+    case 'gallery': return 'Galería de dibujos';
+    case 'guessing': return 'Adivinar autores';
+    case 'guessReveal': return `Revelar autor del dibujo ${st.idx + 1}`;
+    case 'guessScores': return 'Mejor camuflaje y detectives';
+    case 'collab': return 'Pizarra abierta (arranca el tiempo)';
+    case 'collabDone': return 'Mostrar la obra final';
+    case 'memoriam': { const n = nomineesOf(cat)[st.idx]; return `En memoria de: ${n ? n.name : ''}`; }
+    case 'slide': return 'Mostrar diapositiva';
+  }
+  return st.phase;
+}
+function isFinalReveal(st) {
+  const cat = getCat(st.cat); if (!cat || st.phase !== 'reveal') return false;
+  return st.idx >= revealCount(cat);
+}
+
+async function computeResults(catId) {
+  const cat = getCat(catId); if (!cat) return null;
+  const dr = cat.type === 'draw' ? (await DB.get('drawings/' + catId)) : null;
+  const cands = candidates(cat, dr);
+  const votes = (await DB.get('votes/' + catId)) || {};
+  const counts = Object.fromEntries(cands.map(c => [c.id, 0]));
+  Object.values(votes).forEach(v => { if (v && v.pick && v.pick in counts) counts[v.pick]++; });
+  const ranking = cands.map(c => ({ id: c.id, name: c.name, votes: counts[c.id] })).sort((a, b) => b.votes - a.votes);
+  const groups = [];
+  ranking.forEach(r => { const g = groups[groups.length - 1]; if (g && g.votes === r.votes) g.ids.push(r.id); else groups.push({ votes: r.votes, ids: [r.id] }); });
+  const res = { ranking, groups: groups.slice(0, 3), winners: groups.length ? groups[0].ids : [], total: Object.values(votes).filter(v => v && v.pick).length, at: DB.now(), kind: 'vote' };
+  await DB.set('results/' + catId, res);
+  return res;
+}
+async function computeGuessResults(catId) {
+  const dr = (await DB.get('drawings/' + catId)) || {};
+  const gs = (await DB.get('guesses/' + catId)) || {};
+  const owners = Object.keys(dr);
+  const correct = Object.fromEntries(owners.map(o => [o, 0]));
+  Object.entries(gs).forEach(([g, m]) => Object.entries(m || {}).forEach(([o, ans]) => { if (o !== g && ans === o && o in correct) correct[o]++; }));
+  const ranking = owners.map(o => ({ id: o, name: playerName(o), votes: correct[o] })).sort((a, b) => a.votes - b.votes);
+  const min = ranking.length ? ranking[0].votes : 0;
+  const winners = ranking.filter(r => r.votes === min).map(r => r.id);
+  const res = { ranking, winners, groups: [{ votes: min, ids: winners }], total: Object.keys(gs).length, at: DB.now(), kind: 'guess' };
+  await DB.set('results/' + catId, res);
+  return res;
+}
+async function writeHallFor(catId) {
+  const cat = getCat(catId); if (!cat) return;
+  const res = await DB.get('results/' + catId); if (!res) return;
+  const year = S.config.year || new Date().getFullYear();
+  const cands = (cat.type === 'draw' || cat.type === 'guess') ? drawingsList(await DB.get('drawings/' + catId)) : nomineesOf(cat);
+  const win = cands.filter(c => (res.winners || []).includes(c.id));
+  await DB.set(`hall/${year}/${catId}`, {
+    title: cat.title || 'Sin título', nominees: cands.map(c => c.name), winner: win.map(w => w.name).join(' y ') || 'Nadie',
+    img: win.length === 1 ? (win[0].img || '') : '', order: cat.order || 0, live: true
+  });
+}
+function oracleScores() {
+  const sc = {};
+  for (const [cid, res] of Object.entries(S.results || {})) {
+    if (!res || res.kind === 'guess' || !S.cats[cid]) continue;
+    for (const [u, v] of Object.entries((S.votes && S.votes[cid]) || {})) if (v && v.predict && (res.winners || []).includes(v.predict)) sc[u] = (sc[u] || 0) + 1;
+  }
+  return sc;
+}
+function detectiveScores(onlyCat) {
+  const sc = {};
+  for (const [cid, m] of Object.entries(S.guesses || {})) {
+    if (onlyCat && cid !== onlyCat) continue;
+    for (const [g, ans] of Object.entries(m || {})) for (const [o, a] of Object.entries(ans || {})) if (o !== g && a === o) sc[g] = (sc[g] || 0) + 1;
+  }
+  return sc;
+}
+
+/* ---------- host actions ---------- */
+async function goTo(step) {
+  const st = { cat: step.cat || null, phase: step.phase, idx: step.idx || 0, t: DB.now(), endsAt: null };
+  const cat = getCat(st.cat);
+  if (st.phase === 'drawing' || st.phase === 'collab') st.endsAt = DB.now() + ((cat && cat.seconds) || 90) * 1000;
+  if (cat && cat.type !== 'guess' && (st.phase === 'closed' || (st.phase === 'reveal' && !S.results[cat.id]))) await computeResults(cat.id);
+  if (cat && st.phase === 'guessScores') await computeGuessResults(cat.id);
+  await DB.set('stage', st);
+  if (cat && ((st.phase === 'reveal' && isFinalReveal(st)) || st.phase === 'guessScores')) await writeHallFor(cat.id);
+}
+function stepNav(delta) {
+  const list = allSteps();
+  let i = list.findIndex(s => sameStep(s, S.stage || {}));
+  if (i < 0) i = 0; else i = Math.min(list.length - 1, Math.max(0, i + delta));
+  return goTo(list[i]);
+}
+
+/* ---------- drawing pad ---------- */
+const PALETTE = ['#1b1b1f', '#ffffff', '#e63946', '#ff8c1a', '#f5c518', '#2ec27e', '#3a86ff', '#8338ec', '#ff5fa2', '#8d5524'];
+function drawStroke(ctx, s, W, H, alpha = 1) {
+  const p = s.p || []; if (p.length < 2) return;
+  ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = s.c || '#000'; ctx.lineWidth = Math.max(1, (s.w || 8) / 1000 * W);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath();
+  const X = i => p[i] / 1000 * W, Y = i => p[i + 1] / 1000 * H;
+  ctx.moveTo(X(0), Y(0));
+  if (p.length === 2) ctx.lineTo(X(0) + 0.1, Y(0));
+  for (let i = 2; i < p.length - 2; i += 2) ctx.quadraticCurveTo(X(i), Y(i), (X(i) + X(i + 2)) / 2, (Y(i) + Y(i + 2)) / 2);
+  if (p.length >= 4) ctx.lineTo(X(p.length - 2), Y(p.length - 2));
+  ctx.stroke(); ctx.restore();
+}
+function strokeAlpha(s, now) { if (!s.e) return 1; return Math.max(0, 1 - (now - s.e) / 3500); }
+
+class Pad {
+  constructor(canvas, opts = {}) {
+    this.cv = canvas; this.ctx = canvas.getContext('2d');
+    this.o = Object.assign({ bg: '#ffffff', color: '#1b1b1f', size: 14, synced: false, fade: false }, opts);
+    this.local = []; this.remote = {}; this.pending = {}; this.cur = null; this.eraser = false; this.bgImg = null;
+    this.resize(); this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(canvas);
+    this.bind();
+  }
+  destroy() { this.ro.disconnect(); this.dead = true; }
+  resize() {
+    const r = this.cv.getBoundingClientRect(); const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+    if (w !== this.cv.width || h !== this.cv.height) { this.cv.width = w; this.cv.height = h; this.render(); }
+  }
+  pt(e) { const r = this.cv.getBoundingClientRect(); const cl = v => Math.min(1, Math.max(0, v)); return [Math.round(cl((e.clientX - r.left) / r.width) * 1000), Math.round(cl((e.clientY - r.top) / r.height) * 1000)]; }
+  bind() {
+    const cv = this.cv; cv.style.touchAction = 'none';
+    cv.addEventListener('pointerdown', e => {
+      if (e.button > 0) return;
+      cv.setPointerCapture(e.pointerId);
+      const [x, y] = this.pt(e);
+      this.cur = { id: newId(), c: this.eraser ? (this.o.bg || '#000') : this.o.color, w: this.eraser ? this.o.size * 2.5 : this.o.size, p: [x, y] };
+      this.o.onStart && this.o.onStart(this.cur); this.render(); e.preventDefault();
+    });
+    cv.addEventListener('pointermove', e => {
+      const [x, y] = this.pt(e);
+      this.o.onMove && this.o.onMove(x, y);
+      if (!this.cur) return;
+      const p = this.cur.p; const dx = x - p[p.length - 2], dy = y - p[p.length - 1];
+      if (dx * dx + dy * dy < 9) return;
+      p.push(x, y); this.o.onUpdate && this.o.onUpdate(this.cur); this.render();
+    });
+    const end = () => {
+      if (!this.cur) return; const s = this.cur; this.cur = null;
+      if (s.p.length === 2) s.p.push(s.p[0] + 1, s.p[1]);
+      if (this.o.synced) this.pending[s.id] = s; else this.local.push(s);
+      this.o.onEnd && this.o.onEnd(s); this.render();
+    };
+    cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+  }
+  setRemote(map) { this.remote = map || {}; for (const id of Object.keys(this.pending)) if (this.remote[id] && this.remote[id].e) delete this.pending[id]; this.render(); }
+  drawAll(ctx, W, H, now) {
+    if (this.o.bg) { ctx.fillStyle = this.o.bg; ctx.fillRect(0, 0, W, H); } else ctx.clearRect(0, 0, W, H);
+    if (this.bgImg) ctx.drawImage(this.bgImg, 0, 0, W, H);
+    const rem = Object.entries(this.remote).map(([id, s]) => ({ ...s, id })).sort((a, b) => (a.t || 0) - (b.t || 0));
+    for (const s of rem) { if (this.cur && s.id === this.cur.id) continue; const a = this.o.fade ? strokeAlpha(s, now) : 1; if (a > 0) drawStroke(ctx, s, W, H, a); }
+    for (const s of Object.values(this.pending)) if (!this.remote[s.id] || !this.remote[s.id].e) drawStroke(ctx, s, W, H);
+    for (const s of this.local) drawStroke(ctx, s, W, H);
+    if (this.cur) drawStroke(ctx, this.cur, W, H);
+  }
+  render() { if (!this.dead) this.drawAll(this.ctx, this.cv.width, this.cv.height, DB.now()); }
+  undo() { if (this.o.synced) { this.o.onUndo && this.o.onUndo(); } else { this.local.pop(); this.render(); } }
+  clear() { if (this.o.synced) { this.o.onClear && this.o.onClear(); } else { this.local = []; this.bgImg = null; this.render(); } }
+  isEmpty() { return !this.local.length && !this.bgImg; }
+  toDataURL(w, h, type = 'image/jpeg', q = 0.82) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    this.drawAll(c.getContext('2d'), w, h, DB.now()); return c.toDataURL(type, q);
+  }
+}
+function padToolbar(pad, opts = {}) {
+  const el = document.createElement('div'); el.className = 'toolbar';
+  const sizes = [6, 14, 30];
+  el.innerHTML = (opts.colors || PALETTE).map(c => `<button class="sw" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('')
+    + sizes.map(s => `<button class="sz" data-s="${s}" title="Grosor"><i style="width:${5 + s / 2.4}px;height:${5 + s / 2.4}px"></i></button>`).join('')
+    + (opts.eraser === false ? '' : '<button class="btn small" data-t="eraser">Borrador</button>')
+    + '<button class="btn small" data-t="undo">Deshacer</button>'
+    + (opts.clear === false ? '' : `<button class="btn small" data-t="clear">${opts.clearLabel || 'Limpiar'}</button>`);
+  const sync = () => {
+    $$('.sw', el).forEach(b => b.classList.toggle('on', !pad.eraser && b.dataset.c === pad.o.color));
+    $$('.sz', el).forEach(b => b.classList.toggle('on', +b.dataset.s === pad.o.size));
+    const er = $('[data-t=eraser]', el); if (er) er.classList.toggle('gold', pad.eraser);
+  };
+  el.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.c) { pad.o.color = b.dataset.c; pad.eraser = false; }
+    else if (b.dataset.s) pad.o.size = +b.dataset.s;
+    else if (b.dataset.t === 'eraser') pad.eraser = !pad.eraser;
+    else if (b.dataset.t === 'undo') pad.undo();
+    else if (b.dataset.t === 'clear') pad.clear();
+    sync();
+  });
+  sync(); return el;
+}
+// Strokes that live in the database (doodles over the shared screen, collaborative board)
+function syncedPad(canvas, path, extra = {}) {
+  const mine = [];
+  const write = (s, done) => DB.set(`${path}/${s.id}`, { c: s.c, w: s.w, p: s.p, u: DB.uid, t: s.t || (s.t = DB.now()), e: done ? DB.now() : 0 });
+  const live = throttle(s => { if (!s.e) write(s, false); }, 90);
+  const cursor = throttle((x, y) => DB.set('cursors/' + DB.uid, { x, y, k: extra.cursorKind || 'd', t: DB.now() }), 80);
+  const pad = new Pad(canvas, Object.assign({
+    synced: true,
+    onStart: s => { s.t = DB.now(); write(s, false); },
+    onUpdate: s => live(s),
+    onEnd: s => { s.e = 1; mine.push(s.id); write(s, true); },
+    onMove: (x, y) => cursor(x, y),
+    onUndo: () => { const id = mine.pop(); if (id) DB.remove(`${path}/${id}`); },
+    onClear: () => { const o = {}; mine.splice(0).forEach(id => { o[id] = null; }); if (Object.keys(o).length) DB.update(path, o); }
+  }, extra));
+  return pad;
+}
+
+/* ---------- sound (stage only) ---------- */
+const SFX = {
+  ctx: null, on: false,
+  enable() { this.ctx = this.ctx || new (window.AudioContext || window.webkitAudioContext)(); this.ctx.resume(); this.on = true; },
+  tone(freq, start, dur, type = 'triangle', vol = 0.2) {
+    const c = this.ctx, o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, start); g.gain.exponentialRampToValueAtTime(vol, start + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+    o.connect(g).connect(c.destination); o.start(start); o.stop(start + dur + 0.05);
+  },
+  noise(start, dur, vol = 0.3, hp = 1200) {
+    const c = this.ctx, len = Math.max(1, Math.floor(c.sampleRate * dur)), b = c.createBuffer(1, len, c.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const s = c.createBufferSource(); s.buffer = b; const f = c.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = hp;
+    const g = c.createGain(); g.gain.value = vol; s.connect(f).connect(g).connect(c.destination); s.start(start);
+  },
+  drum(dur = 2.6) { if (!this.on) return; const t = this.ctx.currentTime, n = Math.floor(dur * 22); for (let i = 0; i < n; i++) this.noise(t + i / 22, 0.07, 0.06 + 0.32 * (i / n), 900); this.noise(t + dur, 0.6, 0.5, 300); this.tone(65, t + dur, 0.7, 'sine', 0.7); },
+  fanfare() { if (!this.on) return; const t = this.ctx.currentTime; [523, 659, 784].forEach((f, i) => { this.tone(f, t + i * 0.14, 0.2, 'square', 0.07); this.tone(f, t + i * 0.14, 0.25, 'triangle', 0.15); }); [523, 659, 784, 1047].forEach(f => { this.tone(f, t + 0.45, 1.3, 'square', 0.05); this.tone(f, t + 0.45, 1.4, 'triangle', 0.12); }); this.noise(t + 0.45, 1.2, 0.18, 5000); },
+  hit() { if (!this.on) return; const t = this.ctx.currentTime; this.tone(98, t, 0.5, 'sine', 0.6); this.noise(t, 0.8, 0.2, 4000); },
+  whoosh() { if (!this.on) return; const t = this.ctx.currentTime; this.noise(t, 0.35, 0.12, 2500); this.tone(660, t + 0.05, 0.15, 'triangle', 0.08); },
+  sad() { if (!this.on) return; const t = this.ctx.currentTime; [220, 261.6, 329.6, 293.7, 246.9].forEach((f, i) => this.tone(f, t + i * 0.55, 1.4, 'sine', 0.14)); },
+  tick() { if (!this.on) return; this.tone(1200, this.ctx.currentTime, 0.06, 'square', 0.05); },
+  go() { if (!this.on) return; const t = this.ctx.currentTime; this.tone(880, t, 0.15, 'square', 0.06); this.tone(1320, t + 0.18, 0.3, 'square', 0.06); },
+  buzz() { if (!this.on) return; this.tone(110, this.ctx.currentTime, 0.35, 'sawtooth', 0.07); }
+};
+
+/* ---------- stage content (shared by stage view and the small mirrors) ---------- */
+function imgBox(img, label) { return img ? `<img src="${esc(img)}" alt="">` : `<div class="ph">${esc(initials(label))}</div>`; }
+function gridCols(n) { return n <= 2 ? n || 1 : n <= 4 ? n : n <= 6 ? 3 : n <= 8 ? 4 : 5; }
+// Card grid sized to fit the available stage area (cards are 4:3 image + caption)
+function gridStyle(n, availH, availW = 1440, gap = 20, caption = 52) {
+  n = Math.max(1, n); let best = null;
+  for (let cols = 1; cols <= Math.min(n, 6); cols++) {
+    const rows = Math.ceil(n / cols);
+    const wByW = (availW - gap * (cols - 1)) / cols;
+    const wByH = ((availH - gap * (rows - 1)) / rows - caption) * 4 / 3;
+    const w = Math.min(wByW, wByH, 420);
+    if (!best || w > best.w) best = { cols, w };
+  }
+  const w = Math.floor(best.w);
+  return `grid-template-columns:repeat(${best.cols},${w}px);gap:${gap}px;justify-content:center;max-width:none;width:auto;--cap:${w < 220 ? 16 : 22}px`;
+}
+function gcard(img, label, extra = '', cls = '') { return `<div class="gcard ${cls}"><div class="gi">${imgBox(img, label)}</div><div class="gn">${esc(label)}${extra}</div></div>`; }
+function candLabel(cat, c, revealNames) { return cat.type === 'draw' ? (revealNames ? `Dibujo de ${c.name}` : `Dibujo ${c.n}`) : c.name; }
+
+function stageContent() {
+  const st = S.stage || { phase: 'lobby' };
+  const cat = curCat();
+  const year = S.config.year || new Date().getFullYear();
+  const title = S.config.title || 'Pollo Awards';
+  if (!cat && !['lobby', 'oracle', 'hall', 'end'].includes(st.phase)) return `<div class="sc"><div class="mega">${esc(title)}</div></div>`;
+  switch (st.phase) {
+    case 'lobby':
+      return `<div class="sc sc-lobby">${logoSVG(150)}<h1 class="mega" style="margin-top:10px">${esc(title)}</h1><div class="year">${year}</div>
+        <div class="join"><div class="qr" data-qr="1">Escaneá</div><div><div class="kicker">Entrá desde tu compu o teléfono</div><div class="url">${esc(joinURL())}</div></div></div>
+        <div class="crowd" data-bind="crowd"></div></div>`;
+    case 'intro': {
+      if (cat.type === 'memoriam') return `<div class="sc sc-memoriam"><div class="candle"></div><div class="mem-title">${esc(cat.title || 'In Memoriam')}</div>${cat.subtitle ? `<div class="mem-sub">${esc(cat.subtitle)}</div>` : ''}</div>`;
+      const live = ['draw', 'guess', 'collab'].includes(cat.type) ? `<div class="badge">${esc(TYPE_LABEL[cat.type])}</div>` : '';
+      return `<div class="sc sc-intro"><div class="kicker">${cat.type === 'slide' ? '' : 'Categoría'}</div><h1 class="cat-title">${esc(cat.title)}</h1>
+        ${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}${cat.proposer ? `<div class="byline">Propuesta por <b>${esc(cat.proposer)}</b></div>` : ''}${live}</div>`;
+    }
+    case 'slide':
+      return `<div class="sc sc-intro">${cat.img ? `<img src="${esc(cat.img)}" style="max-width:900px;max-height:430px;border-radius:20px;margin-bottom:30px;box-shadow:0 20px 60px #000c" alt="">` : ''}
+        <h1 class="cat-title" style="font-size:${cat.img ? 70 : 96}px">${esc(cat.title)}</h1>${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}</div>`;
+    case 'nominee': {
+      const noms = nomineesOf(cat); const n = noms[st.idx]; if (!n) return '<div class="sc"></div>';
+      return `<div class="sc sc-nominee"><div class="nom-img">${imgBox(n.img, n.name)}</div><div class="nom-info"><div class="kicker">${esc(cat.title)}</div>
+        <div class="kicker" style="color:var(--gold);margin-top:8px">Nominado ${st.idx + 1} de ${noms.length}</div><h2>${esc(n.name)}</h2>${n.comment ? `<p class="nom-comment">${esc(n.comment)}</p>` : ''}</div></div>`;
+    }
+    case 'summary': {
+      const noms = nomineesOf(cat);
+      return `<div class="sc"><div class="kicker">Los nominados son</div><div class="sc-title-sm">${esc(cat.title)}</div>
+        <div class="sc-grid" style="${gridStyle(noms.length, 660)}">${noms.map(n => gcard(n.img, n.name)).join('')}</div></div>`;
+    }
+    case 'voting': {
+      const cs = candidates(cat);
+      return `<div class="sc"><div class="kicker">${esc(cat.title)}</div><div class="sc-title-sm" style="font-size:72px">Votación abierta</div>
+        <div class="sc-grid" style="${gridStyle(cs.length, 440, 1440, 14)}">${cs.map(c => gcard(c.img, candLabel(cat, c, false))).join('')}</div>
+        <div class="vote-meter"><b data-bind="votedCount">0</b> de <span data-bind="onlineCount">0</span> ya votaron</div><div class="voters" data-bind="voters"></div></div>`;
+    }
+    case 'closed': {
+      const res = S.results[cat.id];
+      return `<div class="sc"><div class="envelope"></div><div class="sc-title-sm" style="font-size:80px">Abriendo el sobre</div>
+        <div class="cat-sub">${esc(cat.title)}${res ? `<br><span class="muted" style="font-size:28px">Votación cerrada con ${res.total} votos</span>` : ''}</div></div>`;
+    }
+    case 'reveal': return revealHTML(cat, st);
+    case 'drawing':
+      return `<div class="sc"><div class="kicker">${esc(cat.title)}</div><div class="badge" style="margin:18px 0 0">${esc(TYPE_LABEL[cat.type])}</div>
+        <div class="prompt-big" style="margin-top:26px">${esc(cat.prompt || cat.title)}</div><div class="timer-big" data-bind="timer"></div>
+        <div class="vote-meter" style="margin-top:0"><b data-bind="subCount">0</b> dibujos entregados</div><div class="voters" data-bind="submitted"></div></div>`;
+    case 'gallery': case 'guessing': {
+      const ds = drawingsList(S.drawings);
+      const head = st.phase === 'gallery' ? 'La galería' : '¿Quién dibujó cada uno?';
+      return `<div class="sc"><div class="kicker">${esc(cat.title)}</div><div class="sc-title-sm">${head}</div>
+        <div class="sc-grid" style="${gridStyle(ds.length, st.phase === 'guessing' ? 600 : 660, 1440, 16)}">${ds.map(d => gcard(d.img, `Dibujo ${d.n}`)).join('') || '<div class="cat-sub">Nadie entregó nada. Vergonzoso.</div>'}</div>
+        ${st.phase === 'guessing' ? '<div class="vote-meter"><b data-bind="guessDone">0</b> detectives terminaron</div>' : ''}</div>`;
+    }
+    case 'guessReveal': return guessRevealHTML(cat, st);
+    case 'guessScores': return guessScoresHTML(cat);
+    case 'collab': case 'collabDone':
+      return `<div class="sc" style="justify-content:flex-start;padding-top:40px"><div class="kicker">${esc(cat.title)}</div>
+        <div class="sc-title-sm" style="font-size:44px">${esc(st.phase === 'collab' ? (cat.prompt || cat.title) : 'Obra maestra colectiva')}</div>
+        <canvas class="collab-stage" width="1120" height="630"></canvas>
+        ${st.phase === 'collab' ? '<div class="timer-big" data-bind="timer" style="position:absolute;left:50px;bottom:24px;font-size:80px;margin:0"></div>' : ''}</div>`;
+    case 'memoriam': {
+      const n = nomineesOf(cat)[st.idx]; if (!n) return '<div class="sc sc-memoriam"></div>';
+      return `<div class="sc sc-memoriam"><div class="mem-frame">${imgBox(n.img, n.name)}</div><div class="mem-name">${esc(n.name)}</div>
+        ${n.comment ? `<div class="mem-ep">${esc(n.comment)}</div>` : ''}<div class="mem-f"><b data-bind="respects">0</b> presentaron sus respetos</div></div>`;
+    }
+    case 'oracle': return oracleHTML();
+    case 'hall': return hallStageHTML();
+    case 'end':
+      return `<div class="sc">${logoSVG(170)}<h1 class="mega" style="margin-top:20px">Gracias por venir</h1><div class="year" style="font-size:48px">Nos vemos en los ${esc(title)} ${year + 1}</div></div>`;
+  }
+  return '<div class="sc"></div>';
+}
+
+function revealHTML(cat, st) {
+  const res = S.results[cat.id];
+  if (!res) return `<div class="sc"><div class="envelope"></div><div class="sc-title-sm">Contando votos...</div></div>`;
+  const cands = candidates(cat); const byId = Object.fromEntries(cands.map(c => [c.id, c]));
+  const R = revealCount(cat); const groups = res.groups || [];
+  const final = st.idx >= R;
+  const card = (id, votes, revealNames) => { const c = byId[id]; if (!c) return ''; return `<div class="gcard pcard">${`<div class="gi">${imgBox(c.img, c.name)}</div>`}<div class="gn">${esc(candLabel(cat, c, revealNames))}</div><div class="votes">${votes} voto${votes === 1 ? '' : 's'}</div></div>`; };
+  if (!final) {
+    const firstShown = R - st.idx + 1;
+    const slot = p => {
+      if (p > R) return '';
+      const shown = p >= firstShown; const g = groups[p - 1];
+      let inner;
+      if (!shown) inner = '<div class="hidden-card">?</div>';
+      else if (!g) inner = '<div class="hidden-card" style="font-size:40px">Nadie</div>';
+      else if (g.ids.length === 1) inner = card(g.ids[0], g.votes, true);
+      else inner = `<div class="tiebox"><div class="tl">Empate a ${g.votes} voto${g.votes === 1 ? '' : 's'}</div>${g.ids.slice(0, 5).map(id => { const c = byId[id]; return c ? `<div class="tr"><span class="tt">${imgBox(c.img, c.name)}</span><span>${esc(candLabel(cat, c, true))}</span></div>` : ''; }).join('')}${g.ids.length > 5 ? `<div class="tl">y ${g.ids.length - 5} más</div>` : ''}</div>`;
+      return `<div class="pslot p${p}">${inner}<div class="base">${p}</div></div>`;
+    };
+    return `<div class="sc"><div class="kicker">${esc(cat.title)}</div><div class="sc-title-sm">Y los lugares son...</div><div class="podium">${slot(2)}${slot(1)}${slot(3)}</div></div>`;
+  }
+  const win = (groups[0] || { ids: [], votes: 0 });
+  const winners = win.ids.map(id => byId[id]).filter(Boolean);
+  const predictors = Object.entries((S.votes && S.votes[cat.id]) || {}).filter(([, v]) => v && v.predict && win.ids.includes(v.predict)).map(([u]) => u);
+  const oracle = `<div class="oracle-line">${predictors.length ? `Le atinaron en la quiniela: ${predictors.map(u => avatarHTML(u, 38)).join('')}` : 'Nadie le atinó en la quiniela'}</div>`;
+  const maxV = Math.max(1, ...(res.ranking || []).map(r => r.votes));
+  const bars = `<div class="bars">${(res.ranking || []).slice(0, 6).map(r => { const c = byId[r.id]; const nm = c ? candLabel(cat, c, true) : r.name; return `<div class="bar"><span class="bn">${esc(nm)}</span><span class="bt"><i style="width:${r.votes / maxV * 100}%"></i></span><span class="bv">${r.votes}</span></div>`; }).join('')}</div>`;
+  if (winners.length === 1) {
+    const w = winners[0];
+    return `<div class="sc sc-winner"><div class="nom-img">${imgBox(w.img, w.name)}</div><div class="nom-info"><div class="kicker">${esc(cat.title)}</div>
+      <div class="winner-label" style="margin-top:10px">Y el Pollo de Oro es para</div><div class="winner-name">${esc(candLabel(cat, w, true))}</div>
+      ${w.comment ? `<p class="nom-comment" style="font-size:26px;margin:0">${esc(w.comment)}</p>` : ''}${bars}${oracle}</div></div>`;
+  }
+  return `<div class="sc"><div class="kicker">${esc(cat.title)}</div><div class="winner-label" style="font-size:80px">EMPATE</div>
+    <div class="sc-grid" style="${gridStyle(winners.length, 560)}">${winners.map(w => gcard(w.img, candLabel(cat, w, true), '', 'win')).join('') || '<div class="cat-sub">Nadie votó. Nadie gana. Así es la vida.</div>'}</div>${oracle.replace('oracle-line', 'oracle-line" style="justify-content:center')}</div>`;
+}
+function guessRevealHTML(cat, st) {
+  const ds = drawingsList(S.drawings); const d = ds[st.idx]; if (!d) return '<div class="sc"></div>';
+  const gs = (S.guesses && S.guesses[cat.id]) || {};
+  const right = [], tally = {};
+  for (const [g, m] of Object.entries(gs)) { if (g === d.uid || !m || !m[d.uid]) continue; const a = m[d.uid]; tally[a] = (tally[a] || 0) + 1; if (a === d.uid) right.push(g); }
+  const total = Object.values(tally).reduce((a, b) => a + b, 0);
+  const top = Object.entries(tally).filter(([u]) => u !== d.uid).sort((a, b) => b[1] - a[1])[0];
+  return `<div class="sc sc-winner"><div class="nom-img" style="width:700px;height:525px;background:#fff">${imgBox(d.img, 'Dibujo')}</div><div class="nom-info">
+    <div class="kicker">Dibujo ${d.n}</div><div class="winner-label" style="margin-top:10px">Lo dibujó</div>
+    <div class="row" style="gap:20px;margin:14px 0">${avatarHTML(d.uid, 110)}<div class="winner-name" style="margin:0">${esc(d.name)}</div></div>
+    <div class="vote-meter" style="font-size:34px"><b>${right.length}</b> de ${total} le atinaron</div>
+    <div class="voters" style="justify-content:flex-start">${right.map(u => avatarHTML(u, 44)).join('')}</div>
+    ${top ? `<div class="oracle-line">La mayoría equivocada dijo: <b style="color:var(--text)">${esc(playerName(top[0]))}</b> (${top[1]})</div>` : ''}</div></div>`;
+}
+function guessScoresHTML(cat) {
+  const res = S.results[cat.id]; const ds = drawingsList(S.drawings); const byId = Object.fromEntries(ds.map(d => [d.id, d]));
+  const det = Object.entries(detectiveScores(cat.id)).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const camo = res ? (res.winners || []).map(id => byId[id]).filter(Boolean) : [];
+  return `<div class="sc"><div class="kicker">${esc(cat.title)}</div><div class="board">
+    <div class="lb"><h3>Mejor camuflaje</h3><div class="lbs">El dibujo que menos gente adivinó</div>
+      ${camo.map(d => `<div class="lbr">${avatarHTML(d.uid, 56)}<span>${esc(d.name)}</span><span class="sc2">${res.groups[0].votes}</span></div>`).join('') || '<div class="lbs">Sin dibujos</div>'}
+      ${camo.length === 1 ? `<img src="${esc(camo[0].img)}" style="width:100%;border-radius:12px;margin-top:10px;background:#fff" alt="">` : ''}</div>
+    <div class="lb"><h3>Detectives</h3><div class="lbs">Más autores adivinados en esta ronda</div>
+      ${det.map(([u, n], i) => `<div class="lbr"><span class="rk">${i + 1}</span>${avatarHTML(u, 44)}<span>${esc(playerName(u))}</span><span class="sc2">${n}</span></div>`).join('') || '<div class="lbs">Nadie le atinó a nada</div>'}</div></div></div>`;
+}
+function oracleHTML() {
+  const row = ([u, n], i) => `<div class="lbr"><span class="rk">${i + 1}</span>${avatarHTML(u, 48)}<span>${esc(playerName(u))}</span><span class="sc2">${n}</span></div>`;
+  const ora = Object.entries(oracleScores()).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const det = Object.entries(detectiveScores()).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  return `<div class="sc"><div class="kicker">Premios especiales</div><div class="sc-title-sm" style="font-size:72px">El Oráculo Pollo</div><div class="board">
+    <div class="lb"><h3>Quiniela</h3><div class="lbs">Ganadores adivinados durante la noche</div>${ora.map(row).join('') || '<div class="lbs">Nadie predijo nada</div>'}</div>
+    ${det.length ? `<div class="lb"><h3>Detectives</h3><div class="lbs">Autores de dibujos adivinados</div>${det.map(row).join('')}</div>` : ''}</div></div>`;
+}
+function hallEntries() {
+  const out = [];
+  for (const [y, m] of Object.entries(S.hall || {})) for (const [id, e] of Object.entries(m || {})) out.push({ ...e, id, year: +y });
+  return out.sort((a, b) => b.year - a.year || (a.order || 0) - (b.order || 0));
+}
+function hallStageHTML() {
+  const es = hallEntries();
+  const item = e => `<div class="hall-item">${e.img ? `<img src="${esc(e.img)}" alt="">` : ''}<div><div class="hy">${e.year}</div><div class="ht">${esc(e.title)}</div><div class="hw">${esc(e.winner || 'Por definir')}</div></div></div>`;
+  const list = es.map(item).join('');
+  return `<div class="sc" style="justify-content:flex-start;padding-top:50px"><div class="sc-title-sm" style="font-size:72px">Salón de la Fama</div>
+    <div class="hall-scroll"><div class="hall-track" style="animation-duration:${Math.max(20, es.length * 2.4)}s">${list}${list}</div></div></div>`;
+}
+function stageKey() {
+  const st = S.stage || {}; const p = st.phase;
+  return JSON.stringify([p, st.cat, st.idx, st.t, V.cats, V.results, V.config,
+    ['gallery', 'guessing', 'guessReveal', 'guessScores', 'voting', 'reveal', 'closed'].includes(p) ? V.drawings : 0,
+    p === 'hall' ? V.hall : 0, p === 'oracle' || p === 'guessScores' || p === 'guessReveal' ? [V.votes, V.guesses, V.players] : 0,
+    p === 'reveal' ? V.votes : 0]);
+}
+function setBind(root, k, html) {
+  root.querySelectorAll(`[data-bind="${k}"]`).forEach(el => { if (el._h !== html) { el._h = html; el.innerHTML = html; } });
+}
+function patchStage(root) {
+  const st = S.stage || {}; const cat = curCat();
+  if (root.querySelector('[data-bind="crowd"]')) {
+    const uids = Object.keys(S.players || {}).sort((a, b) => (S.players[a].t || 0) - (S.players[b].t || 0));
+    setBind(root, 'crowd', uids.map(u => `<div class="who ${isOnline(u) ? '' : 'off'}">${avatarHTML(u, 64)}<span>${esc(playerName(u))}</span></div>`).join(''));
+  }
+  if (cat && st.phase === 'voting') {
+    const voted = Object.entries((S.votes && S.votes[cat.id]) || {}).filter(([, v]) => v && v.pick).map(([u]) => u);
+    const pool = [...new Set([...onlineUids(), ...voted])];
+    setBind(root, 'votedCount', String(voted.length)); setBind(root, 'onlineCount', String(pool.length));
+    setBind(root, 'voters', pool.map(u => `<span class="${voted.includes(u) ? 'on' : 'off'}" style="border-radius:50%;display:inline-flex">${avatarHTML(u, 44)}</span>`).join(''));
+  }
+  if (cat && st.phase === 'drawing') {
+    const subs = Object.keys(S.drawings || {});
+    setBind(root, 'subCount', String(subs.length));
+    setBind(root, 'submitted', [...new Set([...onlineUids(), ...subs])].map(u => `<span class="${subs.includes(u) ? 'on' : 'off'}" style="border-radius:50%;display:inline-flex">${avatarHTML(u, 44)}</span>`).join(''));
+  }
+  if (cat && st.phase === 'guessing') {
+    const ds = Object.keys(S.drawings || {});
+    const done = Object.entries((S.guesses && S.guesses[cat.id]) || {}).filter(([g, m]) => ds.filter(o => o !== g).every(o => m && m[o])).length;
+    setBind(root, 'guessDone', String(done));
+  }
+  if (cat && st.phase === 'memoriam') setBind(root, 'respects', String((S.respects && S.respects[cat.id] && S.respects[cat.id][st.idx]) || 0));
+  setBind(root, 'appeals', S.appeals ? `Apelaciones rechazadas esta noche: <b>${S.appeals}</b>` : '');
+}
+function updateTimers() {
+  const st = S.stage || {};
+  const left = st.endsAt ? Math.max(0, Math.ceil((st.endsAt - DB.now()) / 1000)) : null;
+  const txt = left == null ? '' : left === 0 ? 'Tiempo' : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+  $$('[data-bind="timer"]').forEach(el => { if (el.textContent !== txt) el.textContent = txt; el.classList.toggle('low', left != null && left <= 10); });
+  return left;
+}
+// Mirror: a scaled down copy of the stage inside any container
+function makeMirror(container) {
+  container.innerHTML = '<div class="mirror"><div class="stage-canvas"></div></div>';
+  const box = $('.mirror', container), inner = $('.stage-canvas', container);
+  const scale = () => { inner.style.transform = `scale(${box.clientWidth / 1600})`; };
+  new ResizeObserver(scale).observe(box); scale();
+  let key = null;
+  return {
+    update() { const k = stageKey(); if (k !== key) { key = k; inner.innerHTML = stageContent(); drawStaticCollab(inner); } patchStage(inner); },
+    inner
+  };
+}
+function drawStaticCollab(root) {
+  const cv = root.querySelector('.collab-stage'); if (!cv) return;
+  const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+  Object.values(S.collab || {}).sort((a, b) => (a.t || 0) - (b.t || 0)).forEach(s => drawStroke(ctx, s, cv.width, cv.height));
+}
+
+/* =====================================================================
+   STAGE VIEW
+   ===================================================================== */
+const StageView = {
+  built: false, key: null, lastT: null, lastAppeals: null, seenReact: new Set(), confetti: [], lastLeft: null,
+  build() {
+    document.body.classList.add('stage-view');
+    app.innerHTML = `<div class="stage-holder"><div class="stage-scaler" id="scaler">
+      <div class="stage-canvas" id="stageRoot"></div>
+      <canvas class="stage-overlay" id="ov" width="1600" height="900"></canvas>
+      <div class="stage-overlay" id="reactLayer"></div>
+      <div class="stage-corner" data-bind="appeals"></div></div></div>
+      <button class="btn gold sound-btn" id="soundBtn">Activar sonido</button>
+      <div class="stage-toolbar"><button class="btn small" id="fsBtn">Pantalla completa</button></div>`;
+    const fit = () => { $('#scaler').style.transform = `scale(${Math.min(innerWidth / 1600, innerHeight / 900)})`; };
+    addEventListener('resize', fit); fit();
+    $('#soundBtn').onclick = () => { SFX.enable(); SFX.go(); $('#soundBtn').remove(); };
+    $('#fsBtn').onclick = () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); };
+    sub('ink', 'ink', {}, { silent: true });
+    sub('cursors', 'cursors', {}, { silent: true });
+    sub('reactions', 'reactions', {}, { silent: true, after: () => this.spawnReactions() });
+    collabListeners.add(() => { this.collabDirty = true; });
+    setInterval(() => this.cleanup(), 4000);
+    const loop = () => { this.drawOverlay(); requestAnimationFrame(loop); }; requestAnimationFrame(loop);
+    this.built = true;
+  },
+  render() {
+    if (!this.built) this.build();
+    const st = S.stage || {};
+    if (this.lastT !== null && st.t && st.t !== this.lastT) this.onStep(st);
+    this.lastT = st.t || 0;
+    if (this.lastAppeals !== null && S.appeals > this.lastAppeals) SFX.buzz();
+    this.lastAppeals = S.appeals || 0;
+    const root = $('#stageRoot'); const k = stageKey();
+    if (k !== this.key) {
+      this.key = k; root.innerHTML = stageContent(); this.collabDirty = true;
+      const q = root.querySelector('[data-qr]');
+      if (q && window.QRCode) { q.innerHTML = ''; try { new QRCode(q, { text: joinURL(), width: 180, height: 180, correctLevel: QRCode.CorrectLevel.M }); } catch (e) { q.textContent = 'QR no disponible'; } }
+    }
+    patchStage($('#scaler'));
+  },
+  onStep(st) {
+    const cat = getCat(st.cat);
+    switch (st.phase) {
+      case 'closed': SFX.drum(); break;
+      case 'reveal': if (isFinalReveal(st)) { SFX.fanfare(); this.burst(); } else SFX.hit(); break;
+      case 'guessReveal': SFX.hit(); break;
+      case 'guessScores': SFX.fanfare(); this.burst(); break;
+      case 'memoriam': SFX.sad(); break;
+      case 'intro': if (cat && cat.type === 'memoriam') SFX.sad(); else SFX.whoosh(); break;
+      case 'drawing': case 'collab': case 'voting': SFX.go(); break;
+      case 'end': SFX.fanfare(); this.burst(); break;
+      default: SFX.whoosh();
+    }
+  },
+  burst() {
+    const cols = ['#f5c518', '#ff5a36', '#4cc9f0', '#2ec27e', '#ff5fa2', '#ffffff'];
+    for (let i = 0; i < 220; i++) this.confetti.push({ x: 800 + (Math.random() - 0.5) * 300, y: 300, vx: (Math.random() - 0.5) * 22, vy: -Math.random() * 18 - 6, r: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 0.4, c: cols[i % cols.length], w: 8 + Math.random() * 10, h: 5 + Math.random() * 6, life: 260 });
+  },
+  spawnReactions() {
+    const layer = $('#reactLayer'); if (!layer) return;
+    const now = DB.now();
+    for (const [id, r] of Object.entries(S.reactions || {})) {
+      if (this.seenReact.has(id)) continue; this.seenReact.add(id);
+      if (!r || now - (r.t || 0) > 6000) continue;
+      const el = document.createElement('div'); el.className = 'reaction';
+      el.style.left = (80 + Math.random() * 1250) + 'px'; el.style.background = uidColor(r.u) + '33'; el.style.border = `3px solid ${uidColor(r.u)}`;
+      el.innerHTML = `${avatarHTML(r.u, 46)}<span>${esc(r.txt)}</span>`;
+      layer.appendChild(el); setTimeout(() => el.remove(), 3300);
+    }
+  },
+  cleanup() {
+    const now = DB.now(); const o = {};
+    for (const [id, s] of Object.entries(S.ink || {})) if (now - (s.e || s.t || 0) > 9000) o['ink/' + id] = null;
+    for (const [id, r] of Object.entries(S.reactions || {})) if (now - (r.t || 0) > 15000) o['reactions/' + id] = null;
+    if (Object.keys(o).length) DB.update('', o);
+  },
+  drawOverlay() {
+    const cv = $('#ov'); if (!cv) return; const ctx = cv.getContext('2d'); const now = DB.now();
+    ctx.clearRect(0, 0, 1600, 900);
+    if (S.config.allowDoodle !== false) {
+      for (const s of Object.values(S.ink || {})) { const a = strokeAlpha(s, now); if (a > 0) { ctx.save(); ctx.shadowColor = '#000a'; ctx.shadowBlur = 6; drawStroke(ctx, s, 1600, 900, a); ctx.restore(); } }
+    }
+    const collab = $('#stageRoot .collab-stage');
+    if (collab && this.collabDirty) { this.collabDirty = false; drawStaticCollab($('#stageRoot')); }
+    for (const [u, c] of Object.entries(S.cursors || {})) {
+      if (!c || now - (c.t || 0) > 2500) continue;
+      let x, y;
+      if (c.k === 'c') { if (!collab) continue; const ox = collab.offsetLeft + collab.offsetParent.offsetLeft, oy = collab.offsetTop + collab.offsetParent.offsetTop; x = ox + c.x / 1000 * collab.offsetWidth; y = oy + c.y / 1000 * collab.offsetHeight; }
+      else { if (S.config.allowDoodle === false) continue; x = c.x / 1000 * 1600; y = c.y / 1000 * 900; }
+      const col = uidColor(u); const name = playerName(u);
+      ctx.save(); ctx.fillStyle = col; ctx.strokeStyle = '#000'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 4, y + 22); ctx.lineTo(x + 10, y + 15); ctx.lineTo(x + 19, y + 16); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.font = '700 18px Outfit, sans-serif'; const w = ctx.measureText(name).width + 16;
+      ctx.fillRect(x + 14, y + 20, w, 26); ctx.fillStyle = '#120c1e'; ctx.fillText(name, x + 22, y + 39); ctx.restore();
+    }
+    if (this.confetti.length) {
+      this.confetti = this.confetti.filter(p => p.life-- > 0 && p.y < 950);
+      for (const p of this.confetti) { p.vy += 0.35; p.vx *= 0.99; p.x += p.vx; p.y += p.vy; p.r += p.vr; ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r); ctx.fillStyle = p.c; ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); ctx.restore(); }
+    }
+    const left = updateTimers();
+    if (left != null && left <= 5 && left > 0 && left !== this.lastLeft) SFX.tick();
+    this.lastLeft = left;
+  }
+};
+
+/* =====================================================================
+   PLAYER VIEW
+   ===================================================================== */
+const REACTIONS = ['JAJAJA', 'NOOO', 'ROBO', 'BRAVO', 'QUÉ?'];
+const APPEAL_REPLIES = [
+  'Apelación recibida. Un comité de pollos la revisó y la rechazó.',
+  'Tu apelación fue enviada al departamento de QA. Estado: Won\'t fix.',
+  'Apelación rechazada por falta de pruebas. Y de ganas.',
+  'El jurado se reunió durante 0.3 segundos. Rechazada.',
+  'Apelación marcada como duplicada de la del año pasado.',
+  'Tu reclamo fue escalado a gerencia. Gerencia es un pollo. Rechazado.'
+];
+const PlayerView = {
+  tab: 'live', built: false, key: null, editingProfile: false, doodleOn: false, pad: null, doodlePad: null, autoSent: false, mirror: null,
+  render() {
+    if (!S.config.pin) { app.innerHTML = '<div class="boot" style="text-align:center;padding:20px">La ceremonia todavía no está configurada.<br>El host tiene que abrir el panel primero.</div>'; this.built = false; this.key = null; return; }
+    const me = S.players[DB.uid];
+    if (!me || this.editingProfile) { if (this.key !== 'join') { this.key = 'join'; this.built = false; this.destroyPads(); buildJoin(app, !!me); } return; }
+    if (!this.built) this.buildShell();
+    this.renderMain();
+    this.renderBar();
+  },
+  destroyPads() { if (this.pad) { this.pad.destroy(); this.pad = null; } },
+  buildShell() {
+    this.built = true; this.key = null;
+    if (this.doodlePad) { this.doodlePad.destroy(); this.doodlePad = null; }
+    app.innerHTML = `<div class="p-wrap"><div class="p-head">${logoSVG(40)}<div class="ttl">${esc(S.config.title || 'Pollo Awards')} ${esc(S.config.year || '')}</div><button class="chip" id="meChip"></button></div>
+      ${DEMO ? '<div class="demo-banner">Modo demo: solo funciona en este navegador</div>' : ''}
+      <div class="p-tabs"><button data-tab="live">En vivo</button><button data-tab="hall">Salón de la Fama</button></div>
+      <div id="pmain"></div><div class="doodle-box hidden" id="doodleBox"><div class="hint">Dibujá aquí y aparece encima de la pantalla compartida. Se borra solo.</div><canvas id="doodleCv"></canvas><div id="doodleTb"></div></div></div>
+      <div class="bottom-bar"><div class="inner" id="pbar"></div></div>`;
+    $('#meChip').onclick = () => { this.editingProfile = true; this.render(); };
+    $$('.p-tabs button').forEach(b => b.onclick = () => { this.tab = b.dataset.tab; this.key = null; this.render(); });
+  },
+  renderBar() {
+    const me = S.players[DB.uid];
+    $('#meChip').innerHTML = `${avatarHTML(DB.uid, 30)}<span>${esc(me.name)}</span>`;
+    $$('.p-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === this.tab));
+    const ph = (S.stage || {}).phase;
+    const appeal = ['closed', 'reveal', 'guessReveal', 'guessScores'].includes(ph);
+    const doodle = S.config.allowDoodle !== false;
+    const k = JSON.stringify([appeal, doodle, this.doodleOn]);
+    const bar = $('#pbar');
+    if (bar._k !== k) {
+      bar._k = k;
+      bar.innerHTML = REACTIONS.map(r => `<button class="react" data-r="${esc(r)}">${esc(r)}</button>`).join('')
+        + (appeal ? '<button class="btn red small" data-a="appeal">Apelar resultado</button>' : '')
+        + (doodle ? `<button class="btn small ${this.doodleOn ? 'gold' : ''}" data-a="doodle">Garabatear</button>` : '');
+      bar.onclick = e => {
+        const b = e.target.closest('button'); if (!b) return;
+        if (b.dataset.r) this.react(b.dataset.r);
+        if (b.dataset.a === 'appeal') { DB.txn('appeals', n => (n || 0) + 1); toast(APPEAL_REPLIES[Math.floor(Math.random() * APPEAL_REPLIES.length)], 3600); }
+        if (b.dataset.a === 'doodle') { this.doodleOn = !this.doodleOn; this.render(); }
+      };
+    }
+    const box = $('#doodleBox'); const show = doodle && this.doodleOn;
+    box.classList.toggle('hidden', !show);
+    if (show && !this.doodlePad) {
+      this.doodlePad = syncedPad($('#doodleCv'), 'ink', { bg: null, fade: true, color: '#f5c518', size: 8, cursorKind: 'd' });
+      $('#doodleTb').appendChild(padToolbar(this.doodlePad, { eraser: false, clear: false }));
+      this.doodlePad.setRemote(S.ink);
+      if (!this.inkSub) {
+        this.inkSub = sub('ink', 'ink', {}, { silent: true, after: () => this.doodlePad && this.doodlePad.setRemote(S.ink) });
+        const loop = () => { const b = $('#doodleBox'); if (this.doodlePad && b && !b.classList.contains('hidden')) this.doodlePad.render(); requestAnimationFrame(loop); }; requestAnimationFrame(loop);
+      }
+    }
+  },
+  react: throttle(function (txt) { DB.set('reactions/' + newId(), { u: DB.uid, txt, t: DB.now() }); }, 700),
+  liveKey() {
+    const st = S.stage || {}; const p = st.phase;
+    if (p === 'drawing' || p === 'collab') return JSON.stringify([p, st.cat]);
+    return JSON.stringify([p, st.cat, st.idx, st.t, V.cats, V.results,
+      ['gallery', 'guessing', 'guessReveal', 'guessScores', 'voting', 'reveal'].includes(p) ? V.drawings : 0,
+      p === 'hall' ? V.hall : 0, p === 'oracle' ? [V.votes, V.guesses] : 0]);
+  },
+  renderMain() {
+    const el = $('#pmain');
+    if (this.tab === 'hall') {
+      const k = 'hall' + V.hall;
+      if (this.key !== k) { this.key = k; this.destroyPads(); el.innerHTML = playerHallHTML(); }
+      return;
+    }
+    const k = this.liveKey();
+    if (k !== this.key) { this.key = k; this.destroyPads(); this.mirror = null; this.buildLive(el); }
+    this.patchLive(el);
+  },
+  buildLive(el) {
+    const st = S.stage || {}; const cat = curCat(); const p = st.phase;
+    this.autoSent = false;
+    if (cat && p === 'voting') return buildVoting(el, cat);
+    if (cat && p === 'drawing') return buildDrawing(el, cat, this);
+    if (cat && p === 'guessing') return buildGuessing(el, cat);
+    if (cat && p === 'collab') return buildCollab(el, cat, this);
+    const hints = {
+      lobby: 'Ya estás dentro. Esperá a que arranque la ceremonia.',
+      intro: 'Nueva categoría', nominee: 'Conociendo a los nominados', summary: 'Ya casi se vota...',
+      closed: 'Votación cerrada. <b>Mirá la pantalla.</b>', reveal: 'Revelando resultados', gallery: 'La galería',
+      guessReveal: '¿Le atinaste?', guessScores: 'Resultados de la ronda', collabDone: 'Obra terminada',
+      memoriam: 'Un momento de silencio', slide: '', oracle: 'Premios especiales', hall: 'Salón de la Fama', end: 'Fin de la ceremonia'
+    };
+    el.innerHTML = `<div class="hint">${hints[p] || ''}</div><div id="pmirror"></div><div id="pextra"></div>`;
+    this.mirror = makeMirror($('#pmirror'));
+    const extra = $('#pextra');
+    if (cat && p === 'memoriam') {
+      extra.innerHTML = '<button class="btn big" style="width:100%;margin-top:14px;font-family:Georgia,serif" id="fBtn">Presentar respetos (F)</button>';
+      let last = 0;
+      $('#fBtn').onclick = () => { if (Date.now() - last < 300) return; last = Date.now(); DB.txn(`respects/${cat.id}/${st.idx}`, n => (n || 0) + 1); };
+    }
+    if (cat && p === 'reveal' && isFinalReveal(st)) {
+      const v = S.votes && S.votes[cat.id] && S.votes[cat.id][DB.uid]; const res = S.results[cat.id];
+      if (v && v.predict && res) extra.innerHTML = `<div class="status-ok" style="${(res.winners || []).includes(v.predict) ? '' : 'border-color:var(--comb);background:#ff5a3622;color:#ffd0c4'}">${(res.winners || []).includes(v.predict) ? 'Le atinaste en la quiniela. +1 para el Oráculo.' : 'No le atinaste en la quiniela esta vez.'}</div>`;
+    }
+    if (p === 'oracle' || p === 'end') {
+      const o = oracleScores()[DB.uid] || 0, d = detectiveScores()[DB.uid] || 0;
+      extra.innerHTML = `<div class="status-ok">Tus puntos: ${o} de quiniela${d ? ` y ${d} de detective` : ''}.</div>`;
+    }
+  },
+  patchLive(el) {
+    if (this.mirror) this.mirror.update();
+    const st = S.stage || {}; const cat = curCat(); if (!cat) return;
+    if (st.phase === 'voting') patchVoting(el, cat);
+    if (st.phase === 'drawing') {
+      const mine = S.drawings && S.drawings[DB.uid];
+      setBind(el, 'dstatus', mine ? '<div class="status-ok">Dibujo entregado. Podés volver a entregarlo mientras quede tiempo.</div>' : '');
+      const b = $('[data-act=submit]', el); if (b) b.textContent = mine ? 'Volver a entregar' : 'Entregar dibujo';
+    }
+    if (st.phase === 'guessing') patchGuessing(el, cat);
+  }
+};
+
+function buildJoin(el, editing) {
+  const prev = S.players[DB.uid] || (() => { try { return JSON.parse(localStorage.getItem('pollo_profile') || 'null'); } catch { return null; } })() || {};
+  el.innerHTML = `<div class="p-wrap"><div class="join-card card"><div class="row">${logoSVG(56)}<div><div class="display" style="color:var(--gold);font-size:24px">${esc(S.config.title || 'Pollo Awards')} ${esc(S.config.year || '')}</div>
+    <div class="muted">${editing ? 'Editá tu perfil' : 'Armá tu perfil para votar y jugar'}</div></div></div>
+    ${DEMO ? '<div class="demo-banner" style="margin-top:12px">Modo demo: solo funciona en este navegador</div>' : ''}
+    <label class="field"><span>Tu nombre</span><input type="text" id="jName" maxlength="24" placeholder="Como te conocen en la oficina"></label>
+    <div class="section-label">Dibujá tu avatar (opcional)</div><div class="pad-wrap"><canvas></canvas></div><div id="jTb"></div>
+    <div class="row" style="margin-top:12px">${editing ? '<button class="btn" id="jCancel">Cancelar</button>' : ''}<button class="btn gold big grow" id="jGo">${editing ? 'Guardar' : 'Entrar'}</button></div></div></div>`;
+  $('#jName').value = prev.name || '';
+  const cv = $('.pad-wrap canvas', el); cv.style.aspectRatio = '1';
+  const pad = new Pad(cv, { size: 30, color: '#1b1b1f' });
+  if (prev.avatar) { const img = new Image(); img.onload = () => { pad.bgImg = img; pad.render(); }; img.src = prev.avatar; }
+  $('#jTb').appendChild(padToolbar(pad, { clearLabel: 'Borrar todo' }));
+  const go = async () => {
+    const name = $('#jName').value.trim();
+    if (!name) { toast('Poné tu nombre'); $('#jName').focus(); return; }
+    const avatar = pad.isEmpty() ? '' : pad.toDataURL(160, 160, 'image/jpeg', 0.8);
+    const data = { name, avatar, seen: DB.now(), t: (S.players[DB.uid] && S.players[DB.uid].t) || DB.now() };
+    localStorage.setItem('pollo_profile', JSON.stringify({ name, avatar }));
+    await DB.set('players/' + DB.uid, data);
+    PlayerView.editingProfile = false; PlayerView.key = null; PlayerView.built = false;
+    pad.destroy();
+  };
+  $('#jGo').onclick = go;
+  $('#jName').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+  if (editing) $('#jCancel').onclick = () => { PlayerView.editingProfile = false; PlayerView.key = null; PlayerView.built = false; pad.destroy(); PlayerView.render(); };
+}
+
+function buildVoting(el, cat) {
+  const cs = candidates(cat);
+  el.innerHTML = `<div class="p-title">${esc(cat.title)}</div><div class="p-sub">Elegí tu voto y apostá quién creés que va a ganar (quiniela).</div>
+    <div class="cands">${cs.map(c => {
+      const own = cat.type === 'draw' && c.id === DB.uid;
+      return `<div class="cand" data-id="${esc(c.id)}"><div class="ci">${imgBox(c.img, c.name)}</div><div class="cn">${esc(own ? 'Tu dibujo' : candLabel(cat, c, false))}</div>
+        <div class="cb"><button data-act="pick" ${own ? 'disabled' : ''}>Mi voto</button><button data-act="predict">Va a ganar</button></div></div>`;
+    }).join('') || '<div class="muted">No hay nominados.</div>'}</div><div data-bind="vstatus"></div>`;
+  $('.cands', el).onclick = e => {
+    const b = e.target.closest('button[data-act]'); if (!b || b.disabled) return;
+    const id = b.closest('.cand').dataset.id;
+    DB.update(`votes/${cat.id}/${DB.uid}`, { [b.dataset.act]: id, t: DB.now() });
+  };
+}
+function patchVoting(el, cat) {
+  const v = (S.votes && S.votes[cat.id] && S.votes[cat.id][DB.uid]) || {};
+  $$('.cand', el).forEach(c => {
+    const id = c.dataset.id;
+    c.classList.toggle('pick', v.pick === id); c.classList.toggle('pred', v.predict === id);
+    $('[data-act=pick]', c).classList.toggle('on', v.pick === id); $('[data-act=predict]', c).classList.toggle('on', v.predict === id);
+  });
+  const msg = v.pick && v.predict ? 'Listo. Voto y quiniela guardados. Podés cambiarlos hasta que cierre.' : v.pick ? 'Voto guardado. Te falta la quiniela.' : v.predict ? 'Quiniela guardada. Te falta votar.' : '';
+  setBind(el, 'vstatus', msg ? `<div class="status-ok">${msg}</div>` : '');
+}
+function buildDrawing(el, cat, view) {
+  el.innerHTML = `<div class="p-title">${esc(cat.title)}</div><div class="p-sub" style="font-size:18px;color:var(--text)">${esc(cat.prompt || '')}</div>
+    <div class="timer-pill" data-bind="timer"></div><div class="pad-wrap"><canvas style="aspect-ratio:4/3"></canvas></div><div id="dTb"></div>
+    <button class="btn gold big" style="width:100%;margin-top:6px" data-act="submit">Entregar dibujo</button><div data-bind="dstatus"></div>
+    ${cat.type === 'guess' ? '<div class="hint">Nadie va a saber que es tuyo. O eso creés.</div>' : ''}`;
+  const pad = new Pad($('canvas', el), { size: 14 });
+  view.pad = pad;
+  $('#dTb').appendChild(padToolbar(pad));
+  const submit = async (auto) => {
+    if (pad.isEmpty()) { if (!auto) toast('El lienzo está vacío'); return; }
+    await DB.set(`drawings/${cat.id}/${DB.uid}`, { img: pad.toDataURL(800, 600, 'image/jpeg', 0.8), t: (S.drawings[DB.uid] && S.drawings[DB.uid].t) || DB.now() });
+    toast(auto ? 'Se acabó el tiempo. Entregamos lo que tenías.' : 'Dibujo entregado');
+  };
+  $('[data-act=submit]', el).onclick = () => submit(false);
+  const timer = setInterval(() => {
+    if (pad.dead) { clearInterval(timer); return; }
+    const st = S.stage || {};
+    if (st.endsAt && DB.now() >= st.endsAt && !view.autoSent) { view.autoSent = true; if (!(S.drawings && S.drawings[DB.uid]) || !pad.isEmpty()) submit(true); }
+  }, 500);
+}
+function buildGuessing(el, cat) {
+  const ds = drawingsList(S.drawings).filter(d => d.uid !== DB.uid);
+  const opts = drawingsList(S.drawings).map(d => d.uid).filter(u => u !== DB.uid);
+  el.innerHTML = `<div class="p-title">${esc(cat.title)}</div><div class="p-sub">¿Quién dibujó cada uno? Tu propio dibujo no aparece.</div>
+    <div class="cands" style="grid-template-columns:repeat(auto-fill,minmax(220px,1fr))">${ds.map(d => `<div class="cand"><div class="ci" style="background:#fff">${imgBox(d.img, 'Dibujo')}</div>
+      <div class="cn">Dibujo ${d.n}</div><div style="padding:0 8px 8px"><select data-owner="${esc(d.uid)}"><option value="">Elegí sospechoso</option>${opts.map(u => `<option value="${esc(u)}">${esc(playerName(u))}</option>`).join('')}</select></div></div>`).join('') || '<div class="muted">No hay dibujos para adivinar.</div>'}</div>
+    <div data-bind="gstatus"></div>`;
+  $$('select', el).forEach(s => s.onchange = () => DB.set(`guesses/${cat.id}/${DB.uid}/${s.dataset.owner}`, s.value || null));
+}
+function patchGuessing(el, cat) {
+  const mine = (S.guesses && S.guesses[cat.id] && S.guesses[cat.id][DB.uid]) || {};
+  let n = 0; const sel = $$('select[data-owner]', el);
+  sel.forEach(s => { const v = mine[s.dataset.owner] || ''; if (document.activeElement !== s && s.value !== v) s.value = v; if (v) n++; });
+  setBind(el, 'gstatus', sel.length ? `<div class="status-ok">${n} de ${sel.length} sospechosos asignados</div>` : '');
+}
+function buildCollab(el, cat, view) {
+  el.innerHTML = `<div class="p-title">${esc(cat.title)}</div><div class="p-sub" style="font-size:18px;color:var(--text)">${esc(cat.prompt || '')}</div>
+    <div class="timer-pill" data-bind="timer"></div><div class="pad-wrap"><canvas style="aspect-ratio:16/9"></canvas></div><div id="cTb"></div>
+    <div class="hint">Todos dibujan en el mismo lienzo. Limpiar solo borra lo tuyo.</div>`;
+  const pad = syncedPad($('canvas', el), 'collab/' + cat.id, { cursorKind: 'c', size: 14 });
+  view.pad = pad; pad.setRemote(S.collab);
+  const upd = () => { if (pad.dead) collabListeners.delete(upd); else pad.setRemote(S.collab); };
+  collabListeners.add(upd);
+  $('#cTb').appendChild(padToolbar(pad, { clearLabel: 'Borrar lo mío' }));
+}
+function playerHallHTML() {
+  const by = {};
+  hallEntries().forEach(e => { (by[e.year] = by[e.year] || []).push(e); });
+  const years = Object.keys(by).sort((a, b) => b - a);
+  if (!years.length) return '<div class="hint">El Salón de la Fama está vacío.</div>';
+  return years.map(y => `<div class="section-label" style="color:var(--comb);font-size:18px">${y}</div>${by[y].map(e => `<div class="card" style="padding:12px 14px;margin-bottom:8px;display:flex;gap:12px;align-items:center">
+    ${e.img ? `<img src="${esc(e.img)}" style="width:64px;height:52px;object-fit:cover;border-radius:8px" alt="">` : ''}<div><div class="muted" style="font-weight:600">${esc(e.title)}</div>
+    <div style="font-weight:800;color:var(--gold);font-size:18px">${esc(e.winner || 'Por definir')}</div></div></div>`).join('')}`).join('');
+}
+
+/* =====================================================================
+   HOST VIEW
+   ===================================================================== */
+const HostView = {
+  tab: 'show', built: false, mirror: null, showKey: null, edSel: null,
+  render() {
+    if (!S.config.pin) return;
+    if (sessionStorage.getItem('pollo_host') !== String(S.config.pin)) return this.renderGate();
+    if (!this.built) this.buildShell();
+    this.renderTab(false);
+  },
+  renderGate() {
+    if ($('#gate')) return;
+    this.built = false;
+    app.innerHTML = `<div class="p-wrap"><div class="join-card card" id="gate"><div class="row">${logoSVG(56)}<div class="display" style="color:var(--gold);font-size:24px">Panel del host</div></div>
+      <label class="field"><span>PIN</span><input type="password" id="pin" inputmode="numeric" autocomplete="off"></label>
+      <button class="btn gold big" style="width:100%" id="pinGo">Entrar</button>
+      ${S.config.pin === '1234' ? '<p class="muted">El PIN por defecto es 1234. Cambialo en Ajustes.</p>' : ''}</div></div>`;
+    const go = () => { if ($('#pin').value === String(S.config.pin)) { sessionStorage.setItem('pollo_host', String(S.config.pin)); this.render(); } else toast('PIN incorrecto'); };
+    $('#pinGo').onclick = go; $('#pin').addEventListener('keydown', e => { if (e.key === 'Enter') go(); }); $('#pin').focus();
+  },
+  buildShell() {
+    this.built = true;
+    app.innerHTML = `<div class="h-wrap"><div class="h-head">${logoSVG(46)}<h1>${esc(S.config.title || 'Pollo Awards')} ${esc(S.config.year || '')}</h1><div class="grow"></div>
+      <a class="btn small" href="${viewURL('stage')}" target="_blank">Abrir pantalla para compartir</a><a class="btn small ghost" href="${viewURL('')}" target="_blank">Abrir vista de jugador</a></div>
+      ${DEMO ? '<div class="demo-banner">MODO DEMO: los datos viven solo en este navegador. Para el evento real configurá Firebase en config.js (ver README).</div>' : ''}
+      <div class="h-tabs" style="margin-bottom:14px"><button data-t="show">Show</button><button data-t="cats">Categorías</button><button data-t="hall">Salón de la Fama</button><button data-t="players">Jugadores</button><button data-t="settings">Ajustes</button></div>
+      <div id="htab"></div></div>`;
+    $$('.h-tabs button').forEach(b => b.onclick = () => { this.tab = b.dataset.t; this.renderTab(true); });
+    this.renderTab(true);
+  },
+  renderTab(fresh) {
+    $$('.h-tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === this.tab));
+    const el = $('#htab');
+    if (fresh) { this.showKey = null; this.mirror = null; el.innerHTML = ''; }
+    if (this.tab === 'show') return this.renderShow(el);
+    if (this.tab === 'cats') { if (fresh) buildCatsTab(el); else renderCatList(); return; }
+    if (this.tab === 'hall') { if (fresh) buildHallEditor(el); return; }
+    if (this.tab === 'players') return renderPlayersTab(el);
+    if (this.tab === 'settings') { if (fresh) buildSettings(el); }
+  },
+  renderShow(el) {
+    const st = S.stage || {}; const list = allSteps();
+    const i = list.findIndex(s => sameStep(s, st)); const next = list[i + 1];
+    const k = JSON.stringify([st.phase, st.cat, st.idx, st.t, V.cats, V.results, list.length]);
+    if (k !== this.showKey) {
+      this.showKey = k;
+      const cat = curCat();
+      let html = '';
+      let curGroup = undefined;
+      list.forEach((s, j) => {
+        if (s.cat !== curGroup) {
+          if (curGroup !== undefined) html += '</div>';
+          curGroup = s.cat; const c = getCat(s.cat);
+          html += `<div class="grp"><div class="gt">${c ? `<span class="tp">${esc(TYPE_SHORT[c.type] || '')}</span>${esc(c.title)}` : 'General'}</div>`;
+        }
+        html += `<button class="st ${j === i ? 'cur' : j < i ? 'past' : ''}" data-j="${j}">${esc(stepLabel(s))}</button>`;
+      });
+      html += '</div>';
+      el.innerHTML = `<div class="h-grid"><div>
+        <div class="card now-card"><div class="now-label">Ahora en pantalla</div><div class="now-step">${esc(stepLabel(st))}</div><div class="now-cat">${cat ? esc(cat.title) : ''}</div>
+          <div class="row" style="margin-top:14px"><button class="btn big" id="prevB">Anterior</button><button class="btn gold big grow" id="nextB" ${next ? '' : 'disabled'}>Siguiente</button></div>
+          <div class="next-line">Siguiente: <b>${next ? esc(stepLabel(next)) + (next.cat && next.cat !== st.cat ? ` (${esc(getCat(next.cat).title)})` : '') : 'nada, se terminó'}</b></div>
+          <div class="stats" id="hstats"></div>
+          <div class="row" style="margin-top:12px" id="hquick"></div></div>
+        <div class="h-mirror" id="hmirror"></div></div>
+        <div class="card"><div class="now-label" style="margin-bottom:8px">Guion completo (clic para saltar)</div><div class="steps">${html}</div></div></div>`;
+      $('#prevB').onclick = () => stepNav(-1);
+      $('#nextB').onclick = () => stepNav(1);
+      $$('.steps .st', el).forEach(b => b.onclick = () => goTo(list[+b.dataset.j]));
+      const cur = $('.steps .st.cur', el); if (cur) cur.scrollIntoView({ block: 'center' });
+      this.mirror = makeMirror($('#hmirror'));
+      this.renderQuick();
+    }
+    this.mirror.update();
+    this.renderStats();
+  },
+  renderQuick() {
+    const st = S.stage || {}; const q = $('#hquick'); if (!q) return;
+    const timed = st.phase === 'drawing' || st.phase === 'collab';
+    q.innerHTML = (timed ? '<button class="btn small" data-q="plus">+30 s</button><button class="btn small" data-q="stop">Terminar tiempo</button>' : '')
+      + (st.cat && st.phase === 'voting' ? '<button class="btn small" data-q="resetv">Reiniciar votos de esta categoría</button>' : '')
+      + (st.cat && st.phase === 'collab' ? '<button class="btn small" data-q="clearc">Limpiar pizarra</button>' : '')
+      + `<button class="btn small" data-q="doodle">${S.config.allowDoodle === false ? 'Permitir garabatos' : 'Bloquear garabatos'}</button><button class="btn small" data-q="clearink">Borrar garabatos</button>`;
+    q.onclick = async e => {
+      const b = e.target.closest('button'); if (!b) return; const s = S.stage || {};
+      if (b.dataset.q === 'plus') DB.update('stage', { endsAt: Math.max(s.endsAt || 0, DB.now()) + 30000 });
+      if (b.dataset.q === 'stop') DB.update('stage', { endsAt: DB.now() });
+      if (b.dataset.q === 'resetv' && confirm('¿Borrar todos los votos de esta categoría?')) DB.remove('votes/' + s.cat);
+      if (b.dataset.q === 'clearc' && confirm('¿Borrar todo lo dibujado en la pizarra?')) DB.remove('collab/' + s.cat);
+      if (b.dataset.q === 'doodle') { await DB.update('config', { allowDoodle: S.config.allowDoodle === false }); }
+      if (b.dataset.q === 'clearink') DB.remove('ink');
+    };
+  },
+  renderStats() {
+    const s = $('#hstats'); if (!s) return; const st = S.stage || {};
+    const on = onlineUids().length, total = Object.keys(S.players || {}).length;
+    let html = `<div class="stat">Conectados <b>${on}</b> / ${total}</div>`;
+    if (st.cat) {
+      const vs = Object.values((S.votes && S.votes[st.cat]) || {});
+      if (['voting', 'closed', 'reveal'].includes(st.phase)) html += `<div class="stat">Votos <b>${vs.filter(v => v && v.pick).length}</b></div><div class="stat">Quinielas <b>${vs.filter(v => v && v.predict).length}</b></div>`;
+      if (['drawing', 'gallery', 'guessing'].includes(st.phase)) html += `<div class="stat">Dibujos <b>${Object.keys(S.drawings || {}).length}</b></div>`;
+    }
+    if (st.endsAt) html += '<div class="stat">Tiempo <b data-bind="timer"></b></div>';
+    if (S.appeals) html += `<div class="stat">Apelaciones <b>${S.appeals}</b></div>`;
+    if (s._h !== html) { s._h = html; s.innerHTML = html; }
+    const qk = JSON.stringify([st.phase, st.cat, S.config.allowDoodle]);
+    if ($('#hquick')._k !== qk) { $('#hquick')._k = qk; this.renderQuick(); }
+  }
+};
+
+/* ---------- host: categories editor ---------- */
+function buildCatsTab(el) {
+  el.innerHTML = `<div class="ed-grid"><div><div class="card" style="padding:12px"><div class="row" style="margin-bottom:10px"><select id="newType" class="grow">${Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>
+    <button class="btn gold small" id="addCat">Agregar</button></div><div class="cat-list" id="catList"></div></div></div><div class="card" id="catEd"></div></div>`;
+  $('#addCat').onclick = async () => {
+    const type = $('#newType').value; const id = newId();
+    const max = Math.max(0, ...catsSorted().map(c => c.order || 0));
+    const base = { type, title: { classic: 'Nueva categoría', draw: 'Dibujá...', guess: 'Adiviná quién dibujó', collab: 'Pizarra colaborativa', memoriam: 'In Memoriam', slide: 'Categoría patrocinada por' }[type], subtitle: '', proposer: '', order: max + 10 };
+    if (['draw', 'guess', 'collab'].includes(type)) { base.prompt = ''; base.seconds = type === 'collab' ? 120 : 90; }
+    await DB.set('cats/' + id, base); await sleep(60);
+    HostView.edSel = id; renderCatList(); buildCatEditor();
+  };
+  $('#catList').onclick = async e => {
+    const it = e.target.closest('.ci'); if (!it) return; const id = it.dataset.id;
+    const act = e.target.dataset.act;
+    if (act === 'up' || act === 'down') {
+      const cs = catsSorted(); const i = cs.findIndex(c => c.id === id); const j = act === 'up' ? i - 1 : i + 1;
+      if (j < 0 || j >= cs.length) return; [cs[i], cs[j]] = [cs[j], cs[i]];
+      const o = {}; cs.forEach((c, k) => { o[`${c.id}/order`] = (k + 1) * 10; }); await DB.update('cats', o); return;
+    }
+    HostView.edSel = id; renderCatList(); buildCatEditor();
+  };
+  if (!HostView.edSel || !S.cats[HostView.edSel]) HostView.edSel = (catsSorted()[0] || {}).id || null;
+  renderCatList(); buildCatEditor();
+}
+function renderCatList() {
+  const el = $('#catList'); if (!el) return;
+  const html = catsSorted().map((c, i) => `<div class="ci ${c.id === HostView.edSel ? 'on' : ''}" data-id="${c.id}"><div class="cn">${i + 1}. ${esc(c.title || 'Sin título')}<span class="ct">${esc(TYPE_LABEL[c.type] || '')}${S.results[c.id] ? ' / ya tiene resultados' : ''}</span></div>
+    <button class="mini-btn" data-act="up" title="Subir">▲</button><button class="mini-btn" data-act="down" title="Bajar">▼</button></div>`).join('') || '<div class="muted">Todavía no hay categorías.</div>';
+  if (el._h !== html) { el._h = html; el.innerHTML = html; }
+}
+function imgDrop(current, onChange, label = 'Clic, arrastrar o pegar imagen') {
+  const d = document.createElement('div'); d.className = 'img-drop'; d.tabIndex = 0;
+  const paint = v => { d.innerHTML = v ? `<img src="${esc(v)}" alt="">` : esc(label); };
+  paint(current);
+  const set = async v => { paint(v); await onChange(v); };
+  const fromFile = async f => { if (f && f.type.startsWith('image/')) set(await fileToDataURL(f)); };
+  d.onclick = () => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.onchange = () => fromFile(i.files[0]); i.click(); };
+  d.addEventListener('dragover', e => { e.preventDefault(); d.style.borderColor = 'var(--gold)'; });
+  d.addEventListener('dragleave', () => { d.style.borderColor = ''; });
+  d.addEventListener('drop', e => { e.preventDefault(); d.style.borderColor = ''; fromFile(e.dataTransfer.files[0]); });
+  d.addEventListener('paste', e => {
+    const items = [...(e.clipboardData && e.clipboardData.items || [])];
+    const f = items.find(i => i.type.startsWith('image/')); if (f) { e.preventDefault(); fromFile(f.getAsFile()); return; }
+    const t = e.clipboardData.getData('text'); if (/^https?:\/\//i.test(t.trim())) { e.preventDefault(); set(t.trim()); }
+  });
+  d.clear = () => set('');
+  return d;
+}
+function buildCatEditor() {
+  const el = $('#catEd'); if (!el) return;
+  const cat = getCat(HostView.edSel);
+  if (!cat) { el.innerHTML = '<div class="muted">Elegí o agregá una categoría.</div>'; return; }
+  const live = ['draw', 'guess', 'collab'].includes(cat.type);
+  const hasNoms = ['classic', 'memoriam'].includes(cat.type);
+  el.innerHTML = `<div class="row"><div class="display grow" style="color:var(--gold);font-size:20px">${esc(TYPE_LABEL[cat.type])}</div><button class="btn small red" id="delCat">Eliminar categoría</button></div>
+    <label class="field"><span>Título</span><input type="text" data-f="title"></label>
+    <label class="field"><span>${cat.type === 'memoriam' ? 'Subtítulo solemne' : 'Comentario o chiste de la categoría'}</span><input type="text" data-f="subtitle"></label>
+    ${cat.type !== 'slide' ? '<label class="field"><span>Propuesta por</span><input type="text" data-f="proposer" placeholder="Quién se inventó esto"></label>' : ''}
+    ${live ? `<label class="field"><span>${cat.type === 'collab' ? 'Tema de la pizarra' : 'Qué hay que dibujar'}</span><input type="text" data-f="prompt"></label>
+      <label class="field" style="max-width:200px"><span>Segundos</span><input type="number" min="15" max="900" data-f="seconds"></label>` : ''}
+    ${cat.type === 'slide' ? '<div class="section-label">Imagen (opcional)</div><div id="slideImg"></div>' : ''}
+    ${hasNoms ? `<div class="row" style="margin-top:16px"><div class="section-label grow" style="margin:0">${cat.type === 'memoriam' ? 'En memoria de' : 'Nominados'}</div>
+      ${cat.type === 'classic' ? '<button class="btn small" id="champs">Traer campeones del Salón de la Fama</button>' : ''}<button class="btn small gold" id="addNom">Agregar</button></div>
+      <p class="muted" style="font-size:13px;margin:6px 0 10px">Imagen: clic para subir, arrastrá un archivo, o seleccioná el cuadro y pegá (Ctrl+V) una imagen o un link.</p><div id="noms"></div>` : ''}`;
+  $$('[data-f]', el).forEach(inp => {
+    const f = inp.dataset.f; inp.value = cat[f] ?? '';
+    const save = debounce(() => DB.update('cats/' + cat.id, { [f]: inp.type === 'number' ? Math.max(15, +inp.value || 90) : inp.value }), 350);
+    inp.addEventListener('input', () => { save(); if (f === 'title') setTimeout(renderCatList, 500); });
+  });
+  $('#delCat').onclick = async () => { if (!confirm(`¿Eliminar "${cat.title}"?`)) return; await DB.remove('cats/' + cat.id); await sleep(60); HostView.edSel = (catsSorted()[0] || {}).id || null; renderCatList(); buildCatEditor(); };
+  if (cat.type === 'slide') $('#slideImg').appendChild(imgDrop(cat.img, v => DB.update('cats/' + cat.id, { img: v })));
+  if (hasNoms) {
+    const box = $('#noms');
+    nomineesOf(cat).forEach((n, i, arr) => {
+      const row = document.createElement('div'); row.className = 'nom-ed';
+      row.innerHTML = `<div class="img-slot"></div><div class="col"><input type="text" data-n="name" placeholder="Nombre"><textarea data-n="comment" placeholder="${cat.type === 'memoriam' ? 'Epitafio' : 'Comentario en broma'}" rows="2"></textarea></div>
+        <div class="col"><button class="mini-btn" data-m="up" ${i === 0 ? 'disabled' : ''}>▲</button><button class="mini-btn" data-m="down" ${i === arr.length - 1 ? 'disabled' : ''}>▼</button><button class="mini-btn" data-m="noimg">Sin imagen</button><button class="mini-btn" data-m="del">Quitar</button></div>`;
+      const drop = imgDrop(n.img, v => DB.update(`cats/${cat.id}/nominees/${n.id}`, { img: v }));
+      $('.img-slot', row).appendChild(drop);
+      $$('[data-n]', row).forEach(inp => {
+        inp.value = n[inp.dataset.n] || '';
+        const save = debounce(() => DB.update(`cats/${cat.id}/nominees/${n.id}`, { [inp.dataset.n]: inp.value }), 350);
+        inp.addEventListener('input', save);
+      });
+      row.addEventListener('click', async e => {
+        const m = e.target.dataset.m; if (!m) return;
+        if (m === 'noimg') return drop.clear();
+        if (m === 'del') { if (!confirm(`¿Quitar "${n.name}"?`)) return; await DB.remove(`cats/${cat.id}/nominees/${n.id}`); }
+        if (m === 'up' || m === 'down') {
+          const j = m === 'up' ? i - 1 : i + 1; const a = arr.slice(); [a[i], a[j]] = [a[j], a[i]];
+          const o = {}; a.forEach((x, k) => { o[`${x.id}/order`] = (k + 1) * 10; }); await DB.update(`cats/${cat.id}/nominees`, o);
+        }
+        await sleep(60); buildCatEditor();
+      });
+      box.appendChild(row);
+    });
+    $('#addNom').onclick = async () => {
+      const max = Math.max(0, ...nomineesOf(cat).map(n => n.order || 0));
+      await DB.set(`cats/${cat.id}/nominees/${newId()}`, { name: cat.type === 'memoriam' ? 'Algo que murió' : 'Nuevo nominado', comment: '', img: '', order: max + 10 });
+      await sleep(60); buildCatEditor();
+      const last = $$('#noms .nom-ed input[data-n=name]').pop(); if (last) { last.focus(); last.select(); }
+    };
+    if ($('#champs')) $('#champs').onclick = () => champsModal(cat);
+  }
+}
+function champsModal(cat) {
+  const es = hallEntries().filter(e => e.winner && e.winner !== 'Nadie');
+  const bg = document.createElement('div'); bg.className = 'modal-bg';
+  bg.innerHTML = `<div class="modal"><div class="display" style="color:var(--gold);font-size:22px">Batalla de campeones</div><p class="muted">Elegí ganadores de años anteriores para que compitan en "${esc(cat.title)}".</p>
+    ${es.map((e, i) => `<label class="row" style="padding:6px 0;border-bottom:1px solid var(--line)"><input type="checkbox" data-i="${i}"><span class="grow"><b>${esc(e.winner)}</b> <span class="muted">${esc(e.title)} (${e.year})</span></span></label>`).join('') || '<p class="muted">Todavía no hay ganadores marcados en el Salón de la Fama.</p>'}
+    <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="btn" data-x>Cancelar</button><button class="btn gold" data-ok>Agregar seleccionados</button></div></div>`;
+  document.body.appendChild(bg);
+  bg.onclick = async e => {
+    if (e.target === bg || e.target.dataset.x !== undefined) return bg.remove();
+    if (e.target.dataset.ok !== undefined) {
+      let max = Math.max(0, ...nomineesOf(cat).map(n => n.order || 0)); const o = {};
+      $$('input:checked', bg).forEach(c => { const en = es[+c.dataset.i]; max += 10; o[newId()] = { name: en.winner, comment: `Ganador de "${en.title}" en ${en.year}`, img: en.img || '', order: max }; });
+      if (Object.keys(o).length) await DB.update(`cats/${cat.id}/nominees`, o);
+      bg.remove(); await sleep(60); buildCatEditor();
+    }
+  };
+}
+
+/* ---------- host: hall of fame editor ---------- */
+function buildHallEditor(el) {
+  const by = {};
+  hallEntries().forEach(e => { (by[e.year] = by[e.year] || []).push(e); });
+  const years = Object.keys(by).sort((a, b) => b - a);
+  el.innerHTML = `<div class="card hall-ed"><div class="row"><div class="grow muted">Hacé clic en un nominado para marcarlo como ganador. Las categorías que se votan en vivo se agregan solas al año actual.</div>
+    <button class="btn small" id="addYear">Agregar año</button>${!(S.hall[2023] || S.hall[2024]) ? '<button class="btn small gold" id="seedHall">Cargar 2023 y 2024</button>' : ''}</div>
+    ${years.map(y => `<div class="row"><div class="yr grow">${y}</div><button class="btn small" data-addentry="${y}">Agregar categoría</button></div>${by[y].map(e => `
+      <div class="he" data-y="${y}" data-id="${e.id}"><div class="row"><input type="text" data-h="title" value="${esc(e.title)}" class="grow" style="font-weight:700"><div class="hi"></div><button class="mini-btn" data-hx="edit">Editar nominados</button><button class="mini-btn" data-hx="del">Eliminar</button></div>
+      <div class="nl">${(e.nominees || []).map(n => `<button data-win="${esc(n)}" class="${e.winner === n ? 'w' : ''}">${esc(n)}</button>`).join('')}${e.winner && !(e.nominees || []).includes(e.winner) ? `<button class="w" disabled>${esc(e.winner)}</button>` : ''}</div>
+      <textarea class="hidden" data-h="nominees" rows="4" style="margin-top:8px" placeholder="Un nominado por línea">${esc((e.nominees || []).join('\n'))}</textarea></div>`).join('')}`).join('') || '<p class="muted">Vacío.</p>'}</div>`;
+  $$('.he', el).forEach(he => {
+    const y = he.dataset.y, id = he.dataset.id, path = `hall/${y}/${id}`; const e = S.hall[y][id];
+    $('.hi', he).appendChild(Object.assign(imgDrop(e.img, v => DB.update(path, { img: v }), 'Imagen ganador'), { style: 'width:70px;height:50px;font-size:10px' }));
+    $('[data-h=title]', he).addEventListener('input', debounce(ev => DB.update(path, { title: ev.target.value }), 400));
+    const ta = $('[data-h=nominees]', he);
+    ta.addEventListener('input', debounce(() => DB.update(path, { nominees: ta.value.split('\n').map(s => s.trim()).filter(Boolean) }), 500));
+    he.addEventListener('click', async ev => {
+      const t = ev.target;
+      if (t.dataset.win !== undefined) { const cur = S.hall[y][id].winner; await DB.update(path, { winner: cur === t.dataset.win ? '' : t.dataset.win }); await sleep(60); buildHallEditor(el); }
+      if (t.dataset.hx === 'edit') { if (!ta.classList.toggle('hidden')) ta.focus(); else { await sleep(600); buildHallEditor(el); } }
+      if (t.dataset.hx === 'del' && confirm('¿Eliminar esta entrada del Salón de la Fama?')) { await DB.remove(path); await sleep(60); buildHallEditor(el); }
+    });
+  });
+  $$('[data-addentry]', el).forEach(b => b.onclick = async () => { await DB.set(`hall/${b.dataset.addentry}/${newId()}`, { title: 'Nueva categoría', nominees: [], winner: '', img: '', order: 999 }); await sleep(60); buildHallEditor(el); });
+  $('#addYear').onclick = async () => { const y = prompt('¿Qué año?', String((S.config.year || new Date().getFullYear()) - 1)); if (!y || !/^\d{4}$/.test(y)) return; await DB.set(`hall/${y}/${newId()}`, { title: 'Nueva categoría', nominees: [], winner: '', img: '', order: 999 }); await sleep(60); buildHallEditor(el); };
+  if ($('#seedHall')) $('#seedHall').onclick = async () => { await seedHall(); await sleep(80); buildHallEditor(el); };
+}
+async function seedHall() {
+  const o = {};
+  for (const [y, list] of Object.entries(window.POLLO_SEED_HALL || {})) list.forEach(([title, noms], i) => { o[`${y}/seed${i}`] = { title, nominees: noms, winner: '', img: '', order: i * 10 }; });
+  await DB.update('hall', o);
+}
+async function seedShow() {
+  const o = {};
+  (window.POLLO_SEED_SHOW || []).forEach((c, i) => {
+    const id = newId() + i; const cat = { type: c.type, title: c.title, subtitle: c.subtitle || '', proposer: c.proposer || '', order: (i + 1) * 10 };
+    if (c.prompt) cat.prompt = c.prompt; if (c.seconds) cat.seconds = c.seconds;
+    if (c.nominees) { cat.nominees = {}; c.nominees.forEach(([name, comment], k) => { cat.nominees['n' + k + newId()] = { name, comment, img: '', order: (k + 1) * 10 }; }); }
+    o[id] = cat;
+  });
+  await DB.update('cats', o);
+}
+
+/* ---------- host: players & settings ---------- */
+function renderPlayersTab(el) {
+  const uids = Object.keys(S.players || {}).sort((a, b) => playerName(a).localeCompare(playerName(b)));
+  const html = `<div class="card"><div class="now-label" style="margin-bottom:8px">${uids.length} perfiles, ${onlineUids().length} conectados</div>${uids.map(u => `<div class="pl-row"><span class="dot ${isOnline(u) ? 'on' : ''}"></span>${avatarHTML(u, 40)}<b class="grow">${esc(playerName(u))}</b>
+    <span class="muted">Quiniela ${oracleScores()[u] || 0} / Detective ${detectiveScores()[u] || 0}</span><button class="mini-btn" data-kick="${u}">Quitar</button></div>`).join('') || '<p class="muted">Nadie ha entrado todavía.</p>'}</div>`;
+  if (el._h !== html) { el._h = html; el.innerHTML = html; $$('[data-kick]', el).forEach(b => b.onclick = () => { if (confirm(`¿Quitar a ${playerName(b.dataset.kick)}? Puede volver a entrar.`)) DB.remove('players/' + b.dataset.kick); }); }
+}
+function buildSettings(el) {
+  const c = S.config;
+  el.innerHTML = `<div class="h-grid"><div class="card"><div class="now-label">Evento</div>
+    <label class="field"><span>Nombre del evento</span><input type="text" data-c="title"></label>
+    <label class="field"><span>Año</span><input type="number" data-c="year"></label>
+    <label class="field"><span>PIN del host</span><input type="text" data-c="pin"></label>
+    <label class="row" style="margin-top:12px"><input type="checkbox" id="allowDoodle" ${c.allowDoodle === false ? '' : 'checked'}> Permitir garabatos sobre la pantalla compartida</label>
+    <div class="now-label" style="margin-top:20px">Links</div>
+    <p>Jugadores: <b>${esc(joinURL())}</b></p><p>Pantalla para compartir en Meet: <b>${esc(viewURL('stage'))}</b></p>
+    <p class="muted">Tip: en Meet compartí la <b>pestaña</b> de la pantalla (no la ventana) y marcá "Compartir también el audio de la pestaña" para que suenen el redoble y la fanfarria. Tocá "Activar sonido" una vez.</p></div>
+    <div class="card"><div class="now-label">Datos</div>
+    <div class="row" style="margin-top:10px"><button class="btn" id="exp">Exportar respaldo</button><button class="btn" id="imp">Importar respaldo</button></div>
+    <div class="row" style="margin-top:10px"><button class="btn" id="seedS">Agregar categorías de ejemplo</button>${!(S.hall[2023] || S.hall[2024]) ? '<button class="btn" id="seedH">Cargar historial 2023 y 2024</button>' : ''}</div>
+    <div class="row" style="margin-top:22px"><button class="btn red" id="resetShow">Reiniciar show</button></div><p class="muted" style="font-size:14px">Borra votos, quinielas, dibujos, resultados y garabatos, y vuelve a la sala de espera. Mantiene categorías, jugadores y Salón de la Fama.</p>
+    <div class="row" style="margin-top:12px"><button class="btn red" id="wipe">Borrar TODO</button></div></div></div>`;
+  $$('[data-c]', el).forEach(inp => {
+    const f = inp.dataset.c; inp.value = c[f] ?? '';
+    inp.addEventListener('input', debounce(async () => {
+      const v = f === 'year' ? (+inp.value || new Date().getFullYear()) : inp.value;
+      if (f === 'pin' && !String(v).trim()) return;
+      await DB.update('config', { [f]: v }); if (f === 'pin') sessionStorage.setItem('pollo_host', String(v));
+    }, 500));
+  });
+  $('#allowDoodle').onchange = e => DB.update('config', { allowDoodle: e.target.checked });
+  $('#exp').onclick = async () => { const all = (await DB.get('')) || {}; delete all.ink; delete all.cursors; delete all.reactions; download(`pollo-awards-${S.config.year || ''}.json`, JSON.stringify(all, null, 1)); };
+  $('#imp').onclick = () => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = 'application/json';
+    i.onchange = async () => { try { const data = JSON.parse(await i.files[0].text()); if (!confirm('Esto reemplaza TODO lo que hay ahora. ¿Seguro?')) return; await DB.set('', data); toast('Respaldo importado'); } catch (e) { toast('Ese archivo no es un respaldo válido'); } };
+    i.click();
+  };
+  $('#seedS').onclick = async () => { await seedShow(); toast('Categorías de ejemplo agregadas'); };
+  if ($('#seedH')) $('#seedH').onclick = async () => { await seedHall(); toast('Historial cargado'); };
+  $('#resetShow').onclick = async () => {
+    if (!confirm('¿Reiniciar el show? Se borran votos, dibujos y resultados.')) return;
+    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
+    toast('Show reiniciado');
+  };
+  $('#wipe').onclick = async () => {
+    if (prompt('Escribí BORRAR para eliminar absolutamente todo') !== 'BORRAR') return;
+    await DB.set('', { config: { title: 'Pollo Awards', year: new Date().getFullYear(), pin: String(S.config.pin || '1234'), allowDoodle: true, seeded: true }, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now() } });
+    toast('Todo borrado');
+  };
+}
+
+/* =====================================================================
+   boot
+   ===================================================================== */
+const VIEWS = { stage: StageView, play: PlayerView, host: HostView };
+async function main() {
+  try { await DB.init(); }
+  catch (e) { console.error(e); app.innerHTML = `<div class="boot" style="flex-direction:column;text-align:center;padding:20px">No se pudo conectar a Firebase.<br><span class="muted" style="font-family:var(--body);font-size:16px">${esc(e.message || e)}</span></div>`; return; }
+  const need = new Set(['config', 'cats', 'stage', 'players', 'results', 'hall']);
+  const mark = k => { need.delete(k); if (!need.size && !ready) { ready = true; onReady(); } };
+  const s = (path, key, def, opts = {}) => sub(path, key, def, { ...opts, after: v => { if (opts.after) opts.after(v); mark(key); } });
+  s('config', 'config', {});
+  s('cats', 'cats', {});
+  s('stage', 'stage', { phase: 'lobby' }, { after: () => ensureCatSubs() });
+  s('players', 'players', {});
+  s('results', 'results', {});
+  s('hall', 'hall', {});
+  sub('votes', 'votes', {});
+  sub('guesses', 'guesses', {});
+  sub('respects', 'respects', {});
+  sub('appeals', 'appeals', 0);
+  setInterval(() => { updateTimers(); }, 250);
+  setInterval(() => { if (S.players[DB.uid] && VIEW === 'play') DB.update('players/' + DB.uid, { seen: DB.now() }); scheduleRender(); }, 20000);
+}
+async function onReady() {
+  if (VIEW === 'host' && !S.config.seeded) {
+    await DB.update('config', { title: S.config.title || 'Pollo Awards', year: S.config.year || new Date().getFullYear(), pin: S.config.pin || '1234', allowDoodle: true, seeded: true });
+    if (!Object.keys(S.cats).length) await seedShow();
+    if (!Object.keys(S.hall).length) await seedHall();
+    if (!S.stage || !S.stage.t) await DB.set('stage', { phase: 'lobby', cat: null, idx: 0, t: DB.now() });
+  }
+  if (VIEW === 'play' && S.players[DB.uid]) DB.update('players/' + DB.uid, { seen: DB.now() });
+  scheduleRender();
+}
+main();

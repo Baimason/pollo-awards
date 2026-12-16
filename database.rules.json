@@ -1,0 +1,8 @@
+{
+  "rules": {
+    "$show": {
+      ".read": "auth != null",
+      ".write": "auth != null"
+    }
+  }
+}
