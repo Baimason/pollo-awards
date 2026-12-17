@@ -71,6 +71,37 @@ function logoInner(size) {
 }
 function joinURL() { const c = S && S.config && S.config.joinUrl; if (c && c.trim()) return c.trim(); return location.origin + location.pathname + (DEMO ? '?demo=1' : ''); }
 function displayURL() { return joinURL().replace(/^https?:\/\//, '').replace(/\/(index\.html)?$/, ''); }
+/* ---------- fonts ----------
+   Curated Google Fonts. Each entry lists only weights the family really has (asking for a missing weight breaks the request). */
+const FONTS_DISPLAY = {
+  'Bungee': '', 'Luckiest Guy': '', 'Bangers': '', 'Lilita One': '', 'Titan One': '', 'Rubik Mono One': '', 'Press Start 2P': '',
+  'Black Ops One': '', 'Permanent Marker': '', 'Creepster': '', 'Fredoka': ':wght@700', 'Anton': '', 'Bebas Neue': '', 'Righteous': '', 'Bowlby One': ''
+};
+const FONTS_BODY = {
+  'Outfit': ':wght@400;600;800', 'Nunito': ':wght@400;600;800', 'Poppins': ':wght@400;600;800', 'Rubik': ':wght@400;600;800', 'Inter': ':wght@400;600;800',
+  'Montserrat': ':wght@400;600;800', 'Quicksand': ':wght@400;600;700', 'Comic Neue': ':wght@400;700', 'Space Grotesk': ':wght@400;600;700', 'Baloo 2': ':wght@400;600;800'
+};
+const fontLoaded = new Set(['Bungee', 'Outfit']);
+function loadFont(name, axes) {
+  if (!name || fontLoaded.has(name)) return; fontLoaded.add(name);
+  const l = document.createElement('link'); l.rel = 'stylesheet';
+  l.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(name).replace(/%20/g, '+')}${axes || ''}&display=swap`;
+  document.head.appendChild(l);
+}
+function FD() { const f = (S.config && S.config.fonts && S.config.fonts.display) || 'Bungee'; return `'${f}', Impact, sans-serif`; }
+function FB() { const f = (S.config && S.config.fonts && S.config.fonts.body) || 'Outfit'; return `'${f}', system-ui, sans-serif`; }
+let fontKey = null;
+function refreshFonts() {
+  const f = (S.config && S.config.fonts) || {};
+  const k = JSON.stringify(f); if (k === fontKey) return; fontKey = k;
+  const d = f.display || 'Bungee', b = f.body || 'Outfit';
+  loadFont(d, FONTS_DISPLAY[d]); loadFont(b, FONTS_BODY[b]);
+  const r = document.documentElement.style;
+  r.setProperty('--display', `'${d}', 'Impact', system-ui, sans-serif`);
+  r.setProperty('--body', `'${b}', system-ui, -apple-system, 'Segoe UI', sans-serif`);
+  document.body.classList.toggle('custom-display', d !== 'Bungee');
+  document.body.classList.toggle('caps-titles', f.caps !== false);
+}
 let logoKey = null;
 function refreshLogos() {
   const k = (S.config && S.config.logo) || '';
@@ -211,7 +242,7 @@ let renderQueued = false;
 function scheduleRender() {
   if (!ready || renderQueued) return;
   renderQueued = true;
-  setTimeout(() => { renderQueued = false; try { VIEWS[VIEW].render(); refreshLogos(); } catch (e) { console.error(e); } }, 16);
+  setTimeout(() => { renderQueued = false; try { refreshFonts(); VIEWS[VIEW].render(); refreshLogos(); } catch (e) { console.error(e); } }, 16);
 }
 
 /* ---------- domain helpers ---------- */
@@ -613,21 +644,21 @@ function drawPoolTable(ctx, W, H, balls, R, o = {}) {
     if (b.gold) {
       const gg = ctx.createRadialGradient(x - r * .3, y - r * .3, 1, x, y, r); gg.addColorStop(0, '#fff3b0'); gg.addColorStop(.5, '#f5c518'); gg.addColorStop(1, '#b8860b');
       ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#6b4a00'; ctx.font = `${Math.round(r * 1.1)}px Bungee, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('P', x, y + r * .08);
+      ctx.fillStyle = '#6b4a00'; ctx.font = `${Math.round(r * 1.1)}px ${FD()}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('P', x, y + r * .08);
       continue;
     }
     const img = avatarImage(b.u);
     ctx.save(); ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.closePath();
     ctx.fillStyle = uidColor(b.u); ctx.fill(); ctx.clip();
     if (img && img.complete && img.naturalWidth) ctx.drawImage(img, x - r, y - r, 2 * r, 2 * r);
-    else { ctx.fillStyle = '#120c1e'; ctx.font = `800 ${Math.round(r * .9)}px Outfit, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(initials(playerName(b.u)), x, y + r * .05); }
+    else { ctx.fillStyle = '#120c1e'; ctx.font = `800 ${Math.round(r * .9)}px ${FB()}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(initials(playerName(b.u)), x, y + r * .05); }
     ctx.restore();
     const ring = o.me === b.u ? '#ffffff' : (o.ready && o.ready[b.u]) ? '#2ec27e' : uidColor(b.u);
     ctx.lineWidth = (o.me === b.u ? 4 : 3) * k; ctx.strokeStyle = ring; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
     if (S.effects && S.effects[b.u] && S.effects[b.u].rubber) { const rc = rubberChickenImg(); if (rc.complete) ctx.drawImage(rc, x - r * 0.9, y + r * 0.35, r * 1.8, r * 1.8); }
     const hat = S.effects && S.effects[b.u] && S.effects[b.u].hat;
     if (hat) { ctx.save(); ctx.translate(x, y - r * 0.95); ctx.rotate(-0.2); ctx.font = `${Math.round(r * 1.25)}px 'Noto Color Emoji','Apple Color Emoji','Segoe UI Emoji',sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(hat, 0, 0); ctx.restore(); }
-    if (o.names) { ctx.font = `700 ${Math.max(10, Math.round(12 * k * 1.3))}px Outfit, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillStyle = '#fff'; ctx.shadowColor = '#000'; ctx.shadowBlur = 4; ctx.fillText(playerName(b.u), x, y + r + 3 * k); ctx.shadowBlur = 0; }
+    if (o.names) { ctx.font = `700 ${Math.max(10, Math.round(12 * k * 1.3))}px ${FB()}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillStyle = '#fff'; ctx.shadowColor = '#000'; ctx.shadowBlur = 4; ctx.fillText(playerName(b.u), x, y + r + 3 * k); ctx.shadowBlur = 0; }
   }
 }
 const POP_TXT = e => e.k === 'hit' ? (e.c >= 3 ? `COMBO x${e.c}` : '+1') : e.k === 'pocket' ? '+5 ¡A LA BUCHACA!' : e.k === 'gold' ? '+10 ¡ORO!' : e.k === 'auto' ? '-3 AUTOGOL' : `+${e.b} COMBO`;
@@ -656,7 +687,7 @@ function poolTick() {
     cv._pops = cv._pops.filter(pp => now - pp.born < 1600);
     for (const pp of cv._pops) {
       const a = 1 - (now - pp.born) / 1600; const e = pp.e; if (e.x === undefined) continue;
-      ctx.save(); ctx.globalAlpha = a; ctx.font = `${Math.round((e.k === 'hit' && e.c < 3 ? 22 : 30) * k * 1.4)}px Bungee, sans-serif`; ctx.textAlign = 'center';
+      ctx.save(); ctx.globalAlpha = a; ctx.font = `${Math.round((e.k === 'hit' && e.c < 3 ? 22 : 30) * k * 1.4)}px ${FD()}`; ctx.textAlign = 'center';
       ctx.fillStyle = e.k === 'auto' ? '#ff5a36' : e.k === 'gold' ? '#ffdf6b' : '#fff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 4;
       const ty = e.y * k - 30 * k - (1 - a) * 40 * k; const txt = POP_TXT(e) + (e.k !== 'auto' ? ' ' + playerName(e.u) : '');
       ctx.strokeText(txt, e.x * k, ty); ctx.fillText(txt, e.x * k, ty); ctx.restore();
@@ -665,8 +696,8 @@ function poolTick() {
       const rows = Object.entries(sim.pts).sort((a, b) => b[1] - a[1]).slice(0, 6);
       if (rows.length) {
         ctx.save(); ctx.fillStyle = '#000b'; const bw = 330 * k * 1.3, bh = (50 + rows.length * 34) * k * 1.3; ctx.fillRect(W - bw - 14 * k, 14 * k, bw, bh);
-        ctx.fillStyle = '#f5c518'; ctx.font = `${Math.round(22 * k * 1.3)}px Bungee, sans-serif`; ctx.textAlign = 'left'; ctx.fillText('Esta ronda', W - bw, 46 * k * 1.3);
-        ctx.font = `700 ${Math.round(18 * k * 1.3)}px Outfit, sans-serif`;
+        ctx.fillStyle = '#f5c518'; ctx.font = `${Math.round(22 * k * 1.3)}px ${FD()}`; ctx.textAlign = 'left'; ctx.fillText('Esta ronda', W - bw, 46 * k * 1.3);
+        ctx.font = `700 ${Math.round(18 * k * 1.3)}px ${FB()}`;
         rows.forEach(([u, n], i) => { ctx.fillStyle = '#fff'; ctx.fillText(playerName(u), W - bw, (80 + i * 34) * k * 1.3); ctx.fillStyle = n < 0 ? '#ff5a36' : '#f5c518'; ctx.textAlign = 'right'; ctx.fillText((n > 0 ? '+' : '') + n, W - 30 * k, (80 + i * 34) * k * 1.3); ctx.textAlign = 'left'; });
         ctx.restore();
       }
@@ -1358,7 +1389,7 @@ const StageView = {
       const col = uidColor(u); const name = playerName(u);
       ctx.save(); ctx.fillStyle = col; ctx.strokeStyle = '#000'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 4, y + 22); ctx.lineTo(x + 10, y + 15); ctx.lineTo(x + 19, y + 16); ctx.closePath(); ctx.fill(); ctx.stroke();
-      ctx.font = '700 18px Outfit, sans-serif'; const w = ctx.measureText(name).width + 16;
+      ctx.font = `700 18px ${FB()}`; const w = ctx.measureText(name).width + 16;
       ctx.fillRect(x + 14, y + 20, w, 26); ctx.fillStyle = '#120c1e'; ctx.fillText(name, x + 22, y + 39); ctx.restore();
     }
     if (this.confetti.length) {
@@ -1547,7 +1578,7 @@ function buildPoolAim(el, cat, r) {
         ctx.beginPath(); ctx.moveTo(me.x, me.y); ctx.lineTo(me.x + v.vx / sp * L, me.y + v.vy / sp * L); ctx.stroke(); ctx.restore();
         if (drag) { ctx.save(); ctx.lineWidth = 4; ctx.strokeStyle = '#ff5a36'; ctx.beginPath(); ctx.moveTo(me.x, me.y); ctx.lineTo(drag.x, drag.y); ctx.stroke(); ctx.restore(); }
       }
-      if (!me) { ctx.fillStyle = '#000a'; ctx.fillRect(0, 200, 1000, 100); ctx.fillStyle = '#fff'; ctx.font = '700 34px Outfit'; ctx.textAlign = 'center'; ctx.fillText('Entrás en la próxima ronda', 500, 262); }
+      if (!me) { ctx.fillStyle = '#000a'; ctx.fillRect(0, 200, 1000, 100); ctx.fillStyle = '#fff'; ctx.font = `700 34px ${FB()}`; ctx.textAlign = 'center'; ctx.fillText('Entrás en la próxima ronda', 500, 262); }
     }
     requestAnimationFrame(draw);
   };
@@ -1654,7 +1685,7 @@ function renderPending() {
       if (!av) { // no drawn avatar: vandalize their initials circle instead
         const c = document.createElement('canvas'); c.width = c.height = 200; const x = c.getContext('2d');
         x.fillStyle = '#fff'; x.fillRect(0, 0, 200, 200); x.fillStyle = uidColor(t); x.beginPath(); x.arc(100, 100, 96, 0, Math.PI * 2); x.fill();
-        x.fillStyle = '#120c1e'; x.font = '800 80px Outfit, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(initials(playerName(t)), 100, 106);
+        x.fillStyle = '#120c1e'; x.font = `800 80px ${FB()}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(initials(playerName(t)), 100, 106);
         av = c.toDataURL('image/png');
       }
       const img = new Image(); img.onload = () => { pad.bgImg = img; pad.render(); }; img.src = av;
@@ -2142,6 +2173,11 @@ function buildSettings(el) {
       <label class="field grow"><span>Tamaño</span><select data-cam="size"><option value="s">Chico</option><option value="m">Mediano</option><option value="l">Grande</option></select></label>
       <label class="field grow"><span>Espejo</span><select data-cam="mirror"><option value="1">Sí</option><option value="0">No</option></select></label></div>
     <div class="now-label" style="margin-top:20px">Apariencia</div>
+    <div class="row" style="align-items:flex-end;margin-top:8px">
+      <label class="field grow"><span>Letra de los títulos</span><select id="fontD">${Object.keys(FONTS_DISPLAY).map(f => `<option value="${esc(f)}">${esc(f)}${f === 'Bungee' ? ' (original)' : ''}</option>`).join('')}</select></label>
+      <label class="field grow"><span>Letra del texto</span><select id="fontB">${Object.keys(FONTS_BODY).map(f => `<option value="${esc(f)}">${esc(f)}${f === 'Outfit' ? ' (original)' : ''}</option>`).join('')}</select></label></div>
+    <label class="row" style="margin:-4px 0 10px"><input type="checkbox" id="fontCaps" ${(c.fonts && c.fonts.caps === false) ? '' : 'checked'}> Títulos en mayúsculas</label>
+    <div class="font-preview"><div class="fp-d">Pollo Awards ${esc(c.year || '')}</div><div class="fp-b">Mejor Frescoleche: la revancha. Porque el año pasado hubo fraude.</div></div>
     <div class="row" style="align-items:flex-start;gap:18px;margin-top:8px">
       <div><div class="muted" style="font-size:13px;font-weight:600;margin-bottom:4px">TROFEO (PNG transparente, 512 x 512)</div><div id="logoDrop"></div><button class="mini-btn" id="logoReset" style="margin-top:6px">Usar el trofeo original</button></div>
       <div class="grow"><div class="muted" style="font-size:13px;font-weight:600;margin-bottom:4px">FONDO DE LA PANTALLA (JPG o PNG, 1920 x 1080)</div><div id="bgDrop"></div><button class="mini-btn" id="bgReset" style="margin-top:6px">Quitar fondo</button>
@@ -2164,6 +2200,11 @@ function buildSettings(el) {
     }, 500));
   });
   $('#allowDoodle').onchange = e => DB.update('config', { allowDoodle: e.target.checked });
+  const fonts = c.fonts || {};
+  $('#fontD').value = fonts.display || 'Bungee'; $('#fontB').value = fonts.body || 'Outfit';
+  $('#fontD').onchange = e => DB.update('config/fonts', { display: e.target.value });
+  $('#fontB').onchange = e => DB.update('config/fonts', { body: e.target.value });
+  $('#fontCaps').onchange = e => DB.update('config/fonts', { caps: e.target.checked });
   const cam = c.cam || {};
   $('#camOn').onchange = e => DB.update('config/cam', { on: e.target.checked });
   $$('[data-cam]', el).forEach(sel => {

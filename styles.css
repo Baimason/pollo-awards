@@ -377,3 +377,12 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .cam-box.round canvas { border-radius: 50%; border: 6px solid var(--gold); filter: none; box-shadow: 0 10px 30px #000c; }
 .cam-box.framed canvas { border-radius: 18px; border: 5px solid var(--gold); filter: none; box-shadow: 0 10px 30px #000c; }
 .cam-box.loading { opacity: .55; }
+
+.font-preview { margin: 4px 0 14px; background: #120c1e; border: 2px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.font-preview .fp-d { font-family: var(--display); color: var(--gold); font-size: 34px; line-height: 1.1; }
+.font-preview .fp-b { font-family: var(--body); margin-top: 6px; font-size: 16px; }
+/* other title fonts get their capital height evened out so sizes stay close to the original design */
+.custom-display .mega, .custom-display .cat-title, .custom-display .sc-title-sm, .custom-display .winner-name, .custom-display .auc-name,
+.custom-display .nom-cap h2, .custom-display .nom-info h2, .custom-display .year, .custom-display .timer-big, .custom-display .p-title, .custom-display .fp-d { font-size-adjust: cap-height 0.72; }
+.caps-titles .mega, .caps-titles .cat-title, .caps-titles .sc-title-sm, .caps-titles .winner-name, .caps-titles .auc-name, .caps-titles .nom-cap h2,
+.caps-titles .nom-info h2, .caps-titles .p-title, .caps-titles .fp-d, .caps-titles .display, .caps-titles .lb h3, .caps-titles .p-head .ttl { text-transform: uppercase; }
