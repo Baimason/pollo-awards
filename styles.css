@@ -386,3 +386,10 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .custom-display .nom-cap h2, .custom-display .nom-info h2, .custom-display .year, .custom-display .timer-big, .custom-display .p-title, .custom-display .fp-d { font-size-adjust: cap-height 0.72; }
 .caps-titles .mega, .caps-titles .cat-title, .caps-titles .sc-title-sm, .caps-titles .winner-name, .caps-titles .auc-name, .caps-titles .nom-cap h2,
 .caps-titles .nom-info h2, .caps-titles .p-title, .caps-titles .fp-d, .caps-titles .display, .caps-titles .lb h3, .caps-titles .p-head .ttl { text-transform: uppercase; }
+
+.frame-prev { position: relative; overflow: hidden; border: 4px solid var(--gold); border-radius: 14px; background: #0b0814; cursor: grab; touch-action: none; margin: 0 auto; }
+.frame-prev:active { cursor: grabbing; }
+.frame-prev img { width: 100%; height: 100%; display: block; object-fit: cover; user-select: none; pointer-events: none; }
+.nom-hero img, .gcard .gi img, .mem-frame img, .cand .ci img, .nom-img img { transition: none; }
+/* definite row so the picture takes the frame's height (not its natural height) */
+.nom-hero, .nom-img, .gcard .gi, .cand .ci { grid-template-rows: 100%; grid-template-columns: 100%; }
