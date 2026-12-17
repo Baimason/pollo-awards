@@ -31,7 +31,7 @@ function avatarHTML(uid, size = 48, extraClass = '') {
   if (p && p.avatar) return `<img class="av ${extraClass}" title="${title}" style="width:${size}px;height:${size}px" src="${p.avatar}" alt="">`;
   return `<span class="av av-txt ${extraClass}" title="${title}" style="width:${size}px;height:${size}px;background:${uidColor(uid)};font-size:${Math.round(size * 0.4)}px">${esc(initials(p && p.name))}</span>`;
 }
-async function fileToDataURL(file, max = 640, q = 0.78) {
+async function fileToDataURL(file, max = 640, q = 0.78, png = false) {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
@@ -39,8 +39,10 @@ async function fileToDataURL(file, max = 640, q = 0.78) {
     const k = Math.min(1, max / Math.max(img.width, img.height));
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
-    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
-    return c.toDataURL('image/jpeg', q);
+    const x = c.getContext('2d');
+    if (!png) { x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); }
+    x.drawImage(img, 0, 0, c.width, c.height);
+    return png ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', q);
   } finally { URL.revokeObjectURL(url); }
 }
 function download(name, text) {
@@ -50,6 +52,11 @@ function download(name, text) {
 function throttle(fn, ms) { let last = 0, timer = null, lastArgs; return (...a) => { lastArgs = a; const now = Date.now(); if (now - last >= ms) { last = now; fn(...a); } else if (!timer) { timer = setTimeout(() => { timer = null; last = Date.now(); fn(...lastArgs); }, ms - (now - last)); } }; }
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 function logoSVG(size = 40) {
+  return `<span class="logo-wrap" data-logo="${size}">${logoInner(size)}</span>`;
+}
+function logoInner(size) {
+  const custom = S && S.config && S.config.logo;
+  if (custom) return `<img class="logo" src="${esc(custom)}" width="${size}" height="${size}" style="width:${size}px;height:${size}px;object-fit:contain" alt="">`;
   return `<svg class="logo" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true">
   <circle cx="39" cy="17" r="7" fill="#ff5a36"/><circle cx="50" cy="12" r="8.5" fill="#ff5a36"/><circle cx="61" cy="17" r="7" fill="#ff5a36"/>
   <path d="M16 28h9M75 28h9" stroke="#f5c518" stroke-width="5" stroke-linecap="round"/>
@@ -58,7 +65,24 @@ function logoSVG(size = 40) {
   <path d="M73 33l15 6-15 6z" fill="#ff8c1a"/><circle cx="61" cy="34" r="4.2" fill="#1a1200"/>
   <rect x="44" y="65" width="12" height="13" fill="#d9a90e"/><rect x="31" y="78" width="38" height="10" rx="3" fill="#f5c518"/></svg>`;
 }
-function joinURL() { return location.origin + location.pathname + (DEMO ? '?demo=1' : ''); }
+function joinURL() { const c = S && S.config && S.config.joinUrl; if (c && c.trim()) return c.trim(); return location.origin + location.pathname + (DEMO ? '?demo=1' : ''); }
+function displayURL() { return joinURL().replace(/^https?:\/\//, '').replace(/\/(index\.html)?$/, ''); }
+let logoKey = null;
+function refreshLogos() {
+  const k = (S.config && S.config.logo) || '';
+  if (k === logoKey) return; logoKey = k;
+  document.querySelectorAll('[data-logo]').forEach(el => { el.innerHTML = logoInner(+el.dataset.logo); });
+}
+function stageBgCSS() {
+  const c = S.config || {}; if (!c.bg) return '';
+  const d = Math.min(0.9, Math.max(0, (c.bgDim ?? 45) / 100));
+  return `linear-gradient(rgba(11,7,20,${d}),rgba(11,7,20,${d})), url("${c.bg}") center / cover no-repeat`;
+}
+function applyStageBg(root) {
+  const sc = root.classList && root.classList.contains('stage-canvas') ? root : root.querySelector && root.querySelector('.stage-canvas');
+  if (!sc) return; const css = stageBgCSS();
+  if (sc._bg !== css) { sc._bg = css; sc.style.background = css; }
+}
 function viewURL(v) { const u = new URL(location.href); u.search = ''; if (v) u.searchParams.set('view', v); if (DEMO) u.searchParams.set('demo', '1'); return u.toString(); }
 
 /* ---------- data layer ---------- */
@@ -131,6 +155,29 @@ function demoBackend() {
   };
 }
 
+/* ---------- image store ----------
+   Nominee, slide and hall images are saved as images/{id} and referenced as "ref:{id}",
+   so a phone only downloads the pictures currently on screen instead of every category's. */
+const IMG_CACHE = {}, IMG_SUBS = {};
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+function isRef(v) { return typeof v === 'string' && v.startsWith('ref:'); }
+function imgURL(v) {
+  if (!v) return '';
+  if (!isRef(v)) return v;
+  const id = v.slice(4);
+  if (!(id in IMG_SUBS)) IMG_SUBS[id] = DB.on('images/' + id, val => {
+    IMG_CACHE[id] = val || '';
+    document.querySelectorAll(`img[data-ref="${id}"]`).forEach(el => { el.src = val || BLANK; });
+  });
+  return IMG_CACHE[id] || '';
+}
+function srcAttr(v) {
+  if (!v) return `src="${BLANK}"`;
+  return `src="${esc(imgURL(v) || BLANK)}"${isRef(v) ? ` data-ref="${esc(v.slice(4))}"` : ''}`;
+}
+async function storeImage(dataURL) { const id = newId(); IMG_CACHE[id] = dataURL; await DB.set('images/' + id, dataURL); return 'ref:' + id; }
+function prefetchCat(cat) { if (!cat) return; imgURL(cat.img); nomineesOf(cat).forEach(n => { imgURL(n.img); imgURL(n.imgV); }); }
+
 /* ---------- store ---------- */
 const S = { config: {}, cats: {}, stage: { phase: 'lobby' }, players: {}, votes: {}, guesses: {}, results: {}, hall: {}, respects: {}, appeals: 0, drawings: {}, collab: {}, ink: {}, cursors: {}, reactions: {} };
 const V = {};
@@ -160,7 +207,7 @@ let renderQueued = false;
 function scheduleRender() {
   if (!ready || renderQueued) return;
   renderQueued = true;
-  setTimeout(() => { renderQueued = false; try { VIEWS[VIEW].render(); } catch (e) { console.error(e); } }, 16);
+  setTimeout(() => { renderQueued = false; try { VIEWS[VIEW].render(); refreshLogos(); } catch (e) { console.error(e); } }, 16);
 }
 
 /* ---------- domain helpers ---------- */
@@ -272,7 +319,7 @@ async function writeHallFor(catId) {
   const win = cands.filter(c => (res.winners || []).includes(c.id));
   await DB.set(`hall/${year}/${catId}`, {
     title: cat.title || 'Sin título', nominees: cands.map(c => c.name), winner: win.map(w => w.name).join(' y ') || 'Nadie',
-    img: win.length === 1 ? (win[0].img || '') : '', order: cat.order || 0, live: true
+    img: win.length === 1 ? (win[0].img || win[0].imgV || '') : '', order: cat.order || 0, live: true
   });
 }
 function oracleScores() {
@@ -452,20 +499,28 @@ const SFX = {
 };
 
 /* ---------- stage content (shared by stage view and the small mirrors) ---------- */
-function imgBox(img, label) { return img ? `<img src="${esc(img)}" alt="">` : `<div class="ph">${esc(initials(label))}</div>`; }
+function imgBox(img, label) { return img ? `<img ${srcAttr(img)} alt="">` : `<div class="ph">${esc(initials(label))}</div>`; }
 function gridCols(n) { return n <= 2 ? n || 1 : n <= 4 ? n : n <= 6 ? 3 : n <= 8 ? 4 : 5; }
 // Card grid sized to fit the available stage area (cards are 4:3 image + caption)
-function gridStyle(n, availH, availW = 1440, gap = 20, caption = 52) {
+function gridStyle(n, availH, availW = 1440, gap = 20, caption = 52, ratio = 4 / 3, maxW = 420) {
   n = Math.max(1, n); let best = null;
   for (let cols = 1; cols <= Math.min(n, 6); cols++) {
     const rows = Math.ceil(n / cols);
     const wByW = (availW - gap * (cols - 1)) / cols;
-    const wByH = ((availH - gap * (rows - 1)) / rows - caption) * 4 / 3;
-    const w = Math.min(wByW, wByH, 420);
+    const wByH = ((availH - gap * (rows - 1)) / rows - caption) * ratio;
+    const w = Math.min(wByW, wByH, maxW);
     if (!best || w > best.w) best = { cols, w };
   }
   const w = Math.floor(best.w);
   return `grid-template-columns:repeat(${best.cols},${w}px);gap:${gap}px;justify-content:center;max-width:none;width:auto;--cap:${w < 220 ? 16 : 22}px`;
+}
+// "Everyone together" cards: vertical image plus their own short name and comment when the nominee has them
+function groupGrid(noms, availH, gap = 20) {
+  const portrait = noms.some(n => n.imgV);
+  const hasSub = noms.some(n => n.commentV);
+  if (!portrait) return `<div class="sc-grid" style="${gridStyle(noms.length, availH, 1440, gap, hasSub ? 84 : 52)}">${noms.map(n => gcard(n.img, n.nameV || n.name, n.commentV ? `<div class="gc">${esc(n.commentV)}</div>` : '')).join('')}</div>`;
+  return `<div class="sc-grid portrait" style="${gridStyle(noms.length, availH, 1500, gap, hasSub ? 96 : 56, 2 / 3, 300)}">${noms.map(n => `<div class="gcard vcard"><div class="gi">${imgBox(n.imgV || n.img, n.name)}</div>
+    <div class="gn">${esc(n.nameV || n.name)}${n.commentV ? `<div class="gc">${esc(n.commentV)}</div>` : ''}</div></div>`).join('')}</div>`;
 }
 function gcard(img, label, extra = '', cls = '') { return `<div class="gcard ${cls}"><div class="gi">${imgBox(img, label)}</div><div class="gn">${esc(label)}${extra}</div></div>`; }
 function candLabel(cat, c, revealNames) { return cat.type === 'draw' ? (revealNames ? `Dibujo de ${c.name}` : `Dibujo ${c.n}`) : c.name; }
@@ -479,7 +534,7 @@ function stageContent() {
   switch (st.phase) {
     case 'lobby':
       return `<div class="sc sc-lobby">${logoSVG(150)}<h1 class="mega" style="margin-top:10px">${esc(title)}</h1><div class="year">${year}</div>
-        <div class="join"><div class="qr" data-qr="1">Escaneá</div><div><div class="kicker">Entrá desde tu compu o teléfono</div><div class="url">${esc(joinURL())}</div></div></div>
+        <div class="join"><div class="qr" data-qr="1">Escaneá</div><div><div class="kicker">Entrá desde tu compu o teléfono</div><div class="url">${esc(displayURL())}</div></div></div>
         <div class="crowd" data-bind="crowd"></div></div>`;
     case 'intro': {
       if (cat.type === 'memoriam') return `<div class="sc sc-memoriam"><div class="candle"></div><div class="mem-title">${esc(cat.title || 'In Memoriam')}</div>${cat.subtitle ? `<div class="mem-sub">${esc(cat.subtitle)}</div>` : ''}</div>`;
@@ -488,22 +543,22 @@ function stageContent() {
         ${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}${cat.proposer ? `<div class="byline">Propuesta por <b>${esc(cat.proposer)}</b></div>` : ''}${live}</div>`;
     }
     case 'slide':
-      return `<div class="sc sc-intro">${cat.img ? `<img src="${esc(cat.img)}" style="max-width:900px;max-height:430px;border-radius:20px;margin-bottom:30px;box-shadow:0 20px 60px #000c" alt="">` : ''}
+      return `<div class="sc sc-intro">${cat.img ? `<img ${srcAttr(cat.img)} style="max-width:900px;max-height:430px;border-radius:20px;margin-bottom:30px;box-shadow:0 20px 60px #000c" alt="">` : ''}
         <h1 class="cat-title" style="font-size:${cat.img ? 70 : 96}px">${esc(cat.title)}</h1>${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}</div>`;
     case 'nominee': {
       const noms = nomineesOf(cat); const n = noms[st.idx]; if (!n) return '<div class="sc"></div>';
-      return `<div class="sc sc-nominee"><div class="nom-img">${imgBox(n.img, n.name)}</div><div class="nom-info"><div class="kicker">${esc(cat.title)}</div>
-        <div class="kicker" style="color:var(--gold);margin-top:8px">Nominado ${st.idx + 1} de ${noms.length}</div><h2>${esc(n.name)}</h2>${n.comment ? `<p class="nom-comment">${esc(n.comment)}</p>` : ''}</div></div>`;
+      return `<div class="sc sc-nominee"><div class="kicker">${esc(cat.title)} <span style="color:var(--gold)">/ Nominado ${st.idx + 1} de ${noms.length}</span></div>
+        <div class="nom-hero">${imgBox(n.img || n.imgV, n.name)}</div>
+        <div class="nom-cap"><h2>${esc(n.name)}</h2>${n.comment ? `<p>${esc(n.comment)}</p>` : ''}</div></div>`;
     }
     case 'summary': {
       const noms = nomineesOf(cat);
-      return `<div class="sc"><div class="kicker">Los nominados son</div><div class="sc-title-sm">${esc(cat.title)}</div>
-        <div class="sc-grid" style="${gridStyle(noms.length, 660)}">${noms.map(n => gcard(n.img, n.name)).join('')}</div></div>`;
+      return `<div class="sc"><div class="kicker">Los nominados son</div><div class="sc-title-sm">${esc(cat.title)}</div>${groupGrid(noms, 660)}</div>`;
     }
     case 'voting': {
       const cs = candidates(cat);
       return `<div class="sc"><div class="kicker">${esc(cat.title)}</div><div class="sc-title-sm" style="font-size:72px">Votación abierta</div>
-        <div class="sc-grid" style="${gridStyle(cs.length, 440, 1440, 14)}">${cs.map(c => gcard(c.img, candLabel(cat, c, false))).join('')}</div>
+        ${cat.type === 'draw' ? `<div class="sc-grid" style="${gridStyle(cs.length, 440, 1440, 14)}">${cs.map(c => gcard(c.img, candLabel(cat, c, false))).join('')}</div>` : groupGrid(cs, 450, 14)}
         <div class="vote-meter"><b data-bind="votedCount">0</b> de <span data-bind="onlineCount">0</span> ya votaron</div><div class="voters" data-bind="voters"></div></div>`;
     }
     case 'closed': {
@@ -532,7 +587,7 @@ function stageContent() {
         ${st.phase === 'collab' ? '<div class="timer-big" data-bind="timer" style="position:absolute;left:50px;bottom:24px;font-size:80px;margin:0"></div>' : ''}</div>`;
     case 'memoriam': {
       const n = nomineesOf(cat)[st.idx]; if (!n) return '<div class="sc sc-memoriam"></div>';
-      return `<div class="sc sc-memoriam"><div class="mem-frame">${imgBox(n.img, n.name)}</div><div class="mem-name">${esc(n.name)}</div>
+      return `<div class="sc sc-memoriam"><div class="mem-frame">${imgBox(n.img || n.imgV, n.name)}</div><div class="mem-name">${esc(n.name)}</div>
         ${n.comment ? `<div class="mem-ep">${esc(n.comment)}</div>` : ''}<div class="mem-f"><b data-bind="respects">0</b> presentaron sus respetos</div></div>`;
     }
     case 'oracle': return oracleHTML();
@@ -549,7 +604,7 @@ function revealHTML(cat, st) {
   const cands = candidates(cat); const byId = Object.fromEntries(cands.map(c => [c.id, c]));
   const R = revealCount(cat); const groups = res.groups || [];
   const final = st.idx >= R;
-  const card = (id, votes, revealNames) => { const c = byId[id]; if (!c) return ''; return `<div class="gcard pcard">${`<div class="gi">${imgBox(c.img, c.name)}</div>`}<div class="gn">${esc(candLabel(cat, c, revealNames))}</div><div class="votes">${votes} voto${votes === 1 ? '' : 's'}</div></div>`; };
+  const card = (id, votes, revealNames) => { const c = byId[id]; if (!c) return ''; return `<div class="gcard pcard">${`<div class="gi">${imgBox(c.img || c.imgV, c.name)}</div>`}<div class="gn">${esc(candLabel(cat, c, revealNames))}</div><div class="votes">${votes} voto${votes === 1 ? '' : 's'}</div></div>`; };
   if (!final) {
     const firstShown = R - st.idx + 1;
     const slot = p => {
@@ -559,7 +614,7 @@ function revealHTML(cat, st) {
       if (!shown) inner = '<div class="hidden-card">?</div>';
       else if (!g) inner = '<div class="hidden-card" style="font-size:40px">Nadie</div>';
       else if (g.ids.length === 1) inner = card(g.ids[0], g.votes, true);
-      else inner = `<div class="tiebox"><div class="tl">Empate a ${g.votes} voto${g.votes === 1 ? '' : 's'}</div>${g.ids.slice(0, 5).map(id => { const c = byId[id]; return c ? `<div class="tr"><span class="tt">${imgBox(c.img, c.name)}</span><span>${esc(candLabel(cat, c, true))}</span></div>` : ''; }).join('')}${g.ids.length > 5 ? `<div class="tl">y ${g.ids.length - 5} más</div>` : ''}</div>`;
+      else inner = `<div class="tiebox"><div class="tl">Empate a ${g.votes} voto${g.votes === 1 ? '' : 's'}</div>${g.ids.slice(0, 5).map(id => { const c = byId[id]; return c ? `<div class="tr"><span class="tt">${imgBox(c.img || c.imgV, c.name)}</span><span>${esc(candLabel(cat, c, true))}</span></div>` : ''; }).join('')}${g.ids.length > 5 ? `<div class="tl">y ${g.ids.length - 5} más</div>` : ''}</div>`;
       return `<div class="pslot p${p}">${inner}<div class="base">${p}</div></div>`;
     };
     return `<div class="sc"><div class="kicker">${esc(cat.title)}</div><div class="sc-title-sm">Y los lugares son...</div><div class="podium">${slot(2)}${slot(1)}${slot(3)}</div></div>`;
@@ -572,12 +627,12 @@ function revealHTML(cat, st) {
   const bars = `<div class="bars">${(res.ranking || []).slice(0, 6).map(r => { const c = byId[r.id]; const nm = c ? candLabel(cat, c, true) : r.name; return `<div class="bar"><span class="bn">${esc(nm)}</span><span class="bt"><i style="width:${r.votes / maxV * 100}%"></i></span><span class="bv">${r.votes}</span></div>`; }).join('')}</div>`;
   if (winners.length === 1) {
     const w = winners[0];
-    return `<div class="sc sc-winner"><div class="nom-img">${imgBox(w.img, w.name)}</div><div class="nom-info"><div class="kicker">${esc(cat.title)}</div>
+    return `<div class="sc sc-winner"><div class="nom-img">${imgBox(w.img || w.imgV, w.name)}</div><div class="nom-info"><div class="kicker">${esc(cat.title)}</div>
       <div class="winner-label" style="margin-top:10px">Y el Pollo de Oro es para</div><div class="winner-name">${esc(candLabel(cat, w, true))}</div>
       ${w.comment ? `<p class="nom-comment" style="font-size:26px;margin:0">${esc(w.comment)}</p>` : ''}${bars}${oracle}</div></div>`;
   }
   return `<div class="sc"><div class="kicker">${esc(cat.title)}</div><div class="winner-label" style="font-size:80px">EMPATE</div>
-    <div class="sc-grid" style="${gridStyle(winners.length, 560)}">${winners.map(w => gcard(w.img, candLabel(cat, w, true), '', 'win')).join('') || '<div class="cat-sub">Nadie votó. Nadie gana. Así es la vida.</div>'}</div>${oracle.replace('oracle-line', 'oracle-line" style="justify-content:center')}</div>`;
+    <div class="sc-grid" style="${gridStyle(winners.length, 560)}">${winners.map(w => gcard(w.img || w.imgV, candLabel(cat, w, true), '', 'win')).join('') || '<div class="cat-sub">Nadie votó. Nadie gana. Así es la vida.</div>'}</div>${oracle.replace('oracle-line', 'oracle-line" style="justify-content:center')}</div>`;
 }
 function guessRevealHTML(cat, st) {
   const ds = drawingsList(S.drawings); const d = ds[st.idx]; if (!d) return '<div class="sc"></div>';
@@ -600,7 +655,7 @@ function guessScoresHTML(cat) {
   return `<div class="sc"><div class="kicker">${esc(cat.title)}</div><div class="board">
     <div class="lb"><h3>Mejor camuflaje</h3><div class="lbs">El dibujo que menos gente adivinó</div>
       ${camo.map(d => `<div class="lbr">${avatarHTML(d.uid, 56)}<span>${esc(d.name)}</span><span class="sc2">${res.groups[0].votes}</span></div>`).join('') || '<div class="lbs">Sin dibujos</div>'}
-      ${camo.length === 1 ? `<img src="${esc(camo[0].img)}" style="width:100%;border-radius:12px;margin-top:10px;background:#fff" alt="">` : ''}</div>
+      ${camo.length === 1 ? `<img ${srcAttr(camo[0].img)} style="width:100%;border-radius:12px;margin-top:10px;background:#fff" alt="">` : ''}</div>
     <div class="lb"><h3>Detectives</h3><div class="lbs">Más autores adivinados en esta ronda</div>
       ${det.map(([u, n], i) => `<div class="lbr"><span class="rk">${i + 1}</span>${avatarHTML(u, 44)}<span>${esc(playerName(u))}</span><span class="sc2">${n}</span></div>`).join('') || '<div class="lbs">Nadie le atinó a nada</div>'}</div></div></div>`;
 }
@@ -619,7 +674,7 @@ function hallEntries() {
 }
 function hallStageHTML() {
   const es = hallEntries();
-  const item = e => `<div class="hall-item">${e.img ? `<img src="${esc(e.img)}" alt="">` : ''}<div><div class="hy">${e.year}</div><div class="ht">${esc(e.title)}</div><div class="hw">${esc(e.winner || 'Por definir')}</div></div></div>`;
+  const item = e => `<div class="hall-item">${e.img ? `<img ${srcAttr(e.img)} alt="">` : ''}<div><div class="hy">${e.year}</div><div class="ht">${esc(e.title)}</div><div class="hw">${esc(e.winner || 'Por definir')}</div></div></div>`;
   const list = es.map(item).join('');
   return `<div class="sc" style="justify-content:flex-start;padding-top:50px"><div class="sc-title-sm" style="font-size:72px">Salón de la Fama</div>
     <div class="hall-scroll"><div class="hall-track" style="animation-duration:${Math.max(20, es.length * 2.4)}s">${list}${list}</div></div></div>`;
@@ -636,6 +691,7 @@ function setBind(root, k, html) {
 }
 function patchStage(root) {
   const st = S.stage || {}; const cat = curCat();
+  applyStageBg(root);
   if (root.querySelector('[data-bind="crowd"]')) {
     const uids = Object.keys(S.players || {}).sort((a, b) => (S.players[a].t || 0) - (S.players[b].t || 0));
     setBind(root, 'crowd', uids.map(u => `<div class="who ${isOnline(u) ? '' : 'off'}">${avatarHTML(u, 64)}<span>${esc(playerName(u))}</span></div>`).join(''));
@@ -745,14 +801,20 @@ const StageView = {
   },
   spawnReactions() {
     const layer = $('#reactLayer'); if (!layer) return;
-    const now = DB.now();
-    for (const [id, r] of Object.entries(S.reactions || {})) {
-      if (this.seenReact.has(id)) continue; this.seenReact.add(id);
-      if (!r || now - (r.t || 0) > 6000) continue;
-      const el = document.createElement('div'); el.className = 'reaction';
-      el.style.left = (80 + Math.random() * 1250) + 'px'; el.style.background = uidColor(r.u) + '33'; el.style.border = `3px solid ${uidColor(r.u)}`;
-      el.innerHTML = `${avatarHTML(r.u, 46)}<span>${esc(r.txt)}</span>`;
-      layer.appendChild(el); setTimeout(() => el.remove(), 3300);
+    const now = DB.now(); this.rx = this.rx || {};
+    const fresh = Object.entries(S.reactions || {}).filter(([id, r]) => !this.seenReact.has(id) && r && now - (r.t || 0) < 6000).sort((a, b) => a[1].t - b[1].t);
+    for (const id of Object.keys(S.reactions || {})) this.seenReact.add(id);
+    for (const [, r] of fresh) {
+      // The same emoji within 4 s grows with how many were sent and by how many different people
+      const win = (this.rx[r.txt] = (this.rx[r.txt] || []).filter(e => now - e.t < 4000)); win.push({ t: now, u: r.u });
+      const count = win.length, people = new Set(win.map(e => e.u)).size;
+      const scale = Math.min(3.4, 1 + (count - 1) * 0.1 + (people - 1) * 0.35);
+      const el = document.createElement('div'); el.className = 'rx' + (scale >= 2 ? ' big' : '');
+      const dur = 3.4 + Math.random() * 1.2 + (scale - 1) * 0.4;
+      el.style.left = (40 + Math.random() * 1460) + 'px'; el.style.setProperty('--s', scale.toFixed(2)); el.style.animationDuration = dur + 's';
+      el.innerHTML = `<div class="rx-w" style="animation-duration:${(0.9 + Math.random() * 0.6).toFixed(2)}s"><div class="rx-e">${esc(r.txt)}</div>
+        ${count >= 3 ? `<div class="rx-n">x${count}</div>` : `<div class="rx-name" style="background:${uidColor(r.u)}">${esc(playerName(r.u))}</div>`}</div>`;
+      layer.appendChild(el); setTimeout(() => el.remove(), dur * 1000 + 200);
     }
   },
   cleanup() {
@@ -793,7 +855,7 @@ const StageView = {
 /* =====================================================================
    PLAYER VIEW
    ===================================================================== */
-const REACTIONS = ['JAJAJA', 'NOOO', 'ROBO', 'BRAVO', 'QUÉ?'];
+const REACTIONS = ['😂', '👏', '🔥', '😮', '😭', '❤️', '🐔', '🤡'];
 const APPEAL_REPLIES = [
   'Apelación recibida. Un comité de pollos la revisó y la rechazó.',
   'Tu apelación fue enviada al departamento de QA. Estado: Won\'t fix.',
@@ -816,10 +878,12 @@ const PlayerView = {
   buildShell() {
     this.built = true; this.key = null;
     if (this.doodlePad) { this.doodlePad.destroy(); this.doodlePad = null; }
+    this.doodleMirror = null;
     app.innerHTML = `<div class="p-wrap"><div class="p-head">${logoSVG(40)}<div class="ttl">${esc(S.config.title || 'Pollo Awards')} ${esc(S.config.year || '')}</div><button class="chip" id="meChip"></button></div>
       ${DEMO ? '<div class="demo-banner">Modo demo: solo funciona en este navegador</div>' : ''}
       <div class="p-tabs"><button data-tab="live">En vivo</button><button data-tab="hall">Salón de la Fama</button></div>
-      <div id="pmain"></div><div class="doodle-box hidden" id="doodleBox"><div class="hint">Dibujá aquí y aparece encima de la pantalla compartida. Se borra solo.</div><canvas id="doodleCv"></canvas><div id="doodleTb"></div></div></div>
+      <div id="pmain"></div><div class="doodle-box hidden" id="doodleBox"><div class="hint">Dibujá encima de la vista previa y aparece en la pantalla compartida. Se borra solo.</div>
+        <div class="doodle-stage"><div id="doodleMirror"></div><canvas id="doodleCv"></canvas></div><div id="doodleTb"></div></div></div>
       <div class="bottom-bar"><div class="inner" id="pbar"></div></div>`;
     $('#meChip').onclick = () => { this.editingProfile = true; this.render(); };
     $$('.p-tabs button').forEach(b => b.onclick = () => { this.tab = b.dataset.tab; this.key = null; this.render(); });
@@ -835,18 +899,20 @@ const PlayerView = {
     const bar = $('#pbar');
     if (bar._k !== k) {
       bar._k = k;
-      bar.innerHTML = REACTIONS.map(r => `<button class="react" data-r="${esc(r)}">${esc(r)}</button>`).join('')
+      bar.innerHTML = `<div class="emo-row">${REACTIONS.map(r => `<button class="react emo" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>`
         + (appeal ? '<button class="btn red small" data-a="appeal">Apelar resultado</button>' : '')
         + (doodle ? `<button class="btn small ${this.doodleOn ? 'gold' : ''}" data-a="doodle">Garabatear</button>` : '');
       bar.onclick = e => {
         const b = e.target.closest('button'); if (!b) return;
-        if (b.dataset.r) this.react(b.dataset.r);
+        if (b.dataset.r) { this.react(b.dataset.r); b.classList.remove('tap'); void b.offsetWidth; b.classList.add('tap'); }
         if (b.dataset.a === 'appeal') { DB.txn('appeals', n => (n || 0) + 1); toast(APPEAL_REPLIES[Math.floor(Math.random() * APPEAL_REPLIES.length)], 3600); }
         if (b.dataset.a === 'doodle') { this.doodleOn = !this.doodleOn; this.render(); }
       };
     }
     const box = $('#doodleBox'); const show = doodle && this.doodleOn;
     box.classList.toggle('hidden', !show);
+    if (show && !this.doodleMirror) this.doodleMirror = makeMirror($('#doodleMirror'));
+    if (show && this.doodleMirror) this.doodleMirror.update();
     if (show && !this.doodlePad) {
       this.doodlePad = syncedPad($('#doodleCv'), 'ink', { bg: null, fade: true, color: '#f5c518', size: 8, cursorKind: 'd' });
       $('#doodleTb').appendChild(padToolbar(this.doodlePad, { eraser: false, clear: false }));
@@ -857,7 +923,7 @@ const PlayerView = {
       }
     }
   },
-  react: throttle(function (txt) { DB.set('reactions/' + newId(), { u: DB.uid, txt, t: DB.now() }); }, 700),
+  react: (() => { let last = 0; return txt => { const n = Date.now(); if (n - last < 250) return; last = n; DB.set('reactions/' + newId(), { u: DB.uid, txt, t: DB.now() }); }; })(),
   liveKey() {
     const st = S.stage || {}; const p = st.phase;
     if (p === 'drawing' || p === 'collab') return JSON.stringify([p, st.cat]);
@@ -953,7 +1019,7 @@ function buildVoting(el, cat) {
   el.innerHTML = `<div class="p-title">${esc(cat.title)}</div><div class="p-sub">Elegí tu voto y apostá quién creés que va a ganar (quiniela).</div>
     <div class="cands">${cs.map(c => {
       const own = cat.type === 'draw' && c.id === DB.uid;
-      return `<div class="cand" data-id="${esc(c.id)}"><div class="ci">${imgBox(c.img, c.name)}</div><div class="cn">${esc(own ? 'Tu dibujo' : candLabel(cat, c, false))}</div>
+      return `<div class="cand" data-id="${esc(c.id)}"><div class="ci">${imgBox(c.img || c.imgV, c.name)}</div><div class="cn">${esc(own ? 'Tu dibujo' : candLabel(cat, c, false))}</div>
         <div class="cb"><button data-act="pick" ${own ? 'disabled' : ''}>Mi voto</button><button data-act="predict">Va a ganar</button></div></div>`;
     }).join('') || '<div class="muted">No hay nominados.</div>'}</div><div data-bind="vstatus"></div>`;
   $('.cands', el).onclick = e => {
@@ -1023,7 +1089,7 @@ function playerHallHTML() {
   const years = Object.keys(by).sort((a, b) => b - a);
   if (!years.length) return '<div class="hint">El Salón de la Fama está vacío.</div>';
   return years.map(y => `<div class="section-label" style="color:var(--comb);font-size:18px">${y}</div>${by[y].map(e => `<div class="card" style="padding:12px 14px;margin-bottom:8px;display:flex;gap:12px;align-items:center">
-    ${e.img ? `<img src="${esc(e.img)}" style="width:64px;height:52px;object-fit:cover;border-radius:8px" alt="">` : ''}<div><div class="muted" style="font-weight:600">${esc(e.title)}</div>
+    ${e.img ? `<img ${srcAttr(e.img)} style="width:64px;height:52px;object-fit:cover;border-radius:8px" alt="">` : ''}<div><div class="muted" style="font-weight:600">${esc(e.title)}</div>
     <div style="font-weight:800;color:var(--gold);font-size:18px">${esc(e.winner || 'Por definir')}</div></div></div>`).join('')}`).join('');
 }
 
@@ -1169,12 +1235,15 @@ function renderCatList() {
     <button class="mini-btn" data-act="up" title="Subir">▲</button><button class="mini-btn" data-act="down" title="Bajar">▼</button></div>`).join('') || '<div class="muted">Todavía no hay categorías.</div>';
   if (el._h !== html) { el._h = html; el.innerHTML = html; }
 }
-function imgDrop(current, onChange, label = 'Clic, arrastrar o pegar imagen') {
+function imgDrop(current, onChange, label = 'Clic, arrastrar o pegar imagen', opts = {}) {
   const d = document.createElement('div'); d.className = 'img-drop'; d.tabIndex = 0;
-  const paint = v => { d.innerHTML = v ? `<img src="${esc(v)}" alt="">` : esc(label); };
+  const paint = v => { d.innerHTML = v ? `<img ${srcAttr(v)} alt="" style="${opts.png ? 'object-fit:contain' : ''}">` : esc(label); };
   paint(current);
-  const set = async v => { paint(v); await onChange(v); };
-  const fromFile = async f => { if (f && f.type.startsWith('image/')) set(await fileToDataURL(f)); };
+  const set = async v => {
+    if (v && v.startsWith('data:') && opts.ref !== false) { paint(v); v = await storeImage(v); }
+    paint(v); await onChange(v);
+  };
+  const fromFile = async f => { if (f && f.type.startsWith('image/')) set(await fileToDataURL(f, opts.max || 640, opts.q || 0.78, !!opts.png && f.type !== 'image/jpeg')); };
   d.onclick = () => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.onchange = () => fromFile(i.files[0]); i.click(); };
   d.addEventListener('dragover', e => { e.preventDefault(); d.style.borderColor = 'var(--gold)'; });
   d.addEventListener('dragleave', () => { d.style.borderColor = ''; });
@@ -1209,15 +1278,23 @@ function buildCatEditor() {
     inp.addEventListener('input', () => { save(); if (f === 'title') setTimeout(renderCatList, 500); });
   });
   $('#delCat').onclick = async () => { if (!confirm(`¿Eliminar "${cat.title}"?`)) return; await DB.remove('cats/' + cat.id); await sleep(60); HostView.edSel = (catsSorted()[0] || {}).id || null; renderCatList(); buildCatEditor(); };
-  if (cat.type === 'slide') $('#slideImg').appendChild(imgDrop(cat.img, v => DB.update('cats/' + cat.id, { img: v })));
+  if (cat.type === 'slide') $('#slideImg').appendChild(imgDrop(cat.img, v => DB.update('cats/' + cat.id, { img: v }), 'Clic, arrastrar o pegar imagen', { max: 1280, q: 0.8 }));
   if (hasNoms) {
     const box = $('#noms');
     nomineesOf(cat).forEach((n, i, arr) => {
       const row = document.createElement('div'); row.className = 'nom-ed';
-      row.innerHTML = `<div class="img-slot"></div><div class="col"><input type="text" data-n="name" placeholder="Nombre"><textarea data-n="comment" placeholder="${cat.type === 'memoriam' ? 'Epitafio' : 'Comentario en broma'}" rows="2"></textarea></div>
-        <div class="col"><button class="mini-btn" data-m="up" ${i === 0 ? 'disabled' : ''}>▲</button><button class="mini-btn" data-m="down" ${i === arr.length - 1 ? 'disabled' : ''}>▼</button><button class="mini-btn" data-m="noimg">Sin imagen</button><button class="mini-btn" data-m="del">Quitar</button></div>`;
-      const drop = imgDrop(n.img, v => DB.update(`cats/${cat.id}/nominees/${n.id}`, { img: v }));
-      $('.img-slot', row).appendChild(drop);
+      const two = cat.type === 'classic';
+      row.innerHTML = `<div class="img-col"><div class="img-lbl">${two ? 'Sola (horizontal)' : 'Imagen'}</div><div class="slot-h"></div>
+          ${two ? '<div class="img-lbl">Todos juntos (vertical)</div><div class="slot-v"></div>' : ''}</div>
+        <div class="col"><input type="text" data-n="name" placeholder="Nombre"><textarea data-n="comment" placeholder="${cat.type === 'memoriam' ? 'Epitafio' : 'Comentario en broma'}" rows="2"></textarea>
+          ${two ? `<div class="img-lbl" style="margin-top:6px">Vista de todos juntos (opcional)</div><input type="text" data-n="nameV" placeholder="Nombre corto. Vacío = el mismo nombre"><input type="text" data-n="commentV" placeholder="Comentario corto, ej: (Super Mario Movie 1993)">` : ''}</div>
+        <div class="col"><button class="mini-btn" data-m="up" ${i === 0 ? 'disabled' : ''}>▲</button><button class="mini-btn" data-m="down" ${i === arr.length - 1 ? 'disabled' : ''}>▼</button>
+          <button class="mini-btn" data-m="noimg">${two ? 'Sin horizontal' : 'Sin imagen'}</button>${two ? '<button class="mini-btn" data-m="noimgv">Sin vertical</button>' : ''}<button class="mini-btn" data-m="del">Quitar</button></div>`;
+      const drop = imgDrop(n.img, v => DB.update(`cats/${cat.id}/nominees/${n.id}`, { img: v }), 'Horizontal 16:9', { max: 1280, q: 0.8 });
+      drop.classList.add('h');
+      $('.slot-h', row).appendChild(drop);
+      let dropV = null;
+      if (two) { dropV = imgDrop(n.imgV, v => DB.update(`cats/${cat.id}/nominees/${n.id}`, { imgV: v }), 'Vertical 2:3', { max: 900, q: 0.8 }); dropV.classList.add('v'); $('.slot-v', row).appendChild(dropV); }
       $$('[data-n]', row).forEach(inp => {
         inp.value = n[inp.dataset.n] || '';
         const save = debounce(() => DB.update(`cats/${cat.id}/nominees/${n.id}`, { [inp.dataset.n]: inp.value }), 350);
@@ -1226,6 +1303,7 @@ function buildCatEditor() {
       row.addEventListener('click', async e => {
         const m = e.target.dataset.m; if (!m) return;
         if (m === 'noimg') return drop.clear();
+        if (m === 'noimgv') return dropV && dropV.clear();
         if (m === 'del') { if (!confirm(`¿Quitar "${n.name}"?`)) return; await DB.remove(`cats/${cat.id}/nominees/${n.id}`); }
         if (m === 'up' || m === 'down') {
           const j = m === 'up' ? i - 1 : i + 1; const a = arr.slice(); [a[i], a[j]] = [a[j], a[i]];
@@ -1290,6 +1368,22 @@ function buildHallEditor(el) {
   $('#addYear').onclick = async () => { const y = prompt('¿Qué año?', String((S.config.year || new Date().getFullYear()) - 1)); if (!y || !/^\d{4}$/.test(y)) return; await DB.set(`hall/${y}/${newId()}`, { title: 'Nueva categoría', nominees: [], winner: '', img: '', order: 999 }); await sleep(60); buildHallEditor(el); };
   if ($('#seedHall')) $('#seedHall').onclick = async () => { await seedHall(); await sleep(80); buildHallEditor(el); };
 }
+async function optimizeImages() {
+  const all = (await DB.get('')) || {}; const o = {}; const used = new Set(); let moved = 0, removed = 0;
+  const visit = (path, v) => {
+    if (!v || typeof v !== 'string') return;
+    if (isRef(v)) { used.add(v.slice(4)); return; }
+    if (v.startsWith('data:')) { const id = newId() + moved; o['images/' + id] = v; o[path] = 'ref:' + id; used.add(id); moved++; }
+  };
+  for (const [cid, c] of Object.entries(all.cats || {})) {
+    visit(`cats/${cid}/img`, c.img);
+    for (const [nid, n] of Object.entries(c.nominees || {})) { visit(`cats/${cid}/nominees/${nid}/img`, n.img); visit(`cats/${cid}/nominees/${nid}/imgV`, n.imgV); }
+  }
+  for (const [y, m] of Object.entries(all.hall || {})) for (const [id, e] of Object.entries(m || {})) visit(`hall/${y}/${id}/img`, e.img);
+  for (const id of Object.keys(all.images || {})) if (!used.has(id)) { o['images/' + id] = null; removed++; }
+  if (Object.keys(o).length) await DB.update('', o);
+  return { moved, removed };
+}
 async function seedHall() {
   const o = {};
   for (const [y, list] of Object.entries(window.POLLO_SEED_HALL || {})) list.forEach(([title, noms], i) => { o[`${y}/seed${i}`] = { title, nominees: noms, winner: '', img: '', order: i * 10 }; });
@@ -1320,12 +1414,18 @@ function buildSettings(el) {
     <label class="field"><span>Año</span><input type="number" data-c="year"></label>
     <label class="field"><span>PIN del host</span><input type="text" data-c="pin"></label>
     <label class="row" style="margin-top:12px"><input type="checkbox" id="allowDoodle" ${c.allowDoodle === false ? '' : 'checked'}> Permitir garabatos sobre la pantalla compartida</label>
+    <div class="now-label" style="margin-top:20px">Apariencia</div>
+    <div class="row" style="align-items:flex-start;gap:18px;margin-top:8px">
+      <div><div class="muted" style="font-size:13px;font-weight:600;margin-bottom:4px">TROFEO (PNG transparente, 512 x 512)</div><div id="logoDrop"></div><button class="mini-btn" id="logoReset" style="margin-top:6px">Usar el trofeo original</button></div>
+      <div class="grow"><div class="muted" style="font-size:13px;font-weight:600;margin-bottom:4px">FONDO DE LA PANTALLA (JPG o PNG, 1920 x 1080)</div><div id="bgDrop"></div><button class="mini-btn" id="bgReset" style="margin-top:6px">Quitar fondo</button>
+        <label class="field"><span>Oscurecer fondo: <b id="dimVal">${c.bgDim ?? 45}</b>%</span><input type="range" min="0" max="85" id="bgDim" value="${c.bgDim ?? 45}" style="width:100%"></label></div></div>
     <div class="now-label" style="margin-top:20px">Links</div>
+    <label class="field"><span>Link para entrar que se muestra en pantalla y en el QR (opcional)</span><input type="text" data-c="joinUrl" placeholder="Vacío = el link de esta página"></label>
     <p>Jugadores: <b>${esc(joinURL())}</b></p><p>Pantalla para compartir en Meet: <b>${esc(viewURL('stage'))}</b></p>
     <p class="muted">Tip: en Meet compartí la <b>pestaña</b> de la pantalla (no la ventana) y marcá "Compartir también el audio de la pestaña" para que suenen el redoble y la fanfarria. Tocá "Activar sonido" una vez.</p></div>
     <div class="card"><div class="now-label">Datos</div>
     <div class="row" style="margin-top:10px"><button class="btn" id="exp">Exportar respaldo</button><button class="btn" id="imp">Importar respaldo</button></div>
-    <div class="row" style="margin-top:10px"><button class="btn" id="seedS">Agregar categorías de ejemplo</button>${!(S.hall[2023] || S.hall[2024]) ? '<button class="btn" id="seedH">Cargar historial 2023 y 2024</button>' : ''}</div>
+    <div class="row" style="margin-top:10px"><button class="btn" id="optImg">Optimizar imágenes</button><button class="btn" id="seedS">Agregar categorías de ejemplo</button>${!(S.hall[2023] || S.hall[2024]) ? '<button class="btn" id="seedH">Cargar historial 2023 y 2024</button>' : ''}</div>
     <div class="row" style="margin-top:22px"><button class="btn red" id="resetShow">Reiniciar show</button></div><p class="muted" style="font-size:14px">Borra votos, quinielas, dibujos, resultados y garabatos, y vuelve a la sala de espera. Mantiene categorías, jugadores y Salón de la Fama.</p>
     <div class="row" style="margin-top:12px"><button class="btn red" id="wipe">Borrar TODO</button></div></div></div>`;
   $$('[data-c]', el).forEach(inp => {
@@ -1337,6 +1437,14 @@ function buildSettings(el) {
     }, 500));
   });
   $('#allowDoodle').onchange = e => DB.update('config', { allowDoodle: e.target.checked });
+  const logoDrop = imgDrop(c.logo, v => DB.update('config', { logo: v || null }), 'Trofeo', { max: 512, png: true, ref: false });
+  logoDrop.style.cssText = 'width:120px;height:120px;background:#1e1631'; $('#logoDrop').appendChild(logoDrop);
+  $('#logoReset').onclick = () => logoDrop.clear();
+  const bgDrop = imgDrop(c.bg, v => DB.update('config', { bg: v || null }), 'Fondo 16:9', { max: 1920, q: 0.8, ref: false });
+  bgDrop.style.cssText = 'width:100%;height:auto;aspect-ratio:16/9'; $('#bgDrop').appendChild(bgDrop);
+  $('#bgReset').onclick = () => bgDrop.clear();
+  const dimSave = debounce(v => DB.update('config', { bgDim: v }), 250);
+  $('#bgDim').oninput = e => { $('#dimVal').textContent = e.target.value; dimSave(+e.target.value); };
   $('#exp').onclick = async () => { const all = (await DB.get('')) || {}; delete all.ink; delete all.cursors; delete all.reactions; download(`pollo-awards-${S.config.year || ''}.json`, JSON.stringify(all, null, 1)); };
   $('#imp').onclick = () => {
     const i = document.createElement('input'); i.type = 'file'; i.accept = 'application/json';
@@ -1344,6 +1452,7 @@ function buildSettings(el) {
     i.click();
   };
   $('#seedS').onclick = async () => { await seedShow(); toast('Categorías de ejemplo agregadas'); };
+  $('#optImg').onclick = async () => { const r = await optimizeImages(); toast(`Listo: ${r.moved} imágenes movidas, ${r.removed} sin usar borradas`, 4000); };
   if ($('#seedH')) $('#seedH').onclick = async () => { await seedHall(); toast('Historial cargado'); };
   $('#resetShow').onclick = async () => {
     if (!confirm('¿Reiniciar el show? Se borran votos, dibujos y resultados.')) return;
@@ -1369,7 +1478,10 @@ async function main() {
   const s = (path, key, def, opts = {}) => sub(path, key, def, { ...opts, after: v => { if (opts.after) opts.after(v); mark(key); } });
   s('config', 'config', {});
   s('cats', 'cats', {});
-  s('stage', 'stage', { phase: 'lobby' }, { after: () => ensureCatSubs() });
+  s('stage', 'stage', { phase: 'lobby' }, { after: () => {
+    ensureCatSubs();
+    if (VIEW !== 'play') { const list = catsSorted(); const i = list.findIndex(c => c.id === (S.stage && S.stage.cat)); prefetchCat(list[i]); prefetchCat(list[i + 1]); }
+  } });
   s('players', 'players', {});
   s('results', 'results', {});
   s('hall', 'hall', {});
