@@ -1303,16 +1303,44 @@ const Cam = {
   async apply(cfg) {
     cfg = cfg || {}; this.cfg = cfg; this.ensureDom(); if (!this.box) return;
     if (!cfg.on) { this.stop(); return; }
+    if (this.stream && (this.usedLabel || '') !== (cfg.label || '') && !this.opening) this.stop();
     if (!this.stream) {
-      try {
-        this.stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
-        this.video.srcObject = this.stream; await this.video.play();
-      } catch (e) { this.err = 'No se pudo abrir la cámara: ' + (e.message || e.name); toast(this.err, 5000); this.stream = null; return; }
+      if (this.opening) return; this.opening = true;
+      try { this.stream = await this.open(cfg.label); this.usedLabel = cfg.label || ''; this.video.srcObject = this.stream; await this.video.play(); this.err = ''; }
+      catch (e) { this.err = this.explain(e); toast(this.err, 9000); this.stream = null; return; }
+      finally { this.opening = false; this.report(); }
+      if (!this.cfg.on) { this.stop(); return; }
     }
     if ((cfg.mode || 'remove') !== 'none' && this.segState === 'none') this.loadSeg();
     this.layout();
     this.box.classList.remove('hidden');
     if (!this.raf) { const loop = () => { this.raf = requestAnimationFrame(loop); this.frame(); }; this.raf = requestAnimationFrame(loop); }
+  },
+  // Windows refuses a camera that another app holds or that cannot do the asked size, so step down until one opens
+  async open(label) {
+    const md = navigator.mediaDevices; let last;
+    const tryOpen = async c => { try { return await md.getUserMedia({ video: c, audio: false }); } catch (e) { last = e; if (e.name === 'NotAllowedError' || e.name === 'SecurityError') throw e; return null; } };
+    if (label) {
+      const d = (await md.enumerateDevices().catch(() => [])).find(x => x.kind === 'videoinput' && x.label === label);
+      if (d) { for (const c of [{ deviceId: { exact: d.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }, { deviceId: { exact: d.deviceId } }]) { const st = await tryOpen(c); if (st) return st; } }
+    }
+    for (const c of [{ width: { ideal: 1280 }, height: { ideal: 720 } }, true, { width: { ideal: 640 }, height: { ideal: 480 } }]) { const st = await tryOpen(c); if (st) return st; }
+    // try every camera, normal ones first (laptop infrared and virtual cameras often refuse)
+    const cams = (await md.enumerateDevices().catch(() => [])).filter(d => d.kind === 'videoinput');
+    cams.sort((a, b) => (/\bIR\b|infrared/i.test(a.label) ? 1 : 0) - (/\bIR\b|infrared/i.test(b.label) ? 1 : 0));
+    for (const d of cams) { const st = await tryOpen({ deviceId: { exact: d.deviceId } }); if (st) return st; }
+    throw last || new Error('Sin cámara');
+  },
+  async report() {
+    const labels = ((await navigator.mediaDevices.enumerateDevices().catch(() => [])) || []).filter(d => d.kind === 'videoinput' && d.label).map(d => d.label);
+    if (labels.length && JSON.stringify(labels) !== JSON.stringify(S.config.camDevs || [])) DB.update('config', { camDevs: labels });
+  },
+  explain(e) {
+    const n = e && e.name;
+    if (n === 'NotReadableError' || n === 'TrackStartError' || n === 'AbortError') return 'La cámara está ocupada por otra app (Meet en otro navegador, Teams, Zoom, OBS o la app de la cámara). Cerrala, apagá la cámara en Meet, o elegí otra cámara en Ajustes (por ejemplo la virtual de Elgato) y volvé a marcar "Mostrar mi cámara".';
+    if (n === 'NotAllowedError' || n === 'SecurityError') return 'El navegador bloqueó la cámara en la pestaña de la pantalla. Dale permiso con el candado junto a la dirección y volvé a marcar "Mostrar mi cámara".';
+    if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'No encontré ninguna cámara conectada en esta compu.';
+    return 'No se pudo abrir la cámara: ' + ((e && (e.message || e.name)) || 'error desconocido');
   },
   stop() {
     if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0;
@@ -2486,6 +2514,8 @@ function buildSettings(el) {
     <p class="muted" style="font-size:14px;margin:6px 0">Sale en una esquina de la pantalla compartida. La cámara se abre en la pestaña de la pantalla (la primera vez te pide permiso ahí) y el video no sale de esa compu.</p>
     <label class="row"><input type="checkbox" id="camOn" ${c.cam && c.cam.on ? 'checked' : ''}> Mostrar mi cámara</label>
     <div class="row" style="margin-top:8px;align-items:flex-end">
+      <label class="field grow"><span>Cámara</span><select id="camDev"></select></label><button class="btn small" id="camScan" type="button" style="margin-bottom:10px">Buscar cámaras</button></div>
+    <div class="row" style="align-items:flex-end">
       <label class="field grow"><span>Fondo</span><select data-cam="mode"><option value="remove">Borrar fondo</option><option value="blur">Desenfocar fondo</option><option value="none">Sin cambios</option></select></label>
       <label class="field grow"><span>Forma (sin borrar fondo)</span><select data-cam="shape"><option value="circle">Círculo</option><option value="rect">Rectángulo</option></select></label></div>
     <div class="row" style="align-items:flex-end">
@@ -2527,6 +2557,21 @@ function buildSettings(el) {
   $('#fontCaps').onchange = e => DB.update('config/fonts', { caps: e.target.checked });
   const cam = c.cam || {};
   $('#camOn').onchange = e => DB.update('config/cam', { on: e.target.checked });
+  const fillCams = async ask => {
+    let mine = [];
+    try {
+      if (ask) { const st = await navigator.mediaDevices.getUserMedia({ video: true }).catch(() => null); if (st) st.getTracks().forEach(t => t.stop()); }
+      mine = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && d.label).map(d => d.label);
+    } catch (e) { /* no camera access in this tab */ }
+    const cur = (S.config.cam || {}).label || '';
+    const list = [...new Set([...(S.config.camDevs || []), ...mine, ...(cur ? [cur] : [])])];
+    $('#camDev').innerHTML = `<option value="">Automática</option>` + list.map(l => `<option value="${esc(l)}">${esc(l)}</option>`).join('');
+    $('#camDev').value = cur;
+    if (ask) toast(list.length ? `${list.length} cámara(s) encontradas` : 'No vi cámaras desde esta pestaña. Abrí la pantalla con la cámara activada y volvé a buscar.', 4000);
+  };
+  fillCams(false);
+  $('#camScan').onclick = () => fillCams(true);
+  $('#camDev').onchange = e => DB.update('config/cam', { label: e.target.value || null });
   $$('[data-cam]', el).forEach(sel => {
     const f = sel.dataset.cam; const def = { mode: 'remove', shape: 'circle', corner: 'br', size: 'm', mirror: '1' }[f];
     sel.value = f === 'mirror' ? (cam.mirror === false ? '0' : '1') : (cam[f] || def);
