@@ -953,7 +953,7 @@ function groupGrid(noms, availH, gap = 20) {
   const hasSub = noms.some(n => n.commentV);
   if (!portrait) return `<div class="sc-grid" style="${gridStyle(noms.length, availH, 1440, gap, hasSub ? 84 : 52)}">${noms.map(n => gcard(himg(n)[0], n.nameV || n.name, n.commentV ? `<div class="gc">${esc(n.commentV)}</div>` : '', '', cardFit(himg(n)[1]))).join('')}</div>`;
   return `<div class="sc-grid portrait" style="${gridStyle(noms.length, availH, 1500, gap, hasSub ? 96 : 56, 2 / 3, 300)}">${noms.map(n => `<div class="gcard vcard"><div class="gi">${imgBox(vimg(n)[0], n.name, vimg(n)[1])}</div>
-    <div class="gn">${esc(n.nameV || n.name)}${n.commentV ? `<div class="gc">${esc(n.commentV)}</div>` : ''}</div></div>`).join('')}</div>`;
+    <div class="gn"><span class="gname${(n.nameV || n.name || '').length > 34 ? ' long' : ''}">${esc(n.nameV || n.name)}</span>${n.commentV ? `<div class="gc">${esc(n.commentV)}</div>` : ''}</div></div>`).join('')}</div>`;
 }
 function gcard(img, label, extra = '', cls = '', fit) { return `<div class="gcard ${cls}"><div class="gi">${imgBox(img, label, fit)}</div><div class="gn">${esc(label)}${extra}</div></div>`; }
 function candLabel(cat, c, revealNames) { return cat.type === 'draw' ? (revealNames ? `Dibujo de ${c.name}` : `Dibujo ${c.n}`) : c.name; }
@@ -1016,7 +1016,7 @@ function stageContent() {
       const cs = candidates(cat);
       return `<div class="sc"><div class="kicker">${esc(cat.title)}</div><div class="sc-title-sm" style="font-size:72px">Votación abierta</div>
         ${cat.type === 'draw' ? `<div class="sc-grid" style="${gridStyle(cs.length, 440, 1440, 14)}">${cs.map(c => gcard(c.img, candLabel(cat, c, false))).join('')}</div>` : groupGrid(cs, 450, 14)}
-        <div class="vote-meter"><b data-bind="votedCount">0</b> de <span data-bind="onlineCount">0</span> ya votaron</div><div class="voters" data-bind="voters"></div></div>`;
+        <div class="vote-box"><div class="vote-meter"><b data-bind="votedCount">0</b> de <span data-bind="onlineCount">0</span> ya votaron</div><div class="voters named" data-bind="voters"></div></div></div>`;
     }
     case 'closed': {
       const res = S.results[cat.id];
@@ -1050,7 +1050,7 @@ function stageContent() {
     case 'oracle': return oracleHTML();
     case 'hall': return hallStageHTML();
     case 'end':
-      return `<div class="sc">${logoSVG(170)}<h1 class="mega" style="margin-top:20px">Gracias por venir</h1><div class="year" style="font-size:48px">${S.config.subtitle ? esc(S.config.subtitle) : `Nos vemos en ${year + 1}`}</div></div>`;
+      return `<div class="sc">${logoSVG(170)}<h1 class="mega" style="margin-top:20px">${esc(S.config.endTitle || 'Gracias por venir')}</h1><div class="year" style="font-size:48px">${esc(S.config.endSubtitle || `Nos vemos en ${year + 1}`)}</div></div>`;
   }
   return '<div class="sc"></div>';
 }
@@ -1178,7 +1178,7 @@ function patchStage(root) {
     const voted = Object.entries((S.votes && S.votes[cat.id]) || {}).filter(([, v]) => v && v.pick).map(([u]) => u);
     const pool = [...new Set([...onlineUids(), ...voted])];
     setBind(root, 'votedCount', String(voted.length)); setBind(root, 'onlineCount', String(pool.length));
-    setBind(root, 'voters', pool.map(u => `<span class="${voted.includes(u) ? 'on' : 'off'}" style="border-radius:50%;display:inline-flex">${avatarHTML(u, 44)}</span>`).join(''));
+    setBind(root, 'voters', pool.slice().sort((a, b) => (voted.includes(b) - voted.includes(a)) || playerName(a).localeCompare(playerName(b))).map(u => `<span class="vchip ${voted.includes(u) ? 'on' : 'off'}">${avatarHTML(u, 44)}<i>${esc(playerName(u))}</i></span>`).join(''));
   }
   if (cat && st.phase === 'drawing') {
     const subs = Object.keys(S.drawings || {});
@@ -2420,6 +2420,8 @@ function buildSettings(el) {
   el.innerHTML = `<div class="h-grid"><div class="card"><div class="now-label">Evento</div>
     <label class="field"><span>Nombre del evento</span><input type="text" data-c="title"></label>
     <label class="field"><span>Subtítulo de la portada (opcional, reemplaza al año)</span><input type="text" data-c="subtitle" placeholder="Ej: Powered by AI"></label>
+    <label class="field"><span>Mensaje de cierre (pantalla final)</span><input type="text" data-c="endTitle" placeholder="Gracias por venir"></label>
+    <label class="field"><span>Subtítulo del cierre</span><input type="text" data-c="endSubtitle" placeholder="Nos vemos en el próximo año"></label>
     <label class="field"><span>Año (para guardar los ganadores en el Salón de la Fama)</span><input type="number" data-c="year"></label>
     <label class="field"><span>PIN del host</span><input type="text" data-c="pin"></label>
     <label class="row" style="margin-top:12px"><input type="checkbox" id="allowDoodle" ${c.allowDoodle === false ? '' : 'checked'}> Permitir garabatos sobre la pantalla compartida</label>

@@ -443,3 +443,21 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .steps .gt .kchip { width: 24px; height: 24px; border-radius: 6px; }
 .steps .gt .kchip .kico { width: 15px; height: 15px; }
 .steps .grp[class*="k-"] .gt .tp { background: var(--k); color: #140d20; }
+
+/* voting: readable "who voted" panel */
+.vote-box { margin-top: 22px; background: rgba(8, 5, 14, .78); backdrop-filter: blur(6px); border: 1px solid #ffffff1f; border-radius: 22px; padding: 14px 26px 18px; max-width: 1500px; }
+.vote-box .vote-meter { margin-top: 0; font-size: 36px; text-shadow: 0 2px 8px #000; }
+.voters.named { gap: 10px 12px; margin-top: 10px; }
+.voters .vchip { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; width: 74px; transition: opacity .3s, filter .3s; }
+.voters .vchip > :first-child { border-radius: 50%; }
+.voters .vchip i { font-style: normal; font-size: 14px; font-weight: 700; max-width: 74px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #fff; }
+.voters .vchip.on > :first-child { box-shadow: 0 0 0 3px var(--gold); }
+.voters .vchip.on i { color: var(--gold); }
+.voters .vchip.off { opacity: .4; filter: grayscale(1); }
+.voters .vchip.on, .voters .vchip.off { transform: none; }
+/* portrait cards: clamp name and comment separately so they never overlap */
+.sc-grid.portrait .vcard .gn { display: flex; flex-direction: column; justify-content: flex-start; -webkit-line-clamp: unset; overflow: hidden; }
+.sc-grid.portrait .vcard .gname { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; flex: none; }
+.sc-grid.portrait .vcard .gname.long { font-size: .86em; }
+.sc-grid.portrait .vcard .gc { flex: none; margin-top: 4px; }
+.voters .vchip.on { box-shadow: none; }
