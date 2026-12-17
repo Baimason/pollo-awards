@@ -393,6 +393,7 @@ class Pad {
       cv.setPointerCapture(e.pointerId);
       const [x, y] = this.pt(e);
       this.cur = { id: newId(), c: this.eraser ? (this.o.bg || '#000') : this.o.color, w: this.eraser ? this.o.size * 2.5 : this.o.size, p: [x, y] };
+      if (this.eraser) this.cur.x = 1;
       this.o.onStart && this.o.onStart(this.cur); this.render(); e.preventDefault();
     });
     cv.addEventListener('pointermove', e => {
@@ -414,12 +415,24 @@ class Pad {
   setRemote(map) { this.remote = map || {}; for (const id of Object.keys(this.pending)) if (this.remote[id] && this.remote[id].e) delete this.pending[id]; this.render(); }
   drawAll(ctx, W, H, now) {
     if (this.o.bg) { ctx.fillStyle = this.o.bg; ctx.fillRect(0, 0, W, H); } else ctx.clearRect(0, 0, W, H);
-    if (this.bgImg) ctx.drawImage(this.bgImg, 0, 0, W, H);
-    const rem = Object.entries(this.remote).map(([id, s]) => ({ ...s, id })).sort((a, b) => (a.t || 0) - (b.t || 0));
-    for (const s of rem) { if (this.cur && s.id === this.cur.id) continue; const a = this.o.fade ? strokeAlpha(s, now) : 1; if (a > 0) drawStroke(ctx, s, W, H, a); }
-    for (const s of Object.values(this.pending)) if (!this.remote[s.id] || !this.remote[s.id].e) drawStroke(ctx, s, W, H);
-    for (const s of this.local) drawStroke(ctx, s, W, H);
-    if (this.cur) drawStroke(ctx, this.cur, W, H);
+    if (this.bgImg) {
+      // cover: fill the square, crop the overflow from the center
+      const iw = this.bgImg.naturalWidth || this.bgImg.width, ih = this.bgImg.naturalHeight || this.bgImg.height;
+      const k = Math.max(W / iw, H / ih); const dw = iw * k, dh = ih * k;
+      ctx.drawImage(this.bgImg, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    }
+    // strokes go on their own layer so the eraser removes paint and leaves the picture intact
+    const L = this._layer || (this._layer = document.createElement('canvas'));
+    if (L.width !== W || L.height !== H) { L.width = W; L.height = H; }
+    const lc = L.getContext('2d'); lc.clearRect(0, 0, W, H);
+    const draw = (st, a = 1) => { lc.globalCompositeOperation = st.x ? 'destination-out' : 'source-over'; drawStroke(lc, st, W, H, a); };
+    const rem = Object.entries(this.remote).map(([id, st]) => ({ ...st, id })).sort((a, b) => (a.t || 0) - (b.t || 0));
+    for (const st of rem) { if (this.cur && st.id === this.cur.id) continue; const a = this.o.fade ? strokeAlpha(st, now) : 1; if (a > 0) draw(st, a); }
+    for (const st of Object.values(this.pending)) if (!this.remote[st.id] || !this.remote[st.id].e) draw(st);
+    for (const st of this.local) draw(st);
+    if (this.cur) draw(this.cur);
+    lc.globalCompositeOperation = 'source-over';
+    ctx.drawImage(L, 0, 0);
   }
   render() { if (!this.dead) this.drawAll(this.ctx, this.cv.width, this.cv.height, DB.now()); }
   undo() { if (this.o.synced) { this.o.onUndo && this.o.onUndo(); } else { this.local.pop(); this.render(); } }
@@ -992,17 +1005,35 @@ function buildJoin(el, editing) {
     <div class="muted">${editing ? 'Editá tu perfil' : 'Armá tu perfil para votar y jugar'}</div></div></div>
     ${DEMO ? '<div class="demo-banner" style="margin-top:12px">Modo demo: solo funciona en este navegador</div>' : ''}
     <label class="field"><span>Tu nombre</span><input type="text" id="jName" maxlength="24" placeholder="Como te conocen en la oficina"></label>
-    <div class="section-label">Dibujá tu avatar (opcional)</div><div class="pad-wrap"><canvas></canvas></div><div id="jTb"></div>
+    <div class="section-label">Tu avatar (opcional)</div><p class="muted" style="font-size:14px;margin:0 0 8px">Dibujalo, o subí una imagen y dibujale encima. Un PNG con fondo transparente queda sobre blanco.</p>
+    <div class="pad-wrap" id="jPadWrap"><canvas></canvas></div>
+    <div class="row" style="margin-top:8px"><button class="btn small" id="jImg">Subir imagen</button><button class="btn small" id="jImgX">Quitar imagen</button></div><div id="jTb"></div>
     <div class="row" style="margin-top:12px">${editing ? '<button class="btn" id="jCancel">Cancelar</button>' : ''}<button class="btn gold big grow" id="jGo">${editing ? 'Guardar' : 'Entrar'}</button></div></div></div>`;
   $('#jName').value = prev.name || '';
   const cv = $('.pad-wrap canvas', el); cv.style.aspectRatio = '1';
   const pad = new Pad(cv, { size: 30, color: '#1b1b1f' });
   if (prev.avatar) { const img = new Image(); img.onload = () => { pad.bgImg = img; pad.render(); }; img.src = prev.avatar; }
   $('#jTb').appendChild(padToolbar(pad, { clearLabel: 'Borrar todo' }));
+  const useFile = async f => {
+    if (!f || !f.type.startsWith('image/')) return;
+    const url = await fileToDataURL(f, 480, 0.9, f.type !== 'image/jpeg');
+    const img = new Image(); img.onload = () => { pad.bgImg = img; pad.render(); }; img.src = url;
+  };
+  $('#jImg').onclick = () => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.onchange = () => useFile(i.files[0]); i.click(); };
+  $('#jImgX').onclick = () => { pad.bgImg = null; pad.render(); };
+  const wrap = $('#jPadWrap');
+  wrap.addEventListener('dragover', e => e.preventDefault());
+  wrap.addEventListener('drop', e => { e.preventDefault(); useFile(e.dataTransfer.files[0]); });
+  const onPaste = e => {
+    if (pad.dead) { document.removeEventListener('paste', onPaste); return; }
+    const it = [...(e.clipboardData && e.clipboardData.items || [])].find(i => i.type.startsWith('image/'));
+    if (it) { e.preventDefault(); useFile(it.getAsFile()); }
+  };
+  document.addEventListener('paste', onPaste);
   const go = async () => {
     const name = $('#jName').value.trim();
     if (!name) { toast('Poné tu nombre'); $('#jName').focus(); return; }
-    const avatar = pad.isEmpty() ? '' : pad.toDataURL(160, 160, 'image/jpeg', 0.8);
+    const avatar = pad.isEmpty() ? '' : pad.toDataURL(200, 200, 'image/jpeg', 0.85);
     const data = { name, avatar, seen: DB.now(), t: (S.players[DB.uid] && S.players[DB.uid].t) || DB.now() };
     localStorage.setItem('pollo_profile', JSON.stringify({ name, avatar }));
     await DB.set('players/' + DB.uid, data);
