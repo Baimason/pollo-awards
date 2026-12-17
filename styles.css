@@ -135,7 +135,7 @@ body.stage-view { overflow: hidden; background: #000; }
 .url { font-size: 30px; font-weight: 800; color: var(--gold); word-break: break-all; max-width: 900px; }
 .crowd { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 28px; max-width: 1400px; }
 .crowd .who { display: flex; flex-direction: column; align-items: center; gap: 4px; font-weight: 600; font-size: 16px; animation: pop .4s ease both; width: 84px; }
-.crowd .who span { max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crowd .who > span:last-child { max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crowd .who.off { opacity: .25; filter: grayscale(1); }
 @keyframes pop { from { transform: scale(.3); opacity: 0; } to { transform: none; opacity: 1; } }
 
@@ -370,3 +370,4 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .react.emo.exclusive { border-color: var(--gold); background: #f5c51833; box-shadow: 0 0 12px #f5c51866; }
 .rx-ex .rx-e { filter: drop-shadow(0 0 18px #f5c518) drop-shadow(0 6px 12px #000a); }
 .rx-ex .rx-name { background: var(--gold) !important; }
+.avw .rubber { position: absolute; right: -34%; bottom: -12%; transform: rotate(-8deg); pointer-events: none; filter: drop-shadow(0 2px 2px #0008); }

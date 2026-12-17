@@ -31,8 +31,9 @@ function avatarHTML(uid, size = 48, extraClass = '') {
   const base = p && p.avatar
     ? `<img class="av ${extraClass}" title="${title}" style="width:${size}px;height:${size}px" src="${p.avatar}" alt="">`
     : `<span class="av av-txt ${extraClass}" title="${title}" style="width:${size}px;height:${size}px;background:${uidColor(uid)};font-size:${Math.round(size * 0.4)}px">${esc(initials(p && p.name))}</span>`;
-  const hat = S.effects && S.effects[uid] && S.effects[uid].hat;
-  return hat ? `<span class="avw">${base}<span class="hat" style="font-size:${Math.round(size * 0.62)}px">${esc(hat)}</span></span>` : base;
+  const ef = (S.effects && S.effects[uid]) || {};
+  if (!ef.hat && !ef.rubber) return base;
+  return `<span class="avw">${base}${ef.rubber ? `<img class="rubber" src="${rubberChickenURL()}" style="width:${Math.round(size * 0.62)}px" alt="">` : ''}${ef.hat ? `<span class="hat" style="font-size:${Math.round(size * 0.62)}px">${esc(ef.hat)}</span>` : ''}</span>`;
 }
 async function fileToDataURL(file, max = 640, q = 0.78, png = false) {
   const url = URL.createObjectURL(file);
@@ -370,9 +371,10 @@ const HATS = ['🎩', '👑', '🤠', '🎓', '🧢', '🎉', '👒', '⛑️'];
 const SPECIAL_EMOJIS = ['🍗', '🦄', '💀', '🥚', '🌮', '🦖', '👽', '🍍', '🎺', '🐸', '🦆', '🧀', '🪿', '🫠', '🗿', '🦩'];
 function takenEmojis() { return Object.values(S.effects || {}).map(e => e && e.emoji).filter(Boolean); }
 // A rubber chicken drawn on the fly: it replaces the profile picture of whoever gets it
+let RUBBER_URL = null;
 function rubberChickenURL() {
+  if (RUBBER_URL) return RUBBER_URL;
   const c = document.createElement('canvas'); c.width = c.height = 200; const x = c.getContext('2d');
-  x.fillStyle = '#bfe7ff'; x.fillRect(0, 0, 200, 200);
   x.fillStyle = '#ffd21f'; x.strokeStyle = '#c99a00'; x.lineWidth = 4;
   x.beginPath(); x.ellipse(118, 140, 62, 40, -0.15, 0, Math.PI * 2); x.fill(); x.stroke();
   x.beginPath(); x.moveTo(70, 128); x.quadraticCurveTo(52, 90, 62, 62); x.lineTo(84, 64); x.quadraticCurveTo(80, 96, 96, 120); x.closePath(); x.fill(); x.stroke();
@@ -384,8 +386,11 @@ function rubberChickenURL() {
   x.fillStyle = '#fff'; x.beginPath(); x.arc(66, 48, 8, 0, Math.PI * 2); x.fill();
   x.fillStyle = '#120c1e'; x.beginPath(); x.arc(64, 48, 4, 0, Math.PI * 2); x.fill();
   x.strokeStyle = '#c99a00'; x.lineWidth = 3; x.beginPath(); x.moveTo(150, 128); x.lineTo(176, 112); x.moveTo(152, 140); x.lineTo(182, 136); x.stroke();
-  return c.toDataURL('image/jpeg', 0.85);
+  RUBBER_URL = c.toDataURL('image/png');
+  return RUBBER_URL;
 }
+let RUBBER_IMG = null;
+function rubberChickenImg() { if (!RUBBER_IMG) { RUBBER_IMG = new Image(); RUBBER_IMG.src = rubberChickenURL(); } return RUBBER_IMG; }
 function coinBalances() {
   const bal = {};
   const add = (u, n) => { bal[u] = (bal[u] ?? START_COINS) + n; };
@@ -427,7 +432,7 @@ async function resolveAuction(catId, idx) {
         { k: 'double', note: 'La caja tenía un voto doble.' },
         { k: 'shield', note: 'La caja tenía un escudo contra robos.' },
         { k: 'steal', note: 'La caja tenía un robo gratis.' },
-        { k: 'rubber', note: 'Un pollo de hule. Ahora es su foto de perfil por el resto de la noche.' },
+        { k: 'rubber', note: 'Un pollo de hule. Lo va a cargar debajo de su avatar el resto de la noche.' },
         { k: 'hat', note: 'La caja tenía un sombrero.' },
         { k: 'emoji', note: 'La caja tenía un emoji exclusivo.' },
         { k: 'none', note: 'Una nota que dice "gracias por participar".' }
@@ -437,11 +442,7 @@ async function resolveAuction(catId, idx) {
       if (pick.k === 'coins') o['ledger/' + newId() + 'm'] = { u: win.u, amt: pick.n, why: 'Caja misteriosa', t: DB.now() };
       if (pick.k === 'refund') o['ledger/' + newId() + 'r'] = { u: win.u, amt: win.a, why: 'Caja misteriosa: reembolso', t: DB.now() };
       eff = ['double', 'shield', 'steal'].includes(pick.k) ? pick.k : null;
-      if (pick.k === 'rubber') {
-        const pl = S.players[win.u] || {};
-        o[`players/${win.u}/avatar`] = rubberChickenURL();
-        if (pl.avatarOrig === undefined) o[`players/${win.u}/avatarOrig`] = pl.avatar || 'none';
-      }
+      if (pick.k === 'rubber') o[`effects/${win.u}/rubber`] = true;
       if (pick.k === 'hat') { const h = HATS[Math.floor(Math.random() * HATS.length)]; o[`effects/${win.u}/hat`] = h; res.note = `La caja tenía un sombrero: ${h}`; }
       if (pick.k === 'emoji') {
         const free = SPECIAL_EMOJIS.filter(e => !takenEmojis().includes(e));
@@ -623,6 +624,7 @@ function drawPoolTable(ctx, W, H, balls, R, o = {}) {
     ctx.restore();
     const ring = o.me === b.u ? '#ffffff' : (o.ready && o.ready[b.u]) ? '#2ec27e' : uidColor(b.u);
     ctx.lineWidth = (o.me === b.u ? 4 : 3) * k; ctx.strokeStyle = ring; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+    if (S.effects && S.effects[b.u] && S.effects[b.u].rubber) { const rc = rubberChickenImg(); if (rc.complete) ctx.drawImage(rc, x - r * 0.9, y + r * 0.35, r * 1.8, r * 1.8); }
     const hat = S.effects && S.effects[b.u] && S.effects[b.u].hat;
     if (hat) { ctx.save(); ctx.translate(x, y - r * 0.95); ctx.rotate(-0.2); ctx.font = `${Math.round(r * 1.25)}px 'Noto Color Emoji','Apple Color Emoji','Segoe UI Emoji',sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(hat, 0, 0); ctx.restore(); }
     if (o.names) { ctx.font = `700 ${Math.max(10, Math.round(12 * k * 1.3))}px Outfit, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillStyle = '#fff'; ctx.shadowColor = '#000'; ctx.shadowBlur = 4; ctx.fillText(playerName(b.u), x, y + r + 3 * k); ctx.shadowBlur = 0; }
