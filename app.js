@@ -257,6 +257,16 @@ const TYPE_LABEL = {
   pool: 'En vivo: billar de avatares'
 };
 const TYPE_SHORT = { pool: 'Billar', auction: 'Subasta', classic: 'Votación', draw: 'Dibujo', guess: 'Adiviná', collab: 'Pizarra', memoriam: 'Memoriam', slide: 'Diapositiva' };
+const KIND_OF = { classic: 'award', draw: 'game', guess: 'game', collab: 'game', pool: 'game', auction: 'shop', slide: 'slide', memoriam: 'memo' };
+const KIND_INFO = {
+  award: { label: 'Premio', plural: 'premios', icon: '<path d="M7 3h10v5a5 5 0 0 1-10 0V3z"/><path d="M7 5H4v1a3 3 0 0 0 3 3M17 5h3v1a3 3 0 0 1-3 3"/><path d="M12 13v4M8 21h8M9 17h6v4H9z"/>' },
+  game: { label: 'Actividad', plural: 'actividades', icon: '<rect x="2.5" y="7" width="19" height="11" rx="5.5"/><path d="M7.5 10.5v4M5.5 12.5h4"/><circle cx="15.5" cy="11.5" r=".9" fill="currentColor"/><circle cx="18" cy="13.8" r=".9" fill="currentColor"/>' },
+  shop: { label: 'Subasta', plural: 'subastas', icon: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="5"/><path d="M12 9.5v5"/>' },
+  slide: { label: 'Diapositiva', plural: 'diapositivas', icon: '<rect x="3" y="4.5" width="18" height="12" rx="1.5"/><path d="M12 16.5v3.5M8 20h8M7 9h10M7 12.5h6"/>' },
+  memo: { label: 'Homenaje', plural: 'homenajes', icon: '<path d="M9.5 10h5v11h-5z"/><path d="M12 10V8"/><path d="M12 2.5c1.6 1.8 2 3 2 3.6a2 2 0 0 1-4 0c0-.6.4-1.8 2-3.6z"/>' }
+};
+function kindOf(c) { return KIND_OF[c && c.type] || 'slide'; }
+function kindIcon(k) { return `<svg class="kico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${KIND_INFO[k].icon}</svg>`; }
 function catsSorted() { return Object.entries(S.cats || {}).map(([id, c]) => ({ ...c, id })).sort((a, b) => (a.order || 0) - (b.order || 0)); }
 function getCat(id) { return id && S.cats && S.cats[id] ? { ...S.cats[id], id } : null; }
 function curCat() { return getCat(S.stage && S.stage.cat); }
@@ -1963,7 +1973,7 @@ const HostView = {
         if (s.cat !== curGroup) {
           if (curGroup !== undefined) html += '</div>';
           curGroup = s.cat; const c = getCat(s.cat);
-          html += `<div class="grp"><div class="gt">${c ? `<span class="tp">${esc(TYPE_SHORT[c.type] || '')}</span>${esc(c.title)}` : 'General'}</div>`;
+          html += `<div class="grp ${c ? 'k-' + kindOf(c) : ''}"><div class="gt">${c ? `<span class="kchip">${kindIcon(kindOf(c))}</span><span class="tp">${esc(TYPE_SHORT[c.type] || '')}</span>${esc(c.title)}` : 'General'}</div>`;
         }
         html += `<button class="st ${j === i ? 'cur' : j < i ? 'past' : ''}" data-j="${j}">${esc(stepLabel(s))}</button>`;
       });
@@ -2046,8 +2056,9 @@ function buildCatsTab(el) {
   };
   $('#catList').onclick = e => {
     if (e.target.closest('.grip')) return;
-    const it = e.target.closest('.ci'); if (!it) return;
+    const it = e.target.closest('.ci, .seg'); if (!it) return;
     HostView.edSel = it.dataset.id; renderCatList(); buildCatEditor();
+    if (it.classList.contains('seg')) { const row = $(`#catList .ci[data-id="${it.dataset.id}"]`); if (row) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
   };
   makeSortable($('#catList'), '.ci', ids => { const o = {}; ids.forEach((id, k) => { o[`${id}/order`] = (k + 1) * 10; }); DB.update('cats', o); });
   if (!HostView.edSel || !S.cats[HostView.edSel]) HostView.edSel = (catsSorted()[0] || {}).id || null;
@@ -2095,7 +2106,22 @@ function makeSortable(container, itemSel, onDrop) {
 const GRIP = '<span class="grip" title="Arrastrar para ordenar"><i></i><i></i><i></i><i></i><i></i><i></i></span>';
 function renderCatList() {
   const el = $('#catList'); if (!el) return;
-  const html = catsSorted().map((c, i) => `<div class="ci ${c.id === HostView.edSel ? 'on' : ''}" data-id="${c.id}">${GRIP}<div class="cn">${i + 1}. ${esc(c.title || 'Sin título')}<span class="ct">${esc(TYPE_LABEL[c.type] || '')}${S.results[c.id] ? ' / ya tiene resultados' : ''}</span></div></div>`).join('') || '<div class="muted">Todavía no hay categorías.</div>';
+  const cats = catsSorted();
+  const awards = cats.filter(c => kindOf(c) === 'award').length;
+  let an = 0;
+  const rows = cats.map((c, i) => {
+    const k = kindOf(c); const tag = k === 'award' ? `${KIND_INFO[k].label} ${++an} de ${awards}` : KIND_INFO[k].label;
+    const done = S.results[c.id] ? '<span class="cdone">listo</span>' : '';
+    return `<div class="ci k-${k} ${c.id === HostView.edSel ? 'on' : ''}" data-id="${c.id}">${GRIP}<span class="kchip">${kindIcon(k)}</span><div class="cn"><span class="ctitle">${i + 1}. ${esc(c.title || 'Sin título')}</span><span class="ct"><b class="ktag">${esc(tag)}</b>${esc(TYPE_LABEL[c.type] || '')}${done}</span></div></div>`;
+  }).join('');
+  /* flow strip + counts + long award streak warnings */
+  const counts = {}; cats.forEach(c => { const k = kindOf(c); counts[k] = (counts[k] || 0) + 1; });
+  const legend = Object.keys(KIND_INFO).filter(k => counts[k]).map(k => `<span class="lg k-${k}"><i></i>${counts[k]} ${counts[k] === 1 ? KIND_INFO[k].label.toLowerCase() : KIND_INFO[k].plural}</span>`).join('');
+  const strip = cats.map((c, i) => `<span class="seg k-${kindOf(c)} ${c.id === HostView.edSel ? 'on' : ''}" data-id="${c.id}" title="${i + 1}. ${esc(c.title || '')}"></span>`).join('');
+  const streaks = []; let run = [];
+  cats.concat([null]).forEach((c, i) => { if (c && kindOf(c) === 'award') run.push(i + 1); else { if (run.length >= 4) streaks.push(run); run = []; } });
+  const warn = streaks.map(r => `<div class="flow-warn">${r.length} premios seguidos (${r[0]} a ${r[r.length - 1]}): quizá meter una actividad en medio</div>`).join('');
+  const html = cats.length ? `<div class="flow"><div class="flow-strip">${strip}</div><div class="flow-legend">${legend}</div>${warn}</div><div class="flow-rows">${rows}</div>` : '<div class="muted">Todavía no hay categorías.</div>';
   if (el._h !== html && !el.querySelector('.dragging')) { el._h = html; el.innerHTML = html; }
 }
 function imgDrop(current, onChange, label = 'Clic, arrastrar o pegar imagen', opts = {}) {
