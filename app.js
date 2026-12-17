@@ -28,8 +28,11 @@ function toast(msg, ms = 2800) {
 function avatarHTML(uid, size = 48, extraClass = '') {
   const p = S.players && S.players[uid];
   const title = esc(p ? p.name : '');
-  if (p && p.avatar) return `<img class="av ${extraClass}" title="${title}" style="width:${size}px;height:${size}px" src="${p.avatar}" alt="">`;
-  return `<span class="av av-txt ${extraClass}" title="${title}" style="width:${size}px;height:${size}px;background:${uidColor(uid)};font-size:${Math.round(size * 0.4)}px">${esc(initials(p && p.name))}</span>`;
+  const base = p && p.avatar
+    ? `<img class="av ${extraClass}" title="${title}" style="width:${size}px;height:${size}px" src="${p.avatar}" alt="">`
+    : `<span class="av av-txt ${extraClass}" title="${title}" style="width:${size}px;height:${size}px;background:${uidColor(uid)};font-size:${Math.round(size * 0.4)}px">${esc(initials(p && p.name))}</span>`;
+  const hat = S.effects && S.effects[uid] && S.effects[uid].hat;
+  return hat ? `<span class="avw">${base}<span class="hat" style="font-size:${Math.round(size * 0.62)}px">${esc(hat)}</span></span>` : base;
 }
 async function fileToDataURL(file, max = 640, q = 0.78, png = false) {
   const url = URL.createObjectURL(file);
@@ -359,8 +362,30 @@ const EFFECTS = {
   vandal: 'Vandalizar un avatar',
   mystery: 'Caja misteriosa',
   patron: 'Mecenas del Salón de la Fama',
+  hat: 'Sombrero para tu avatar',
+  emoji: 'Emoji exclusivo',
   custom: 'Premio libre'
 };
+const HATS = ['🎩', '👑', '🤠', '🎓', '🧢', '🎉', '👒', '⛑️'];
+const SPECIAL_EMOJIS = ['🍗', '🦄', '💀', '🥚', '🌮', '🦖', '👽', '🍍', '🎺', '🐸', '🦆', '🧀', '🪿', '🫠', '🗿', '🦩'];
+function takenEmojis() { return Object.values(S.effects || {}).map(e => e && e.emoji).filter(Boolean); }
+// A rubber chicken drawn on the fly: it replaces the profile picture of whoever gets it
+function rubberChickenURL() {
+  const c = document.createElement('canvas'); c.width = c.height = 200; const x = c.getContext('2d');
+  x.fillStyle = '#bfe7ff'; x.fillRect(0, 0, 200, 200);
+  x.fillStyle = '#ffd21f'; x.strokeStyle = '#c99a00'; x.lineWidth = 4;
+  x.beginPath(); x.ellipse(118, 140, 62, 40, -0.15, 0, Math.PI * 2); x.fill(); x.stroke();
+  x.beginPath(); x.moveTo(70, 128); x.quadraticCurveTo(52, 90, 62, 62); x.lineTo(84, 64); x.quadraticCurveTo(80, 96, 96, 120); x.closePath(); x.fill(); x.stroke();
+  x.beginPath(); x.arc(70, 54, 26, 0, Math.PI * 2); x.fill(); x.stroke();
+  x.fillStyle = '#e63946'; [[56, 26, 9], [70, 22, 10], [84, 28, 9]].forEach(([a, b, r]) => { x.beginPath(); x.arc(a, b, r, 0, Math.PI * 2); x.fill(); });
+  x.beginPath(); x.ellipse(60, 84, 6, 11, 0, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#ff8c1a'; x.beginPath(); x.moveTo(44, 52); x.lineTo(16, 44); x.lineTo(44, 62); x.closePath(); x.fill();
+  x.beginPath(); x.moveTo(44, 62); x.lineTo(20, 72); x.lineTo(46, 66); x.closePath(); x.fill();
+  x.fillStyle = '#fff'; x.beginPath(); x.arc(66, 48, 8, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#120c1e'; x.beginPath(); x.arc(64, 48, 4, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#c99a00'; x.lineWidth = 3; x.beginPath(); x.moveTo(150, 128); x.lineTo(176, 112); x.moveTo(152, 140); x.lineTo(182, 136); x.stroke();
+  return c.toDataURL('image/jpeg', 0.85);
+}
 function coinBalances() {
   const bal = {};
   const add = (u, n) => { bal[u] = (bal[u] ?? START_COINS) + n; };
@@ -402,7 +427,9 @@ async function resolveAuction(catId, idx) {
         { k: 'double', note: 'La caja tenía un voto doble.' },
         { k: 'shield', note: 'La caja tenía un escudo contra robos.' },
         { k: 'steal', note: 'La caja tenía un robo gratis.' },
-        { k: 'none', note: 'Un pollo de hule. Felicidades.' },
+        { k: 'rubber', note: 'Un pollo de hule. Ahora es su foto de perfil por el resto de la noche.' },
+        { k: 'hat', note: 'La caja tenía un sombrero.' },
+        { k: 'emoji', note: 'La caja tenía un emoji exclusivo.' },
         { k: 'none', note: 'Una nota que dice "gracias por participar".' }
       ];
       const pick = pool[Math.floor(Math.random() * pool.length)];
@@ -410,6 +437,17 @@ async function resolveAuction(catId, idx) {
       if (pick.k === 'coins') o['ledger/' + newId() + 'm'] = { u: win.u, amt: pick.n, why: 'Caja misteriosa', t: DB.now() };
       if (pick.k === 'refund') o['ledger/' + newId() + 'r'] = { u: win.u, amt: win.a, why: 'Caja misteriosa: reembolso', t: DB.now() };
       eff = ['double', 'shield', 'steal'].includes(pick.k) ? pick.k : null;
+      if (pick.k === 'rubber') {
+        const pl = S.players[win.u] || {};
+        o[`players/${win.u}/avatar`] = rubberChickenURL();
+        if (pl.avatarOrig === undefined) o[`players/${win.u}/avatarOrig`] = pl.avatar || 'none';
+      }
+      if (pick.k === 'hat') { const h = HATS[Math.floor(Math.random() * HATS.length)]; o[`effects/${win.u}/hat`] = h; res.note = `La caja tenía un sombrero: ${h}`; }
+      if (pick.k === 'emoji') {
+        const free = SPECIAL_EMOJIS.filter(e => !takenEmojis().includes(e));
+        if (free.length) { const e = free[Math.floor(Math.random() * free.length)]; o[`effects/${win.u}/emoji`] = e; res.note = `La caja tenía un emoji exclusivo: ${e}. Nadie más lo puede usar.`; }
+        else { o['ledger/' + newId() + 'e'] = { u: win.u, amt: 30, why: 'Caja misteriosa', t: DB.now() }; res.note = 'Se acabaron los emojis exclusivos. Le tocan 30 monedas.'; }
+      }
     }
     if (eff === 'double') {
       const nx = nextVoteCatAfter(catId);
@@ -417,8 +455,10 @@ async function resolveAuction(catId, idx) {
       else res.note = res.note || 'Ya no quedan votaciones. Pésima inversión.';
     }
     if (eff === 'shield') { o[`effects/${win.u}/shield`] = true; res.note = res.note || 'Nadie le puede robar el resto de la noche.'; }
-    if (eff === 'steal') { o[`effects/${win.u}/pending`] = { type: 'steal', item: it.name || '' }; res.note = res.note || 'Ahora elige a quién robarle 30 monedas.'; }
-    if (eff === 'vandal') { o[`effects/${win.u}/pending`] = { type: 'vandal', item: it.name || '' }; res.note = 'Ahora elige a quién le dibuja encima del avatar.'; }
+    if (eff === 'steal') { o[`effects/${win.u}/pending/steal`] = { type: 'steal', item: it.name || '' }; res.note = res.note || 'Ahora elige a quién robarle 30 monedas.'; }
+    if (eff === 'vandal') { o[`effects/${win.u}/pending/vandal`] = { type: 'vandal', item: it.name || '' }; res.note = 'Ahora elige a quién le dibuja encima del avatar.'; }
+    if (eff === 'hat') { o[`effects/${win.u}/pending/hat`] = { type: 'hat' }; res.note = 'Ahora elige su sombrero.'; }
+    if (eff === 'emoji') { o[`effects/${win.u}/pending/emoji`] = { type: 'emoji' }; res.note = 'Ahora elige su emoji exclusivo.'; }
     if (eff === 'patron') { o[`hall/${S.config.year || new Date().getFullYear()}/patron`] = { title: 'Mecenas de los Pollo Awards', nominees: [], winner: playerName(win.u), img: '', order: 99999 }; res.note = 'Su nombre queda para siempre en el Salón de la Fama.'; }
     if (eff === 'custom') res.note = it.comment || '';
   }
@@ -427,7 +467,7 @@ async function resolveAuction(catId, idx) {
 }
 async function doSteal(target) {
   const me = DB.uid;
-  await DB.remove(`effects/${me}/pending`);
+  await DB.remove(`effects/${me}/pending/steal`);
   if (S.effects && S.effects[target] && S.effects[target].shield) { await announce(`${playerName(me)} intentó robarle a ${playerName(target)}, pero tenía escudo`); return 0; }
   const amt = Math.min(30, Math.max(0, coinsOf(target)));
   const t = DB.now();
@@ -583,6 +623,8 @@ function drawPoolTable(ctx, W, H, balls, R, o = {}) {
     ctx.restore();
     const ring = o.me === b.u ? '#ffffff' : (o.ready && o.ready[b.u]) ? '#2ec27e' : uidColor(b.u);
     ctx.lineWidth = (o.me === b.u ? 4 : 3) * k; ctx.strokeStyle = ring; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+    const hat = S.effects && S.effects[b.u] && S.effects[b.u].hat;
+    if (hat) { ctx.save(); ctx.translate(x, y - r * 0.95); ctx.rotate(-0.2); ctx.font = `${Math.round(r * 1.25)}px 'Noto Color Emoji','Apple Color Emoji','Segoe UI Emoji',sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(hat, 0, 0); ctx.restore(); }
     if (o.names) { ctx.font = `700 ${Math.max(10, Math.round(12 * k * 1.3))}px Outfit, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillStyle = '#fff'; ctx.shadowColor = '#000'; ctx.shadowBlur = 4; ctx.fillText(playerName(b.u), x, y + r + 3 * k); ctx.shadowBlur = 0; }
   }
 }
@@ -1031,7 +1073,7 @@ function stageKey() {
   return JSON.stringify([p, st.cat, st.idx, st.t, V.cats, V.results, V.config,
     ['gallery', 'guessing', 'guessReveal', 'guessScores', 'voting', 'reveal', 'closed'].includes(p) ? V.drawings : 0,
     p === 'hall' ? V.hall : 0, p === 'oracle' || p === 'guessScores' || p === 'guessReveal' ? [V.votes, V.guesses, V.players] : 0,
-    p === 'reveal' ? V.votes : 0, p === 'auctionReveal' ? V.auction : 0, p === 'oracle' ? V.ledger : 0, p === 'poolScores' ? V.pool : 0]);
+    p === 'reveal' ? V.votes : 0, p === 'auctionReveal' ? V.auction : 0, ['poolAim', 'poolShot', 'collab'].includes(p) ? 0 : V.effects, p === 'oracle' ? V.ledger : 0, p === 'poolScores' ? V.pool : 0]);
 }
 function setBind(root, k, html) {
   root.querySelectorAll(`[data-bind="${k}"]`).forEach(el => { if (el._h !== html) { el._h = html; el.innerHTML = html; } });
@@ -1174,8 +1216,9 @@ const StageView = {
       // The same emoji within 4 s grows with how many were sent and by how many different people
       const win = (this.rx[r.txt] = (this.rx[r.txt] || []).filter(e => now - e.t < 4000)); win.push({ t: now, u: r.u });
       const count = win.length, people = new Set(win.map(e => e.u)).size;
-      const scale = Math.min(3.4, 1 + (count - 1) * 0.1 + (people - 1) * 0.35);
-      const el = document.createElement('div'); el.className = 'rx' + (scale >= 2 ? ' big' : '');
+      const exclusive = S.effects && S.effects[r.u] && S.effects[r.u].emoji === r.txt;
+      const scale = Math.min(3.4, (exclusive ? 1.5 : 1) + (count - 1) * 0.1 + (people - 1) * 0.35);
+      const el = document.createElement('div'); el.className = 'rx' + (scale >= 2 ? ' big' : '') + (exclusive ? ' rx-ex' : '');
       const dur = 3.4 + Math.random() * 1.2 + (scale - 1) * 0.4;
       el.style.left = (40 + Math.random() * 1460) + 'px'; el.style.setProperty('--s', scale.toFixed(2)); el.style.animationDuration = dur + 's';
       el.innerHTML = `<div class="rx-w" style="animation-duration:${(0.9 + Math.random() * 0.6).toFixed(2)}s"><div class="rx-e">${esc(r.txt)}</div>
@@ -1263,11 +1306,12 @@ const PlayerView = {
     const ph = (S.stage || {}).phase;
     const appeal = ['closed', 'reveal', 'guessReveal', 'guessScores'].includes(ph);
     const doodle = S.config.allowDoodle !== false;
-    const k = JSON.stringify([appeal, doodle, this.doodleOn]);
+    const k = JSON.stringify([appeal, doodle, this.doodleOn, S.effects && S.effects[DB.uid] && S.effects[DB.uid].emoji]);
     const bar = $('#pbar');
     if (bar._k !== k) {
       bar._k = k;
-      bar.innerHTML = `<div class="emo-row">${REACTIONS.map(r => `<button class="react emo" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>`
+      const mine = S.effects && S.effects[DB.uid] && S.effects[DB.uid].emoji;
+      bar.innerHTML = `<div class="emo-row">${mine ? `<button class="react emo exclusive" data-r="${esc(mine)}" title="Tu emoji exclusivo">${esc(mine)}</button>` : ''}${REACTIONS.map(r => `<button class="react emo" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>`
         + (appeal ? '<button class="btn red small" data-a="appeal">Apelar resultado</button>' : '')
         + (doodle ? `<button class="btn small ${this.doodleOn ? 'gold' : ''}" data-a="doodle">Garabatear</button>` : '');
       bar.onclick = e => {
@@ -1455,13 +1499,29 @@ function patchBid(el, cat, idx) {
 let pendingKey = null;
 function renderPending() {
   const box = $('#ppending'); if (!box) return;
-  const pend = S.effects && S.effects[DB.uid] && S.effects[DB.uid].pending;
-  const k = pend ? JSON.stringify(pend) : '';
+  const all = (S.effects && S.effects[DB.uid] && S.effects[DB.uid].pending) || null;
+  const pend = all ? (all.type ? all : all[['steal', 'vandal', 'hat', 'emoji'].find(t => all[t])]) : null;
+  const k = pend ? JSON.stringify(pend) + (pend.type === 'emoji' ? takenEmojis().join('') : '') : '';
   if (k === pendingKey) return; pendingKey = k;
   if (box._pad) { box._pad.destroy(); box._pad = null; }
   if (!pend) { box.innerHTML = ''; return; }
   const others = Object.keys(S.players || {}).filter(u => u !== DB.uid).sort((a, b) => playerName(a).localeCompare(playerName(b)));
   const opts = others.map(u => `<option value="${esc(u)}">${esc(playerName(u))}</option>`).join('');
+  if (pend.type === 'hat' || pend.type === 'emoji') {
+    const isHat = pend.type === 'hat';
+    const list = isHat ? HATS : SPECIAL_EMOJIS.filter(e => !takenEmojis().includes(e));
+    box.innerHTML = `<div class="card pend"><div class="p-title">${isHat ? 'Elegí tu sombrero' : 'Elegí tu emoji exclusivo'}</div>
+      <div class="p-sub">${isHat ? 'Lo vas a llevar encima de tu avatar toda la noche, en todas las pantallas.' : 'Solo vos lo vas a poder mandar como reacción. Los que ya tienen dueño no aparecen.'}</div>
+      <div class="pick-grid">${list.map(e => `<button class="react emo" data-pick="${esc(e)}">${esc(e)}</button>`).join('')}</div></div>`;
+    $$('[data-pick]', box).forEach(b => b.onclick = async () => {
+      const v = b.dataset.pick;
+      if (!isHat && takenEmojis().includes(v)) return toast('Alguien te lo ganó. Elegí otro.');
+      await DB.update(`effects/${DB.uid}`, { [pend.type]: v, [`pending/${pend.type}`]: null });
+      await announce(isHat ? `${playerName(DB.uid)} estrena sombrero: ${v}` : `${playerName(DB.uid)} ahora tiene su emoji exclusivo: ${v}`);
+      toast(isHat ? 'Sombrero puesto' : 'Emoji exclusivo activado');
+    });
+    return;
+  }
   if (pend.type === 'steal') {
     box.innerHTML = `<div class="card pend"><div class="p-title">Ganaste un robo</div><div class="p-sub">Elegí a quién robarle 30 monedas. Si tiene escudo, te quedás sin nada.</div>
       <select id="stealT"><option value="">Elegí a tu víctima</option>${opts}</select><button class="btn red big" style="width:100%;margin-top:10px" id="stealGo">Robar</button></div>`;
@@ -1496,7 +1556,7 @@ function renderPending() {
       const upd = { avatar: pad.toDataURL(200, 200, 'image/jpeg', 0.85) };
       if (p.avatarOrig === undefined) upd.avatarOrig = p.avatar || 'none';
       await DB.update('players/' + t, upd);
-      await DB.remove(`effects/${DB.uid}/pending`);
+      await DB.remove(`effects/${DB.uid}/pending/vandal`);
       await announce(`${playerName(DB.uid)} vandalizó el avatar de ${playerName(t)}`);
       toast('Vandalismo guardado');
     };
@@ -1750,7 +1810,8 @@ function buildCatsTab(el) {
     if (type === 'pool') { base.rounds = 3; base.seconds = 15; }
     if (type === 'auction') {
       base.seconds = 20; base.nominees = {};
-      [['Voto doble', 'Tu voto cuenta doble en la próxima votación', 'double'], ['Caja misteriosa', 'Nadie sabe qué hay adentro. Ni nosotros.', 'mystery'], ['Escudo', 'Nadie te puede robar el resto de la noche', 'shield']]
+      [['Voto doble', 'Tu voto cuenta doble en la próxima votación', 'double'], ['Caja misteriosa', 'Nadie sabe qué hay adentro. Ni nosotros.', 'mystery'], ['Escudo', 'Nadie te puede robar el resto de la noche', 'shield'],
+       ['Sombrero', 'Un sombrero sobre tu avatar el resto de la noche, en todas las pantallas', 'hat'], ['Emoji exclusivo', 'Una reacción que solo vos podés mandar', 'emoji']]
         .forEach(([name, comment, effect], k) => { base.nominees['i' + k + newId()] = { name, comment, effect, img: '', order: (k + 1) * 10 }; });
     }
     await DB.set('cats/' + id, base); await sleep(60);

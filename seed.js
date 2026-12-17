@@ -51,7 +51,8 @@ window.POLLO_SEED_SHOW = [
   { type: 'auction', title: 'Subasta de calentamiento', subtitle: 'Para ir entendiendo cómo funciona esto', seconds: 20, nominees: [
     ['Voto doble', 'Tu voto cuenta doble en la próxima votación', 'double'],
     ['Caja misteriosa', 'Nadie sabe qué hay adentro. Ni nosotros.', 'mystery'],
-    ['Escudo', 'Nadie te puede robar el resto de la noche', 'shield']
+    ['Escudo', 'Nadie te puede robar el resto de la noche', 'shield'],
+    ['Sombrero', 'Un sombrero sobre tu avatar el resto de la noche, en todas las pantallas', 'hat']
   ] },
   { type: 'draw', title: 'Dibujá un pollo ejecutivo', subtitle: 'Corbata obligatoria', prompt: 'Un pollo ejecutivo en una reunión que pudo ser un correo', seconds: 90 },
   { type: 'guess', title: 'Adiviná quién dibujó', subtitle: 'Nadie firma, todos sospechan', prompt: 'Dibujá tu escritorio de trabajo tal como está ahora mismo', seconds: 90 },
@@ -59,6 +60,7 @@ window.POLLO_SEED_SHOW = [
     ['Robo', 'Le robás 30 monedas a quien quieras. Salvo que tenga escudo.', 'steal'],
     ['Vandalismo', 'Le dibujás encima del avatar a alguien. Así queda toda la noche.', 'vandal'],
     ['Voto doble', 'Tu voto cuenta doble en la próxima votación', 'double'],
+    ['Emoji exclusivo', 'Una reacción que solo vos podés mandar', 'emoji'],
     ['Mecenas', 'Tu nombre queda para siempre en el Salón de la Fama', 'patron']
   ] },
   { type: 'pool', title: 'Billar de avatares', subtitle: 'Tu cara es la bola', rounds: 3, seconds: 15 },

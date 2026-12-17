@@ -362,3 +362,11 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .pool-cv { display: block; border-radius: 22px; border: 16px solid #6b3f1d; box-shadow: inset 0 0 0 3px #3d2310, 0 20px 60px #000c; }
 .pool-phone, .pool-aim { width: 100%; height: auto; aspect-ratio: 2 / 1; display: block; border-radius: 12px; border: 8px solid #6b3f1d; }
 .pool-aim { cursor: crosshair; }
+
+.avw { position: relative; display: inline-flex; flex: none; }
+.avw .hat { position: absolute; left: 50%; top: 0; transform: translate(-50%, -58%) rotate(-14deg); line-height: 1; pointer-events: none; font-family: 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif; filter: drop-shadow(0 2px 2px #0008); }
+.pick-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
+.pick-grid .react.emo { max-width: none; font-size: 34px; padding: 10px 0; }
+.react.emo.exclusive { border-color: var(--gold); background: #f5c51833; box-shadow: 0 0 12px #f5c51866; }
+.rx-ex .rx-e { filter: drop-shadow(0 0 18px #f5c518) drop-shadow(0 6px 12px #000a); }
+.rx-ex .rx-name { background: var(--gold) !important; }
