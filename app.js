@@ -560,7 +560,7 @@ function poolStep(sim) {
     for (const [px, py] of POCKETS) {
       const dx = b.x - px, dy = b.y - py;
       if (dx * dx + dy * dy < PR * PR) {
-        b.out = true; b.vx = b.vy = 0;
+        if (sim.snd) sim.snd.push({ k: 'drop', v: Math.sqrt(b.vx * b.vx + b.vy * b.vy), x: px, g: b.gold }); b.out = true; b.vx = b.vy = 0;
         if (b.gold) { sim.goldOut = true; if (b.owner) { add(b.owner, 10); sim.events.push({ s: sim.steps, k: 'gold', x: px, y: py, u: b.owner }); } }
         else {
           sim.out.push(b.u);
@@ -571,6 +571,7 @@ function poolStep(sim) {
       }
     }
     if (b.out) continue;
+    if (sim.snd && (b.x < R || b.x > POOL.W - R || b.y < R || b.y > POOL.H - R)) sim.snd.push({ k: 'rail', v: Math.abs(b.x < R || b.x > POOL.W - R ? b.vx : b.vy), x: b.x });
     if (b.x < R) { b.x = R; b.vx = -b.vx * 0.9; } else if (b.x > POOL.W - R) { b.x = POOL.W - R; b.vx = -b.vx * 0.9; }
     if (b.y < R) { b.y = R; b.vy = -b.vy * 0.9; } else if (b.y > POOL.H - R) { b.y = POOL.H - R; b.vy = -b.vy * 0.9; }
   }
@@ -584,6 +585,7 @@ function poolStep(sim) {
       a.x -= nx * ov; a.y -= ny * ov; b.x += nx * ov; b.y += ny * ov;
       const rel = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
       if (rel <= 0) continue;
+      if (sim.snd) sim.snd.push({ k: 'clack', v: rel, x: (a.x + b.x) / 2, g: a.gold || b.gold });
       const sa = a.vx * a.vx + a.vy * a.vy, sb = b.vx * b.vx + b.vy * b.vy;
       const hit = sa >= sb ? a : b, vic = hit === a ? b : a;
       const imp = rel * 0.97;
@@ -689,6 +691,7 @@ function drawPoolTable(ctx, W, H, balls, R, o = {}) {
   }
 }
 const POP_TXT = e => e.k === 'hit' ? (e.c >= 3 ? `COMBO x${e.c}` : '+1') : e.k === 'pocket' ? '+5 ¡A LA BUCHACA!' : e.k === 'gold' ? '+10 ¡ORO!' : e.k === 'auto' ? '-3 AUTOGOL' : `+${e.b} COMBO`;
+const POOL_SND = { key: null, step: -1 }; // survives canvas re-creation so no sound plays twice
 // every .pool-cv canvas on the page draws the current round: static while aiming, animated after the shot
 function poolTick() {
   const st = S.stage || {}; const cat = curCat();
@@ -705,10 +708,12 @@ function poolTick() {
     }
     if (st.phase !== 'poolShot' || !start) return;
     const key = cat.id + ':' + r;
-    if (!cv._sim || cv._key !== key) { const used = pd.res && pd.res[r] && pd.res[r].shots; cv._sim = poolSimInit(start, used || (pd.shots && pd.shots[r]) || {}); cv._key = key; cv._t0 = performance.now(); cv._pops = []; cv._ev = 0; }
+    if (!cv._sim || cv._key !== key) { const used = pd.res && pd.res[r] && pd.res[r].shots; cv._sim = poolSimInit(start, used || (pd.shots && pd.shots[r]) || {}); cv._sim.snd = []; cv._key = key; cv._t0 = performance.now(); cv._pops = []; cv._ev = 0; if (cv.dataset.sfx && POOL_SND.key !== key) { POOL_SND.key = key; POOL_SND.step = -1; SFX.poolBreak(cv._sim.balls.filter(b => b.vx || b.vy).length); } }
     const sim = cv._sim; const target = Math.floor((performance.now() - cv._t0) / 1000 / POOL.DT);
     while (!sim.done && sim.steps < target) poolStep(sim);
-    while (cv._ev < sim.events.length) { const e = sim.events[cv._ev++]; cv._pops.push({ e, born: performance.now() }); if (cv.dataset.sfx && (e.k === 'pocket' || e.k === 'gold')) SFX.hit(); }
+    while (cv._ev < sim.events.length) { const e = sim.events[cv._ev++]; cv._pops.push({ e, born: performance.now() }); if (cv.dataset.sfx && e.s > POOL_SND.step) SFX.poolScore(e); }
+    if (sim.snd.length) { if (cv.dataset.sfx && sim.steps > POOL_SND.step) SFX.poolBatch(sim.snd); sim.snd.length = 0; }
+    if (cv.dataset.sfx) POOL_SND.step = Math.max(POOL_SND.step, sim.steps - 1);
     drawPoolTable(ctx, W, H, sim.balls, sim.R, { names: W > 700 && sim.balls.length <= 24, me: cv.dataset.me });
     const now = performance.now();
     cv._pops = cv._pops.filter(pp => now - pp.born < 1600);
@@ -907,6 +912,58 @@ const SFX = {
   sad() { if (!this.on) return; const t = this.ctx.currentTime; [220, 261.6, 329.6, 293.7, 246.9].forEach((f, i) => this.tone(f, t + i * 0.55, 1.4, 'sine', 0.14)); },
   tick() { if (!this.on) return; this.tone(1200, this.ctx.currentTime, 0.06, 'square', 0.05); },
   go() { if (!this.on) return; const t = this.ctx.currentTime; this.tone(880, t, 0.15, 'square', 0.06); this.tone(1320, t + 0.18, 0.3, 'square', 0.06); },
+  // billiards: everything is synthesized, panned by table position and scaled by impact speed
+  _out(pan) {
+    const c = this.ctx; if (!this.bus) { this.bus = c.createDynamicsCompressor(); this.bus.threshold.value = -18; this.bus.ratio.value = 6; const mg = c.createGain(); mg.gain.value = 0.75; this.bus.connect(mg).connect(c.destination); }
+    if (!c.createStereoPanner) return this.bus;
+    const p = c.createStereoPanner(); p.pan.value = Math.max(-0.8, Math.min(0.8, pan)); p.connect(this.bus); return p;
+  },
+  _ping(f, t, dur, vol, out, type = 'sine') { const c = this.ctx, o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); o.connect(g).connect(out); o.start(t); o.stop(t + dur + 0.02); },
+  _burst(t, dur, vol, out, type, freq, q = 1) {
+    const c = this.ctx, len = Math.max(1, Math.floor(c.sampleRate * dur)), b = c.createBuffer(1, len, c.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+    const sN = c.createBufferSource(); sN.buffer = b; const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+    const g = c.createGain(); g.gain.value = vol; sN.connect(f).connect(g).connect(out); sN.start(t);
+  },
+  clack(v, x = 500, gold) {
+    if (!this.on) return; const t = this.ctx.currentTime + Math.random() * 0.006, out = this._out(x / 500 - 1);
+    const a = Math.min(1, v / 900), vol = 0.05 + 0.5 * a * a, p = 1 + (Math.random() - 0.5) * 0.12;
+    this._ping(2650 * p, t, 0.05 + 0.05 * a, vol, out); this._ping(4100 * p, t, 0.035, vol * 0.6, out); this._ping(1350 * p, t, 0.03, vol * 0.4, out, 'triangle');
+    this._burst(t, 0.012, vol * 0.9, out, 'bandpass', 3200, 2);
+    if (gold) { this._ping(1760, t + 0.01, 0.5, vol * 0.25, out); this._ping(2637, t + 0.01, 0.6, vol * 0.18, out); }
+  },
+  rail(v, x = 500) {
+    if (!this.on) return; const t = this.ctx.currentTime, out = this._out(x / 500 - 1), a = Math.min(1, v / 900), vol = 0.05 + 0.35 * a;
+    this._burst(t, 0.09, vol, out, 'lowpass', 520); this._ping(150, t, 0.12, vol * 0.7, out);
+  },
+  drop(x = 500, gold) {
+    if (!this.on) return; const t = this.ctx.currentTime, out = this._out(x / 500 - 1);
+    const c = this.ctx, o = c.createOscillator(), g = c.createGain(); o.frequency.setValueAtTime(320, t); o.frequency.exponentialRampToValueAtTime(90, t + 0.25);
+    g.gain.setValueAtTime(0.45, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3); o.connect(g).connect(out); o.start(t); o.stop(t + 0.32);
+    [0.05, 0.11, 0.16, 0.2].forEach((d, i) => this._burst(t + d, 0.02, 0.22 - i * 0.04, out, 'bandpass', 1800 - i * 250, 3));
+    this._burst(t + 0.24, 0.15, 0.3, out, 'lowpass', 300);
+  },
+  poolBreak(n) {
+    if (!this.on) return; const t = this.ctx.currentTime, out = this._out(0);
+    this._burst(t, 0.03, 0.7, out, 'bandpass', 2400, 1.5); this._ping(2200, t, 0.06, 0.4, out); this._ping(110, t, 0.25, 0.5, out);
+    this._burst(t, 0.5, 0.06 + Math.min(0.12, n * 0.01), out, 'highpass', 3000);
+  },
+  poolScore(e) {
+    if (!this.on) return; const t = this.ctx.currentTime + 0.12, out = this._out(0);
+    if (e.k === 'pocket') [784, 988, 1175].forEach((f, i) => { this._ping(f, t + i * 0.07, 0.35, 0.16, out, 'triangle'); });
+    else if (e.k === 'gold') { [1047, 1319, 1568, 2093].forEach((f, i) => { this._ping(f, t + i * 0.06, 0.6, 0.14, out, 'triangle'); this._ping(f * 2, t + i * 0.06, 0.4, 0.04, out); }); this._burst(t, 0.9, 0.12, out, 'highpass', 6000); }
+    else if (e.k === 'auto') [392, 370, 349, 294].forEach((f, i) => this._ping(f, t + i * 0.16, i === 3 ? 0.6 : 0.18, 0.12, out, 'sawtooth'));
+    else if (e.k === 'hit' && e.c >= 3) this._ping(660 * Math.pow(1.122, Math.min(e.c, 12) - 3), t - 0.1, 0.25, 0.1, out, 'triangle');
+    else if (e.k === 'combo') { [523, 659, 784, 1047].forEach((f, i) => this._ping(f, t + i * 0.05, 0.3, 0.12, out, 'square')); }
+  },
+  // many contacts can land on one frame: play the loudest few
+  poolBatch(list) {
+    const now = this.ctx ? this.ctx.currentTime : 0; this._last = this._last || 0;
+    const drops = list.filter(s => s.k === 'drop'); drops.forEach(s => this.drop(s.x, s.g));
+    const rest = list.filter(s => s.k !== 'drop' && s.v > 40).sort((a, b) => b.v - a.v).slice(0, 4);
+    if (!rest.length || now - this._last < 0.018) return; this._last = now;
+    rest.forEach(s => s.k === 'clack' ? this.clack(s.v, s.x, s.g) : this.rail(s.v, s.x));
+  },
   buzz() { if (!this.on) return; this.tone(110, this.ctx.currentTime, 0.35, 'sawtooth', 0.07); }
 };
 
@@ -1423,7 +1480,7 @@ const StageView = {
       case 'drawing': case 'collab': case 'voting': SFX.go(); break;
       case 'end': SFX.fanfare(); this.burst(); break;
       case 'auctionBid': case 'poolAim': SFX.go(); break;
-      case 'poolShot': SFX.hit(); break;
+      case 'poolShot': break;
       case 'poolScores': SFX.fanfare(); this.burst(); break;
       case 'auctionReveal': {
         const it = cat && nomineesOf(cat)[st.idx]; const res = it && S.auction && S.auction[cat.id] && S.auction[cat.id][it.id];
