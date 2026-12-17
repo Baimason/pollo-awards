@@ -33,7 +33,7 @@ function avatarHTML(uid, size = 48, extraClass = '') {
     : `<span class="av av-txt ${extraClass}" title="${title}" style="width:${size}px;height:${size}px;background:${uidColor(uid)};font-size:${Math.round(size * 0.4)}px">${esc(initials(p && p.name))}</span>`;
   const ef = (S.effects && S.effects[uid]) || {};
   if (!ef.hat && !ef.rubber) return base;
-  return `<span class="avw">${base}${ef.rubber ? `<img class="rubber" src="${rubberChickenURL()}" style="width:${Math.round(size * 0.62)}px" alt="">` : ''}${ef.hat ? `<span class="hat" style="font-size:${Math.round(size * 0.62)}px">${esc(ef.hat)}</span>` : ''}</span>`;
+  return `<span class="avw">${base}${ef.rubber ? `<img class="rubber" src="${rubberChickenURL()}" style="width:${Math.round(size * 0.62)}px" alt="">` : ''}${ef.hat ? hatHTML(ef.hat, Math.round(size * 0.62)) : ''}</span>`;
 }
 async function fileToDataURL(file, max = 640, q = 0.78, png = false) {
   const url = URL.createObjectURL(file);
@@ -398,7 +398,22 @@ const EFFECTS = {
   emoji: 'Emoji exclusivo',
   custom: 'Premio libre'
 };
-const HATS = ['🎩', '👑', '🤠', '🎓', '🧢', '🎉', '👒', '⛑️'];
+const HATS = ['🎩', '👑', 'svg:cowboy', '🎓', '🧢', 'svg:party', '👒', '⛑️'];
+const HAT_SVG = {
+  cowboy: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60"><path d="M2 34 Q12 54 50 54 Q88 54 98 34 Q84 46 50 46 Q16 46 2 34Z" fill="#7a4a22"/><path d="M27 44 C25 24 32 8 41 11 C45 12 47 17 50 17 C53 17 55 12 59 11 C68 8 75 24 73 44 Q50 50 27 44Z" fill="#a8702f"/><path d="M27.4 37 Q50 43 72.6 37 L73 44 Q50 50 27 44Z" fill="#4a2c12"/><path d="M38 16 C42 14 44 20 50 21" stroke="#c98d4a" stroke-width="2" fill="none"/></svg>',
+  party: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 80"><path d="M30 8 L55 74 Q30 82 5 74Z" fill="#ff5fa2"/><path d="M22 30 L40 30 M16 48 L46 48 M11 64 L50 64" stroke="#f5c518" stroke-width="6" stroke-linecap="round"/><circle cx="30" cy="8" r="7" fill="#4cc9f0"/></svg>'
+};
+const HAT_NAMES = { 'svg:cowboy': 'sombrero vaquero', 'svg:party': 'gorrito de fiesta' };
+// earlier versions offered face emojis as hats; show them as the matching drawing
+function normHat(h) { return h === '🤠' ? 'svg:cowboy' : h === '🎉' ? 'svg:party' : h; }
+function hatURL(h) { const k = h.slice(4); return 'data:image/svg+xml;utf8,' + encodeURIComponent(HAT_SVG[k] || ''); }
+function hatHTML(h, px) {
+  h = normHat(h);
+  if (h.startsWith('svg:')) return `<img class="hat hat-img" src="${hatURL(h)}" style="width:${Math.round(px * (h === 'svg:party' ? 0.62 : 1.15))}px" alt="">`;
+  return `<span class="hat" style="font-size:${px}px">${esc(h)}</span>`;
+}
+const HAT_IMGS = {};
+function hatImg(h) { if (!HAT_IMGS[h]) { HAT_IMGS[h] = new Image(); HAT_IMGS[h].src = hatURL(h); } return HAT_IMGS[h]; }
 const SPECIAL_EMOJIS = ['🍗', '🦄', '💀', '🥚', '🌮', '🦖', '👽', '🍍', '🎺', '🐸', '🦆', '🧀', '🪿', '🫠', '🗿', '🦩'];
 function takenEmojis() { return Object.values(S.effects || {}).map(e => e && e.emoji).filter(Boolean); }
 // A rubber chicken drawn on the fly: it replaces the profile picture of whoever gets it
@@ -474,7 +489,7 @@ async function resolveAuction(catId, idx) {
       if (pick.k === 'refund') o['ledger/' + newId() + 'r'] = { u: win.u, amt: win.a, why: 'Caja misteriosa: reembolso', t: DB.now() };
       eff = ['double', 'shield', 'steal'].includes(pick.k) ? pick.k : null;
       if (pick.k === 'rubber') o[`effects/${win.u}/rubber`] = true;
-      if (pick.k === 'hat') { const h = HATS[Math.floor(Math.random() * HATS.length)]; o[`effects/${win.u}/hat`] = h; res.note = `La caja tenía un sombrero: ${h}`; }
+      if (pick.k === 'hat') { const h = HATS[Math.floor(Math.random() * HATS.length)]; o[`effects/${win.u}/hat`] = h; res.note = `La caja tenía un sombrero: ${HAT_NAMES[h] || h}`; }
       if (pick.k === 'emoji') {
         const free = SPECIAL_EMOJIS.filter(e => !takenEmojis().includes(e));
         if (free.length) { const e = free[Math.floor(Math.random() * free.length)]; o[`effects/${win.u}/emoji`] = e; res.note = `La caja tenía un emoji exclusivo: ${e}. Nadie más lo puede usar.`; }
@@ -657,7 +672,9 @@ function drawPoolTable(ctx, W, H, balls, R, o = {}) {
     ctx.lineWidth = (o.me === b.u ? 4 : 3) * k; ctx.strokeStyle = ring; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
     if (S.effects && S.effects[b.u] && S.effects[b.u].rubber) { const rc = rubberChickenImg(); if (rc.complete) ctx.drawImage(rc, x - r * 0.9, y + r * 0.35, r * 1.8, r * 1.8); }
     const hat = S.effects && S.effects[b.u] && S.effects[b.u].hat;
-    if (hat) { ctx.save(); ctx.translate(x, y - r * 0.95); ctx.rotate(-0.2); ctx.font = `${Math.round(r * 1.25)}px 'Noto Color Emoji','Apple Color Emoji','Segoe UI Emoji',sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(hat, 0, 0); ctx.restore(); }
+    const hn = hat && normHat(hat);
+    if (hn && hn.startsWith('svg:')) { const hi = hatImg(hn); if (hi.complete) { ctx.save(); ctx.translate(x, y - r * 1.05); ctx.rotate(-0.2); const hw = r * (hn === 'svg:party' ? 0.85 : 1.5), hh = hw * hi.naturalHeight / (hi.naturalWidth || 1); ctx.drawImage(hi, -hw / 2, -hh / 2, hw, hh); ctx.restore(); } }
+    else if (hat) { ctx.save(); ctx.translate(x, y - r * 0.95); ctx.rotate(-0.2); ctx.font = `${Math.round(r * 1.25)}px 'Noto Color Emoji','Apple Color Emoji','Segoe UI Emoji',sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(hat, 0, 0); ctx.restore(); }
     if (o.names) { ctx.font = `700 ${Math.max(10, Math.round(12 * k * 1.3))}px ${FB()}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillStyle = '#fff'; ctx.shadowColor = '#000'; ctx.shadowBlur = 4; ctx.fillText(playerName(b.u), x, y + r + 3 * k); ctx.shadowBlur = 0; }
   }
 }
@@ -1662,12 +1679,12 @@ function renderPending() {
     const list = isHat ? HATS : SPECIAL_EMOJIS.filter(e => !takenEmojis().includes(e));
     box.innerHTML = `<div class="card pend"><div class="p-title">${isHat ? 'Elegí tu sombrero' : 'Elegí tu emoji exclusivo'}</div>
       <div class="p-sub">${isHat ? 'Lo vas a llevar encima de tu avatar toda la noche, en todas las pantallas.' : 'Solo vos lo vas a poder mandar como reacción. Los que ya tienen dueño no aparecen.'}</div>
-      <div class="pick-grid">${list.map(e => `<button class="react emo" data-pick="${esc(e)}">${esc(e)}</button>`).join('')}</div></div>`;
+      <div class="pick-grid">${list.map(e => `<button class="react emo" data-pick="${esc(e)}">${e.startsWith('svg:') ? `<img src="${hatURL(e)}" style="height:36px;pointer-events:none" alt="">` : esc(e)}</button>`).join('')}</div></div>`;
     $$('[data-pick]', box).forEach(b => b.onclick = async () => {
-      const v = b.dataset.pick;
+      const v = b.closest('[data-pick]').dataset.pick;
       if (!isHat && takenEmojis().includes(v)) return toast('Alguien te lo ganó. Elegí otro.');
       await DB.update(`effects/${DB.uid}`, { [pend.type]: v, [`pending/${pend.type}`]: null });
-      await announce(isHat ? `${playerName(DB.uid)} estrena sombrero: ${v}` : `${playerName(DB.uid)} ahora tiene su emoji exclusivo: ${v}`);
+      await announce(isHat ? `${playerName(DB.uid)} estrena ${HAT_NAMES[v] || 'sombrero: ' + v}` : `${playerName(DB.uid)} ahora tiene su emoji exclusivo: ${v}`);
       toast(isHat ? 'Sombrero puesto' : 'Emoji exclusivo activado');
     });
     return;
@@ -1969,24 +1986,59 @@ function buildCatsTab(el) {
     await DB.set('cats/' + id, base); await sleep(60);
     HostView.edSel = id; renderCatList(); buildCatEditor();
   };
-  $('#catList').onclick = async e => {
-    const it = e.target.closest('.ci'); if (!it) return; const id = it.dataset.id;
-    const act = e.target.dataset.act;
-    if (act === 'up' || act === 'down') {
-      const cs = catsSorted(); const i = cs.findIndex(c => c.id === id); const j = act === 'up' ? i - 1 : i + 1;
-      if (j < 0 || j >= cs.length) return; [cs[i], cs[j]] = [cs[j], cs[i]];
-      const o = {}; cs.forEach((c, k) => { o[`${c.id}/order`] = (k + 1) * 10; }); await DB.update('cats', o); return;
-    }
-    HostView.edSel = id; renderCatList(); buildCatEditor();
+  $('#catList').onclick = e => {
+    if (e.target.closest('.grip')) return;
+    const it = e.target.closest('.ci'); if (!it) return;
+    HostView.edSel = it.dataset.id; renderCatList(); buildCatEditor();
   };
+  makeSortable($('#catList'), '.ci', ids => { const o = {}; ids.forEach((id, k) => { o[`${id}/order`] = (k + 1) * 10; }); DB.update('cats', o); });
   if (!HostView.edSel || !S.cats[HostView.edSel]) HostView.edSel = (catsSorted()[0] || {}).id || null;
   renderCatList(); buildCatEditor();
 }
+// Drag handle sorting (mouse and touch). onDrop gets the ids in their new order.
+function makeSortable(container, itemSel, onDrop) {
+  container.addEventListener('pointerdown', e => {
+    const h = e.target.closest('.grip'); if (!h || !container.contains(h)) return;
+    const item = h.closest(itemSel); if (!item) return;
+    e.preventDefault();
+    const items = () => [...container.querySelectorAll(itemSel)];
+    const start = e.clientY, rect = item.getBoundingClientRect();
+    const ph = document.createElement('div'); ph.className = 'sort-ph'; ph.style.height = rect.height + 'px';
+    item.after(ph); item.classList.add('dragging');
+    Object.assign(item.style, { position: 'fixed', left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', zIndex: 300, pointerEvents: 'none' });
+    let lastY = e.clientY, scrolled = 0, alive = true;
+    const place = y => {
+      item.style.top = (rect.top + y - start) + 'px';
+      const others = items().filter(x => x !== item);
+      let placed = false;
+      for (const o of others) { const r = o.getBoundingClientRect(); if (y < r.top + r.height / 2) { o.before(ph); placed = true; break; } }
+      if (!placed && others.length) others[others.length - 1].after(ph);
+    };
+    // scroll the page while the pointer rests near the top or bottom edge
+    const edge = () => { if (!alive) return; const d = lastY < 70 ? -16 : lastY > innerHeight - 70 ? 16 : 0; if (d) { scrollBy(0, d); scrolled += d; place(lastY); } requestAnimationFrame(edge); };
+    requestAnimationFrame(edge);
+    const move = ev => {
+      lastY = ev.clientY;
+      item.style.top = (rect.top + ev.clientY - start) + 'px';
+      const others = items().filter(x => x !== item);
+      let placed = false;
+      for (const o of others) { const r = o.getBoundingClientRect(); if (ev.clientY < r.top + r.height / 2) { o.before(ph); placed = true; break; } }
+      if (!placed && others.length) others[others.length - 1].after(ph);
+    };
+    const up = () => {
+      alive = false;
+      removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+      ph.replaceWith(item); item.classList.remove('dragging'); item.removeAttribute('style');
+      onDrop(items().map(x => x.dataset.id));
+    };
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  });
+}
+const GRIP = '<span class="grip" title="Arrastrar para ordenar"><i></i><i></i><i></i><i></i><i></i><i></i></span>';
 function renderCatList() {
   const el = $('#catList'); if (!el) return;
-  const html = catsSorted().map((c, i) => `<div class="ci ${c.id === HostView.edSel ? 'on' : ''}" data-id="${c.id}"><div class="cn">${i + 1}. ${esc(c.title || 'Sin título')}<span class="ct">${esc(TYPE_LABEL[c.type] || '')}${S.results[c.id] ? ' / ya tiene resultados' : ''}</span></div>
-    <button class="mini-btn" data-act="up" title="Subir">▲</button><button class="mini-btn" data-act="down" title="Bajar">▼</button></div>`).join('') || '<div class="muted">Todavía no hay categorías.</div>';
-  if (el._h !== html) { el._h = html; el.innerHTML = html; }
+  const html = catsSorted().map((c, i) => `<div class="ci ${c.id === HostView.edSel ? 'on' : ''}" data-id="${c.id}">${GRIP}<div class="cn">${i + 1}. ${esc(c.title || 'Sin título')}<span class="ct">${esc(TYPE_LABEL[c.type] || '')}${S.results[c.id] ? ' / ya tiene resultados' : ''}</span></div></div>`).join('') || '<div class="muted">Todavía no hay categorías.</div>';
+  if (el._h !== html && !el.querySelector('.dragging')) { el._h = html; el.innerHTML = html; }
 }
 function imgDrop(current, onChange, label = 'Clic, arrastrar o pegar imagen', opts = {}) {
   const d = document.createElement('div'); d.className = 'img-drop'; d.tabIndex = 0;
@@ -2037,15 +2089,14 @@ function buildCatEditor() {
   if (hasNoms) {
     const box = $('#noms');
     nomineesOf(cat).forEach((n, i, arr) => {
-      const row = document.createElement('div'); row.className = 'nom-ed';
+      const row = document.createElement('div'); row.className = 'nom-ed'; row.dataset.id = n.id;
       const two = cat.type === 'classic';
-      row.innerHTML = `<div class="img-col"><div class="img-lbl">${two ? 'Sola (horizontal)' : 'Imagen'}</div><div class="slot-h"></div><button class="mini-btn" data-m="frameh">Encuadrar${n.imgFit ? ' (ajustada)' : ''}</button>
+      row.innerHTML = `${GRIP}<div class="img-col"><div class="img-lbl">${two ? 'Sola (horizontal)' : 'Imagen'}</div><div class="slot-h"></div><button class="mini-btn" data-m="frameh">Encuadrar${n.imgFit ? ' (ajustada)' : ''}</button>
           ${two ? `<div class="img-lbl">Todos juntos (vertical)</div><div class="slot-v"></div><button class="mini-btn" data-m="framev">Encuadrar${n.imgVFit ? ' (ajustada)' : ''}</button>` : ''}</div>
         <div class="col"><input type="text" data-n="name" placeholder="Nombre"><textarea data-n="comment" placeholder="${cat.type === 'memoriam' ? 'Epitafio' : 'Comentario en broma'}" rows="2"></textarea>
           ${cat.type === 'auction' ? `<div class="img-lbl" style="margin-top:6px">Efecto al ganarlo</div><select data-n="effect">${Object.entries(EFFECTS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>` : ''}
           ${two ? `<div class="img-lbl" style="margin-top:6px">Vista de todos juntos (opcional)</div><input type="text" data-n="nameV" placeholder="Nombre corto. Vacío = el mismo nombre"><input type="text" data-n="commentV" placeholder="Comentario corto, ej: (Super Mario Movie 1993)">` : ''}</div>
-        <div class="col"><button class="mini-btn" data-m="up" ${i === 0 ? 'disabled' : ''}>▲</button><button class="mini-btn" data-m="down" ${i === arr.length - 1 ? 'disabled' : ''}>▼</button>
-          <button class="mini-btn" data-m="noimg">${two ? 'Sin horizontal' : 'Sin imagen'}</button>${two ? '<button class="mini-btn" data-m="noimgv">Sin vertical</button>' : ''}<button class="mini-btn" data-m="del">Quitar</button></div>`;
+        <div class="col"><button class="mini-btn" data-m="noimg">${two ? 'Sin horizontal' : 'Sin imagen'}</button>${two ? '<button class="mini-btn" data-m="noimgv">Sin vertical</button>' : ''}<button class="mini-btn" data-m="del">Quitar</button></div>`;
       const drop = imgDrop(n.img, v => DB.update(`cats/${cat.id}/nominees/${n.id}`, { img: v }), 'Horizontal 16:9', { max: 1280, q: 0.8 });
       drop.classList.add('h');
       $('.slot-h', row).appendChild(drop);
@@ -2072,14 +2123,11 @@ function buildCatEditor() {
           }, vert ? 'cover' : 'contain');
         }
         if (m === 'del') { if (!confirm(`¿Quitar "${n.name}"?`)) return; await DB.remove(`cats/${cat.id}/nominees/${n.id}`); }
-        if (m === 'up' || m === 'down') {
-          const j = m === 'up' ? i - 1 : i + 1; const a = arr.slice(); [a[i], a[j]] = [a[j], a[i]];
-          const o = {}; a.forEach((x, k) => { o[`${x.id}/order`] = (k + 1) * 10; }); await DB.update(`cats/${cat.id}/nominees`, o);
-        }
         await sleep(60); buildCatEditor();
       });
       box.appendChild(row);
     });
+    makeSortable(box, '.nom-ed', async ids => { const o = {}; ids.forEach((id, k) => { o[`${id}/order`] = (k + 1) * 10; }); await DB.update(`cats/${cat.id}/nominees`, o); await sleep(60); buildCatEditor(); });
     $('#addNom').onclick = async () => {
       const max = Math.max(0, ...nomineesOf(cat).map(n => n.order || 0));
       await DB.set(`cats/${cat.id}/nominees/${newId()}`, { name: cat.type === 'memoriam' ? 'Algo que murió' : cat.type === 'auction' ? 'Nuevo artículo' : 'Nuevo nominado', comment: '', img: '', order: max + 10, ...(cat.type === 'auction' ? { effect: 'custom' } : {}) });
