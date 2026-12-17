@@ -402,3 +402,11 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .sort-ph { border: 2px dashed var(--gold); border-radius: 12px; margin-bottom: 6px; background: #f5c51810; }
 .nom-ed .grip { align-self: start; margin-top: 30px; }
 .avw .hat-img { transform: translate(-50%, -62%) rotate(-12deg); height: auto; font-size: 0; }
+
+#vidLayer { position: absolute; left: 0; top: 0; width: 1600px; height: 900px; pointer-events: none; z-index: 12; }
+#vidLayer iframe { position: absolute; border: 0; border-radius: 18px; background: #000; pointer-events: auto; }
+#vidLayer iframe.vid-mem { border-radius: 0; filter: grayscale(1); }
+.vid-slot { position: relative; }
+.vid-badge { position: absolute; top: 10px; right: 10px; background: #e63946; color: #fff; font-weight: 800; font-size: 14px; padding: 3px 8px; border-radius: 6px; letter-spacing: .06em; }
+.slide-vid { width: 1120px; height: 630px; border-radius: 22px; overflow: hidden; border: 6px solid var(--gold); background: #000; display: grid; grid-template: 100% / 100%; box-shadow: 0 20px 60px #000c; }
+.slide-vid img { width: 100%; height: 100%; object-fit: cover; }

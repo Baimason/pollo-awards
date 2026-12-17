@@ -909,8 +909,20 @@ function fitStyle(f) {
 function imgBox(img, label, fit) { return img ? `<img ${srcAttr(img)} alt="" style="${fitStyle(fit)}">` : `<div class="ph">${esc(initials(label))}</div>`; }
 // horizontal picture first (with its framing), else the vertical one; and the reverse for "everyone together" cards
 function cardFit(f) { return f ? { ...f, m: 'cover' } : f; }
-function himg(n) { return n && n.img ? [n.img, n.imgFit] : [n && n.imgV, n && n.imgVFit]; }
-function vimg(n) { return n && n.imgV ? [n.imgV, n.imgVFit] : [n && n.img, n && n.imgFit]; }
+// YouTube: accepts watch, youtu.be, shorts and embed links; reads t= / start= as the start second
+function ytParse(url) {
+  if (!url) return null; url = String(url).trim();
+  const m = url.match(/(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/|live\/))([A-Za-z0-9_-]{11})/);
+  if (!m) return null;
+  let start = 0; const t = url.match(/[?&](?:t|start)=(\d+h)?(\d+m)?(\d+)s?/);
+  if (t) start = (parseInt(t[1]) || 0) * 3600 + (parseInt(t[2]) || 0) * 60 + (parseInt(t[3]) || 0);
+  return { id: m[1], start };
+}
+function ytThumb(url) { const y = ytParse(url); return y ? `https://i.ytimg.com/vi/${y.id}/hqdefault.jpg` : ''; }
+// a frame that the stage covers with the playing video; elsewhere it shows the picture or the video cover
+function vidSlot(cls, url, inner, extra = '') { const y = ytParse(url); return `<div class="${cls} vid-slot" data-vid="${y.id}" data-start="${y.start}" ${extra}>${inner}<div class="vid-badge">VIDEO</div></div>`; }
+function himg(n) { return n && n.img ? [n.img, n.imgFit] : n && n.imgV ? [n.imgV, n.imgVFit] : [n && ytThumb(n.video), null]; }
+function vimg(n) { return n && n.imgV ? [n.imgV, n.imgVFit] : n && n.img ? [n.img, n.imgFit] : [n && ytThumb(n.video), null]; }
 function gridCols(n) { return n <= 2 ? n || 1 : n <= 4 ? n : n <= 6 ? 3 : n <= 8 ? 4 : 5; }
 // Card grid sized to fit the available stage area (cards are 4:3 image + caption)
 function gridStyle(n, availH, availW = 1440, gap = 20, caption = 52, ratio = 4 / 3, maxW = 420) {
@@ -936,6 +948,12 @@ function groupGrid(noms, availH, gap = 20) {
 function gcard(img, label, extra = '', cls = '', fit) { return `<div class="gcard ${cls}"><div class="gi">${imgBox(img, label, fit)}</div><div class="gn">${esc(label)}${extra}</div></div>`; }
 function candLabel(cat, c, revealNames) { return cat.type === 'draw' ? (revealNames ? `Dibujo de ${c.name}` : `Dibujo ${c.n}`) : c.name; }
 
+function currentVideo() {
+  const st = S.stage || {}; const cat = curCat(); if (!cat) return null;
+  if (st.phase === 'slide') return ytParse(cat.video);
+  if (st.phase === 'nominee' || st.phase === 'memoriam') { const n = nomineesOf(cat)[st.idx]; return n ? ytParse(n.video) : null; }
+  return null;
+}
 function stageContent() {
   const st = S.stage || { phase: 'lobby' };
   const cat = curCat();
@@ -970,12 +988,14 @@ function stageContent() {
         <div class="lbs" style="margin-top:12px">Cada punto vale 3 Pollo Monedas. Bonus de 50, 30 y 20 para el podio.</div></div></div></div>`;
     }
     case 'slide':
+      if (ytParse(cat.video)) return `<div class="sc sc-intro" style="padding-top:30px">${vidSlot('slide-vid', cat.video, cat.img ? `<img ${srcAttr(cat.img)} alt="">` : `<img src="${ytThumb(cat.video)}" alt="">`)}
+        <h1 class="cat-title" style="font-size:54px;margin-top:18px">${esc(cat.title)}</h1>${cat.subtitle ? `<p class="cat-sub" style="font-size:28px;margin-top:8px">${esc(cat.subtitle)}</p>` : ''}</div>`;
       return `<div class="sc sc-intro">${cat.img ? `<img ${srcAttr(cat.img)} style="max-width:900px;max-height:430px;border-radius:20px;margin-bottom:30px;box-shadow:0 20px 60px #000c" alt="">` : ''}
         <h1 class="cat-title" style="font-size:${cat.img ? 70 : 96}px">${esc(cat.title)}</h1>${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}</div>`;
     case 'nominee': {
       const noms = nomineesOf(cat); const n = noms[st.idx]; if (!n) return '<div class="sc"></div>';
       return `<div class="sc sc-nominee"><div class="kicker">${esc(cat.title)} <span style="color:var(--gold)">/ Nominado ${st.idx + 1} de ${noms.length}</span></div>
-        <div class="nom-hero">${imgBox(himg(n)[0], n.name, himg(n)[1])}</div>
+        ${ytParse(n.video) ? vidSlot('nom-hero', n.video, imgBox(himg(n)[0], n.name, himg(n)[1])) : `<div class="nom-hero">${imgBox(himg(n)[0], n.name, himg(n)[1])}</div>`}
         <div class="nom-cap"><h2${n.font ? ` style="font-family:'${esc(n.font).replace(/'/g, '')}', var(--display);text-transform:none;font-size-adjust:none"` : ''}>${esc(n.name)}</h2>${n.comment ? `<p>${esc(n.comment)}</p>` : ''}</div></div>`;
     }
     case 'summary': {
@@ -1014,7 +1034,7 @@ function stageContent() {
         ${st.phase === 'collab' ? '<div class="timer-big" data-bind="timer" style="position:absolute;left:50px;bottom:24px;font-size:80px;margin:0"></div>' : ''}</div>`;
     case 'memoriam': {
       const n = nomineesOf(cat)[st.idx]; if (!n) return '<div class="sc sc-memoriam"></div>';
-      return `<div class="sc sc-memoriam"><div class="mem-frame">${imgBox(himg(n)[0], n.name, himg(n)[1])}</div><div class="mem-name">${esc(n.name)}</div>
+      return `<div class="sc sc-memoriam">${ytParse(n.video) ? vidSlot('mem-frame', n.video, imgBox(himg(n)[0], n.name, himg(n)[1])) : `<div class="mem-frame">${imgBox(himg(n)[0], n.name, himg(n)[1])}</div>`}<div class="mem-name">${esc(n.name)}</div>
         ${n.comment ? `<div class="mem-ep">${esc(n.comment)}</div>` : ''}<div class="mem-f"><b data-bind="respects">0</b> presentaron sus respetos</div></div>`;
     }
     case 'oracle': return oracleHTML();
@@ -1313,6 +1333,7 @@ const StageView = {
     app.innerHTML = `<div class="stage-holder"><div class="stage-scaler" id="scaler">
       <div class="stage-canvas" id="stageRoot"></div>
       <canvas class="stage-overlay" id="ov" width="1600" height="900"></canvas>
+      <div id="vidLayer"></div>
       <div class="stage-overlay" id="reactLayer"></div>
       <div class="stage-corner" data-bind="appeals"></div><div class="announce-slot" data-bind="announce"></div></div></div>
       <button class="btn gold sound-btn" id="soundBtn">Activar sonido</button>
@@ -1345,6 +1366,40 @@ const StageView = {
       if (q && window.QRCode) { q.innerHTML = ''; try { new QRCode(q, { text: joinURL(), width: 180, height: 180, correctLevel: QRCode.CorrectLevel.M }); } catch (e) { q.textContent = 'QR no disponible'; } }
     }
     patchStage($('#scaler'));
+    this.syncVideo();
+  },
+  syncVideo() {
+    const layer = $('#vidLayer'); if (!layer) return;
+    const slot = $('#stageRoot .vid-slot');
+    const st = S.stage || {};
+    const key = slot ? `${st.t}|${slot.dataset.vid}|${slot.dataset.start}` : '';
+    if (key !== this.vidKey) {
+      this.vidKey = key; layer.innerHTML = '';
+      if (slot) {
+        const f = document.createElement('iframe');
+        f.src = `https://www.youtube-nocookie.com/embed/${slot.dataset.vid}?autoplay=1&controls=0&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3&disablekb=1&enablejsapi=1&start=${slot.dataset.start || 0}`;
+        f.allow = 'autoplay; encrypted-media; picture-in-picture'; f.setAttribute('frameborder', '0');
+        layer.appendChild(f);
+      }
+    }
+    const f = layer.querySelector('iframe');
+    if (f && slot) {
+      // place the player exactly over the slot (stage coordinates, before scaling)
+      let x = 0, y = 0, el = slot; while (el && el.id !== 'stageRoot') { x += el.offsetLeft; y += el.offsetTop; el = el.offsetParent; }
+      // inside the frame's border, so the gold frame stays visible
+      Object.assign(f.style, { left: (x + slot.clientLeft) + 'px', top: (y + slot.clientTop) + 'px', width: slot.clientWidth + 'px', height: slot.clientHeight + 'px' });
+      f.className = slot.classList.contains('mem-frame') ? 'vid-mem' : '';
+    }
+    const cmd = st.vcmd;
+    if (f && cmd && cmd.t !== this.vcmdT) {
+      this.vcmdT = cmd.t;
+      const send = (func, args = []) => f.contentWindow && f.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
+      if (cmd.c === 'pause') send('pauseVideo');
+      if (cmd.c === 'play') send('playVideo');
+      if (cmd.c === 'restart') { send('seekTo', [+slot.dataset.start || 0, true]); send('playVideo'); }
+      if (cmd.c === 'mute') send('mute');
+      if (cmd.c === 'unmute') send('unMute');
+    } else if (cmd) this.vcmdT = cmd.t;
   },
   onStep(st) {
     const cat = getCat(st.cat);
@@ -1937,6 +1992,7 @@ const HostView = {
     q.innerHTML = (timed ? '<button class="btn small" data-q="plus">+30 s</button><button class="btn small" data-q="stop">Terminar tiempo</button>' : '')
       + (st.cat && st.phase === 'voting' ? '<button class="btn small" data-q="resetv">Reiniciar votos de esta categoría</button>' : '')
       + (st.cat && st.phase === 'collab' ? '<button class="btn small" data-q="clearc">Limpiar pizarra</button>' : '')
+      + (currentVideo() ? '<button class="btn small" data-q="v-play">Reproducir</button><button class="btn small" data-q="v-pause">Pausar</button><button class="btn small" data-q="v-restart">Desde el inicio</button>' : '')
       + `<button class="btn small" data-q="doodle">${S.config.allowDoodle === false ? 'Permitir garabatos' : 'Bloquear garabatos'}</button><button class="btn small" data-q="clearink">Borrar garabatos</button>`
       + `<button class="btn small ${S.config.cam && S.config.cam.on ? 'gold' : ''}" data-q="cam">${S.config.cam && S.config.cam.on ? 'Apagar mi cámara' : 'Prender mi cámara'}</button>`;
     q.onclick = async e => {
@@ -1948,6 +2004,7 @@ const HostView = {
       if (b.dataset.q === 'doodle') { await DB.update('config', { allowDoodle: S.config.allowDoodle === false }); }
       if (b.dataset.q === 'clearink') DB.remove('ink');
       if (b.dataset.q === 'cam') DB.update('config/cam', { on: !(S.config.cam && S.config.cam.on) });
+      if (b.dataset.q && b.dataset.q.startsWith('v-')) DB.update('stage', { vcmd: { c: b.dataset.q.slice(2), t: DB.now() } });
     };
   },
   renderStats() {
@@ -1962,7 +2019,7 @@ const HostView = {
     if (st.endsAt) html += '<div class="stat">Tiempo <b data-bind="timer"></b></div>';
     if (S.appeals) html += `<div class="stat">Apelaciones <b>${S.appeals}</b></div>`;
     if (s._h !== html) { s._h = html; s.innerHTML = html; }
-    const qk = JSON.stringify([st.phase, st.cat, S.config.allowDoodle, S.config.cam && S.config.cam.on]);
+    const qk = JSON.stringify([st.phase, st.cat, st.idx, S.config.allowDoodle, S.config.cam && S.config.cam.on, !!currentVideo()]);
     if ($('#hquick')._k !== qk) { $('#hquick')._k = qk; this.renderQuick(); }
   }
 };
@@ -2076,7 +2133,7 @@ function buildCatEditor() {
       <label class="field" style="max-width:200px"><span>Segundos</span><input type="number" min="15" max="900" data-f="seconds"></label>` : ''}
     ${cat.type === 'pool' ? '<div class="row"><label class="field" style="max-width:200px"><span>Rondas</span><input type="number" min="1" max="10" data-f="rounds"></label><label class="field" style="max-width:220px"><span>Segundos para apuntar</span><input type="number" min="5" max="120" data-f="seconds"></label></div>' : ''}
     ${cat.type === 'auction' ? '<label class="field" style="max-width:220px"><span>Segundos para ofertar</span><input type="number" min="5" max="300" data-f="seconds"></label>' : ''}
-    ${cat.type === 'slide' ? '<div class="section-label">Imagen (opcional)</div><div id="slideImg"></div>' : ''}
+    ${cat.type === 'slide' ? '<label class="field"><span>Video de YouTube (opcional)</span><input type="text" data-f="video" placeholder="https://www.youtube.com/watch?v=..."></label><div class="section-label">Imagen (opcional)</div><div id="slideImg"></div>' : ''}
     ${hasNoms ? `<div class="row" style="margin-top:16px"><div class="section-label grow" style="margin:0">${cat.type === 'memoriam' ? 'En memoria de' : cat.type === 'auction' ? 'Artículos a subastar' : 'Nominados'}</div>
       ${cat.type === 'classic' ? '<button class="btn small" id="champs">Traer campeones del Salón de la Fama</button>' : ''}<button class="btn small gold" id="addNom">Agregar</button></div>
       <p class="muted" style="font-size:13px;margin:6px 0 10px">Imagen: clic para subir, arrastrá un archivo, o seleccioná el cuadro y pegá (Ctrl+V) una imagen o un link.</p><div id="noms"></div>` : ''}`;
@@ -2096,6 +2153,7 @@ function buildCatEditor() {
       row.innerHTML = `${GRIP}<div class="img-col"><div class="img-lbl">${two ? 'Sola (horizontal)' : 'Imagen'}</div><div class="slot-h"></div><button class="mini-btn" data-m="frameh">Encuadrar${n.imgFit ? ' (ajustada)' : ''}</button>
           ${two ? `<div class="img-lbl">Todos juntos (vertical)</div><div class="slot-v"></div><button class="mini-btn" data-m="framev">Encuadrar${n.imgVFit ? ' (ajustada)' : ''}</button>` : ''}</div>
         <div class="col"><input type="text" data-n="name" placeholder="Nombre"><textarea data-n="comment" placeholder="${cat.type === 'memoriam' ? 'Epitafio' : 'Comentario en broma'}" rows="2"></textarea>
+          ${cat.type !== 'auction' ? `<input type="text" data-n="video" placeholder="Video de YouTube (opcional): se reproduce al presentarlo solo"><span class="yt-ok" style="font-size:12px"></span>` : ''}
           ${cat.type === 'auction' ? `<div class="img-lbl" style="margin-top:6px">Efecto al ganarlo</div><select data-n="effect">${Object.entries(EFFECTS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>` : ''}
           ${two && cat.fontMode ? `<div class="img-lbl" style="margin-top:6px">Letra instalada en la compu</div><div class="row" style="gap:6px"><input type="text" data-n="font" class="grow" placeholder="Ej: Comic Sans MS" list="fontList"><button class="mini-btn" data-m="fontimg">Dibujar con su letra</button></div>
             <span class="font-ok" style="font-size:12px"></span>` : ''}
@@ -2110,6 +2168,9 @@ function buildCatEditor() {
       const checkFont = v => { if (!fok) return; v = (v || '').trim(); fok.textContent = !v ? '' : fontInstalled(v) ? 'Instalada en esta compu' : 'No está instalada en esta compu'; fok.style.color = v && fontInstalled(v) ? 'var(--ok)' : 'var(--comb)'; };
       checkFont(n.font);
       const fin = row.querySelector('[data-n=font]'); if (fin) fin.addEventListener('input', () => checkFont(fin.value));
+      const ytin = row.querySelector('[data-n=video]'), ytok = row.querySelector('.yt-ok');
+      const checkYt = v => { if (!ytok) return; const y = ytParse(v); ytok.textContent = !v ? '' : y ? `Video listo${y.start ? `, empieza en el segundo ${y.start}` : ''}` : 'Ese link no parece de YouTube'; ytok.style.color = y ? 'var(--ok)' : 'var(--comb)'; };
+      if (ytin) { checkYt(n.video); ytin.addEventListener('input', () => checkYt(ytin.value)); }
       $$('[data-n]', row).forEach(inp => {
         inp.value = n[inp.dataset.n] || (inp.tagName === 'SELECT' ? 'custom' : '');
         if (inp.tagName === 'SELECT') inp.addEventListener('change', () => DB.update(`cats/${cat.id}/nominees/${n.id}`, { [inp.dataset.n]: inp.value }));
