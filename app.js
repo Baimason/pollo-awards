@@ -918,7 +918,7 @@ function stageContent() {
   if (!cat && !['lobby', 'oracle', 'hall', 'end'].includes(st.phase)) return `<div class="sc"><div class="mega">${esc(title)}</div></div>`;
   switch (st.phase) {
     case 'lobby':
-      return `<div class="sc sc-lobby">${logoSVG(150)}<h1 class="mega" style="margin-top:10px">${esc(title)}</h1><div class="year">${year}</div>
+      return `<div class="sc sc-lobby">${logoSVG(150)}<h1 class="mega" style="margin-top:10px">${esc(title)}</h1><div class="year">${esc(S.config.subtitle || year)}</div>
         <div class="join"><div class="qr" data-qr="1">Escaneá</div><div><div class="kicker">Entrá desde tu compu o teléfono</div><div class="url">${esc(displayURL())}</div></div></div>
         <div class="crowd" data-bind="crowd"></div></div>`;
     case 'intro': {
@@ -994,7 +994,7 @@ function stageContent() {
     case 'oracle': return oracleHTML();
     case 'hall': return hallStageHTML();
     case 'end':
-      return `<div class="sc">${logoSVG(170)}<h1 class="mega" style="margin-top:20px">Gracias por venir</h1><div class="year" style="font-size:48px">Nos vemos en los ${esc(title)} ${year + 1}</div></div>`;
+      return `<div class="sc">${logoSVG(170)}<h1 class="mega" style="margin-top:20px">Gracias por venir</h1><div class="year" style="font-size:48px">${S.config.subtitle ? esc(S.config.subtitle) : `Nos vemos en ${year + 1}`}</div></div>`;
   }
   return '<div class="sc"></div>';
 }
@@ -1429,7 +1429,7 @@ const PlayerView = {
     this.built = true; this.key = null;
     if (this.doodlePad) { this.doodlePad.destroy(); this.doodlePad = null; }
     this.doodleMirror = null;
-    app.innerHTML = `<div class="p-wrap"><div class="p-head">${logoSVG(40)}<div class="ttl">${esc(S.config.title || 'Pollo Awards')} ${esc(S.config.year || '')}</div><button class="chip" id="meChip"></button></div>
+    app.innerHTML = `<div class="p-wrap"><div class="p-head">${logoSVG(40)}<div class="ttl">${esc(S.config.title || 'Pollo Awards')}</div><button class="chip" id="meChip"></button></div>
       ${DEMO ? '<div class="demo-banner">Modo demo: solo funciona en este navegador</div>' : ''}
       <div class="p-tabs"><button data-tab="live">En vivo</button><button data-tab="hall">Salón de la Fama</button></div>
       <div id="ppending"></div><div id="pmain"></div><div class="doodle-box hidden" id="doodleBox"><div class="hint">Dibujá encima de la vista previa y aparece en la pantalla compartida. Se borra solo.</div>
@@ -1705,7 +1705,7 @@ function renderPending() {
 }
 function buildJoin(el, editing) {
   const prev = S.players[DB.uid] || (() => { try { return JSON.parse(localStorage.getItem('pollo_profile') || 'null'); } catch { return null; } })() || {};
-  el.innerHTML = `<div class="p-wrap"><div class="join-card card"><div class="row">${logoSVG(56)}<div><div class="display" style="color:var(--gold);font-size:24px">${esc(S.config.title || 'Pollo Awards')} ${esc(S.config.year || '')}</div>
+  el.innerHTML = `<div class="p-wrap"><div class="join-card card"><div class="row">${logoSVG(56)}<div><div class="display" style="color:var(--gold);font-size:24px">${esc(S.config.title || 'Pollo Awards')}</div>
     <div class="muted">${editing ? 'Editá tu perfil' : 'Armá tu perfil para votar y jugar'}</div></div></div>
     ${DEMO ? '<div class="demo-banner" style="margin-top:12px">Modo demo: solo funciona en este navegador</div>' : ''}
     <label class="field"><span>Tu nombre</span><input type="text" id="jName" maxlength="24" placeholder="Como te conocen en la oficina"></label>
@@ -1851,7 +1851,7 @@ const HostView = {
   },
   buildShell() {
     this.built = true;
-    app.innerHTML = `<div class="h-wrap"><div class="h-head">${logoSVG(46)}<h1>${esc(S.config.title || 'Pollo Awards')} ${esc(S.config.year || '')}</h1><div class="grow"></div>
+    app.innerHTML = `<div class="h-wrap"><div class="h-head">${logoSVG(46)}<h1>${esc(S.config.title || 'Pollo Awards')}</h1><div class="grow"></div>
       <a class="btn small" href="${viewURL('stage')}" target="_blank">Abrir pantalla para compartir</a><a class="btn small ghost" href="${viewURL('')}" target="_blank">Abrir vista de jugador</a></div>
       ${DEMO ? '<div class="demo-banner">MODO DEMO: los datos viven solo en este navegador. Para el evento real configurá Firebase en config.js (ver README).</div>' : ''}
       <div class="h-tabs" style="margin-bottom:14px"><button data-t="show">Show</button><button data-t="cats">Categorías</button><button data-t="hall">Salón de la Fama</button><button data-t="players">Jugadores</button><button data-t="settings">Ajustes</button></div>
@@ -2159,7 +2159,8 @@ function buildSettings(el) {
   const c = S.config;
   el.innerHTML = `<div class="h-grid"><div class="card"><div class="now-label">Evento</div>
     <label class="field"><span>Nombre del evento</span><input type="text" data-c="title"></label>
-    <label class="field"><span>Año</span><input type="number" data-c="year"></label>
+    <label class="field"><span>Subtítulo de la portada (opcional, reemplaza al año)</span><input type="text" data-c="subtitle" placeholder="Ej: Powered by AI"></label>
+    <label class="field"><span>Año (para guardar los ganadores en el Salón de la Fama)</span><input type="number" data-c="year"></label>
     <label class="field"><span>PIN del host</span><input type="text" data-c="pin"></label>
     <label class="row" style="margin-top:12px"><input type="checkbox" id="allowDoodle" ${c.allowDoodle === false ? '' : 'checked'}> Permitir garabatos sobre la pantalla compartida</label>
     <div class="now-label" style="margin-top:20px">Cámara del presentador</div>
