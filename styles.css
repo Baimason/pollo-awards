@@ -371,3 +371,9 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .rx-ex .rx-e { filter: drop-shadow(0 0 18px #f5c518) drop-shadow(0 6px 12px #000a); }
 .rx-ex .rx-name { background: var(--gold) !important; }
 .avw .rubber { position: absolute; right: -34%; bottom: -12%; transform: rotate(-8deg); pointer-events: none; filter: drop-shadow(0 2px 2px #0008); }
+
+.cam-box { position: absolute; z-index: 18; pointer-events: none; transition: opacity .3s; }
+.cam-box canvas { width: 100%; height: 100%; display: block; filter: drop-shadow(0 10px 30px #000c); }
+.cam-box.round canvas { border-radius: 50%; border: 6px solid var(--gold); filter: none; box-shadow: 0 10px 30px #000c; }
+.cam-box.framed canvas { border-radius: 18px; border: 5px solid var(--gold); filter: none; box-shadow: 0 10px 30px #000c; }
+.cam-box.loading { opacity: .55; }

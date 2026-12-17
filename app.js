@@ -1140,6 +1140,112 @@ function drawStaticCollab(root) {
   Object.values(S.collab || {}).sort((a, b) => (a.t || 0) - (b.t || 0)).forEach(s => drawStroke(ctx, s, cv.width, cv.height));
 }
 
+/* ---------- presenter camera ----------
+   Runs only in the stage tab (the computer sharing to Meet). The video never leaves that browser.
+   Background removal uses MediaPipe's selfie segmenter, loaded from a CDN the first time it is needed. */
+const MP_VER = '0.10.14';
+const Cam = {
+  box: null, cv: null, ctx: null, video: null, stream: null, seg: null, segState: 'none', maskCv: null, maskCtx: null, maskData: null,
+  cfg: {}, raf: 0, lastTs: 0, err: '',
+  ensureDom() {
+    if (this.box) return;
+    const sc = $('#scaler'); if (!sc) return;
+    this.box = document.createElement('div'); this.box.className = 'cam-box hidden';
+    this.cv = document.createElement('canvas'); this.box.appendChild(this.cv); sc.appendChild(this.box);
+    this.ctx = this.cv.getContext('2d');
+    this.video = document.createElement('video'); this.video.muted = true; this.video.playsInline = true;
+    this.maskCv = document.createElement('canvas'); this.maskCtx = this.maskCv.getContext('2d');
+  },
+  async apply(cfg) {
+    cfg = cfg || {}; this.cfg = cfg; this.ensureDom(); if (!this.box) return;
+    if (!cfg.on) { this.stop(); return; }
+    if (!this.stream) {
+      try {
+        this.stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+        this.video.srcObject = this.stream; await this.video.play();
+      } catch (e) { this.err = 'No se pudo abrir la cámara: ' + (e.message || e.name); toast(this.err, 5000); this.stream = null; return; }
+    }
+    if ((cfg.mode || 'remove') !== 'none' && this.segState === 'none') this.loadSeg();
+    this.layout();
+    this.box.classList.remove('hidden');
+    if (!this.raf) { const loop = () => { this.raf = requestAnimationFrame(loop); this.frame(); }; this.raf = requestAnimationFrame(loop); }
+  },
+  stop() {
+    if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0;
+    if (this.stream) { this.stream.getTracks().forEach(t => t.stop()); this.stream = null; }
+    if (this.box) this.box.classList.add('hidden');
+  },
+  async loadSeg() {
+    this.segState = 'loading';
+    try {
+      const vision = await import(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}/vision_bundle.mjs`);
+      const files = await vision.FilesetResolver.forVisionTasks(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}/wasm`);
+      const opts = d => ({ baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite', delegate: d }, runningMode: 'VIDEO', outputCategoryMask: false, outputConfidenceMasks: true });
+      try { this.seg = await vision.ImageSegmenter.createFromOptions(files, opts('GPU')); }
+      catch (e) { this.seg = await vision.ImageSegmenter.createFromOptions(files, opts('CPU')); }
+      this.segState = 'ready';
+    } catch (e) { console.error(e); this.segState = 'failed'; toast('No se pudo cargar el borrado de fondo. La cámara sigue sin borrarlo.', 5000); }
+  },
+  layout() {
+    const c = this.cfg; const v = this.video;
+    const vw = v.videoWidth || 1280, vh = v.videoHeight || 720;
+    const h = { s: 230, m: 320, l: 440 }[c.size || 'm'];
+    const round = (c.mode || 'remove') === 'none' && (c.shape || 'circle') === 'circle';
+    const w = round ? h : Math.round(h * vw / vh);
+    if (this.cv.width !== w || this.cv.height !== h) { this.cv.width = w; this.cv.height = h; }
+    const st = this.box.style; st.width = w + 'px'; st.height = h + 'px';
+    const m = 22, corner = c.corner || 'br';
+    st.left = corner.includes('l') ? m + 'px' : ''; st.right = corner.includes('r') ? m + 'px' : '';
+    st.top = corner.includes('t') ? m + 'px' : ''; st.bottom = corner.includes('b') ? m + 'px' : '';
+    this.box.classList.toggle('round', round);
+    this.box.classList.toggle('framed', (c.mode || 'remove') === 'none' && !round);
+  },
+  frame() {
+    const v = this.video; if (!v || v.readyState < 2) return;
+    this.layout();
+    const W = this.cv.width, H = this.cv.height, ctx = this.ctx, c = this.cfg;
+    const mode = c.mode || 'remove';
+    const vw = v.videoWidth, vh = v.videoHeight;
+    // source crop that fills the canvas (center)
+    const k = Math.max(W / vw, H / vh), sw = W / k, sh = H / k, sx = (vw - sw) / 2, sy = (vh - sh) / 2;
+    ctx.save(); ctx.clearRect(0, 0, W, H);
+    if (c.mirror !== false) { ctx.translate(W, 0); ctx.scale(-1, 1); }
+    const useSeg = mode !== 'none' && this.segState === 'ready';
+    if (useSeg) {
+      const ts = performance.now(); if (ts <= this.lastTs) { ctx.restore(); return; } this.lastTs = ts;
+      // segment a small copy: about 14x less work per frame than the full 720p video
+      const sm = this._small || (this._small = document.createElement('canvas'));
+      const smh = Math.max(1, Math.round(256 * vh / vw));
+      if (sm.width !== 256 || sm.height !== smh) { sm.width = 256; sm.height = smh; }
+      sm.getContext('2d').drawImage(v, 0, 0, 256, smh);
+      this.seg.segmentForVideo(sm, ts, res => {
+        const mask = res.confidenceMasks && res.confidenceMasks[0]; if (!mask) return;
+        const mw = mask.width, mh = mask.height, arr = mask.getAsFloat32Array();
+        if (this.maskCv.width !== mw || this.maskCv.height !== mh) { this.maskCv.width = mw; this.maskCv.height = mh; this.maskData = this.maskCtx.createImageData(mw, mh); }
+        const d = this.maskData.data;
+        for (let i = 0; i < arr.length; i++) { const a = Math.max(0, Math.min(1, (arr[i] - 0.35) / 0.4)); d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = 255; d[i * 4 + 3] = a * 255; }
+        this.maskCtx.putImageData(this.maskData, 0, 0);
+      });
+      if (!this.maskCv.width) { ctx.restore(); return; }
+      if (mode === 'blur') { ctx.filter = 'blur(14px)'; ctx.drawImage(v, sx, sy, sw, sh, 0, 0, W, H); ctx.filter = 'none'; }
+      // person layer: video cut by the mask, drawn over the (blurred or transparent) background
+      const L = this._layer || (this._layer = document.createElement('canvas'));
+      if (L.width !== W || L.height !== H) { L.width = W; L.height = H; }
+      const lc = L.getContext('2d'); lc.globalCompositeOperation = 'source-over'; lc.clearRect(0, 0, W, H);
+      lc.drawImage(v, sx, sy, sw, sh, 0, 0, W, H);
+      lc.globalCompositeOperation = 'destination-in';
+      const mk = Math.max(W / this.maskCv.width, H / this.maskCv.height) || 1;
+      const msw = W / mk, msh = H / mk; lc.drawImage(this.maskCv, (this.maskCv.width - msw) / 2, (this.maskCv.height - msh) / 2, msw, msh, 0, 0, W, H);
+      lc.globalCompositeOperation = 'source-over';
+      ctx.drawImage(L, 0, 0);
+    } else {
+      ctx.drawImage(v, sx, sy, sw, sh, 0, 0, W, H);
+    }
+    ctx.restore();
+    this.box.classList.toggle('loading', mode !== 'none' && this.segState === 'loading');
+  }
+};
+
 /* =====================================================================
    STAGE VIEW
    ===================================================================== */
@@ -1168,6 +1274,8 @@ const StageView = {
   },
   render() {
     if (!this.built) this.build();
+    const camKey = JSON.stringify(S.config.cam || {});
+    if (camKey !== this.camKey) { this.camKey = camKey; Cam.apply(S.config.cam); }
     const st = S.stage || {};
     if (this.lastT !== null && st.t && st.t !== this.lastT) this.onStep(st);
     this.lastT = st.t || 0;
@@ -1772,7 +1880,8 @@ const HostView = {
     q.innerHTML = (timed ? '<button class="btn small" data-q="plus">+30 s</button><button class="btn small" data-q="stop">Terminar tiempo</button>' : '')
       + (st.cat && st.phase === 'voting' ? '<button class="btn small" data-q="resetv">Reiniciar votos de esta categoría</button>' : '')
       + (st.cat && st.phase === 'collab' ? '<button class="btn small" data-q="clearc">Limpiar pizarra</button>' : '')
-      + `<button class="btn small" data-q="doodle">${S.config.allowDoodle === false ? 'Permitir garabatos' : 'Bloquear garabatos'}</button><button class="btn small" data-q="clearink">Borrar garabatos</button>`;
+      + `<button class="btn small" data-q="doodle">${S.config.allowDoodle === false ? 'Permitir garabatos' : 'Bloquear garabatos'}</button><button class="btn small" data-q="clearink">Borrar garabatos</button>`
+      + `<button class="btn small ${S.config.cam && S.config.cam.on ? 'gold' : ''}" data-q="cam">${S.config.cam && S.config.cam.on ? 'Apagar mi cámara' : 'Prender mi cámara'}</button>`;
     q.onclick = async e => {
       const b = e.target.closest('button'); if (!b) return; const s = S.stage || {};
       if (b.dataset.q === 'plus') DB.update('stage', { endsAt: Math.max(s.endsAt || 0, DB.now()) + 30000 });
@@ -1781,6 +1890,7 @@ const HostView = {
       if (b.dataset.q === 'clearc' && confirm('¿Borrar todo lo dibujado en la pizarra?')) DB.remove('collab/' + s.cat);
       if (b.dataset.q === 'doodle') { await DB.update('config', { allowDoodle: S.config.allowDoodle === false }); }
       if (b.dataset.q === 'clearink') DB.remove('ink');
+      if (b.dataset.q === 'cam') DB.update('config/cam', { on: !(S.config.cam && S.config.cam.on) });
     };
   },
   renderStats() {
@@ -1795,7 +1905,7 @@ const HostView = {
     if (st.endsAt) html += '<div class="stat">Tiempo <b data-bind="timer"></b></div>';
     if (S.appeals) html += `<div class="stat">Apelaciones <b>${S.appeals}</b></div>`;
     if (s._h !== html) { s._h = html; s.innerHTML = html; }
-    const qk = JSON.stringify([st.phase, st.cat, S.config.allowDoodle]);
+    const qk = JSON.stringify([st.phase, st.cat, S.config.allowDoodle, S.config.cam && S.config.cam.on]);
     if ($('#hquick')._k !== qk) { $('#hquick')._k = qk; this.renderQuick(); }
   }
 };
@@ -2021,6 +2131,16 @@ function buildSettings(el) {
     <label class="field"><span>Año</span><input type="number" data-c="year"></label>
     <label class="field"><span>PIN del host</span><input type="text" data-c="pin"></label>
     <label class="row" style="margin-top:12px"><input type="checkbox" id="allowDoodle" ${c.allowDoodle === false ? '' : 'checked'}> Permitir garabatos sobre la pantalla compartida</label>
+    <div class="now-label" style="margin-top:20px">Cámara del presentador</div>
+    <p class="muted" style="font-size:14px;margin:6px 0">Sale en una esquina de la pantalla compartida. La cámara se abre en la pestaña de la pantalla (la primera vez te pide permiso ahí) y el video no sale de esa compu.</p>
+    <label class="row"><input type="checkbox" id="camOn" ${c.cam && c.cam.on ? 'checked' : ''}> Mostrar mi cámara</label>
+    <div class="row" style="margin-top:8px;align-items:flex-end">
+      <label class="field grow"><span>Fondo</span><select data-cam="mode"><option value="remove">Borrar fondo</option><option value="blur">Desenfocar fondo</option><option value="none">Sin cambios</option></select></label>
+      <label class="field grow"><span>Forma (sin borrar fondo)</span><select data-cam="shape"><option value="circle">Círculo</option><option value="rect">Rectángulo</option></select></label></div>
+    <div class="row" style="align-items:flex-end">
+      <label class="field grow"><span>Esquina</span><select data-cam="corner"><option value="br">Abajo a la derecha</option><option value="bl">Abajo a la izquierda</option><option value="tr">Arriba a la derecha</option><option value="tl">Arriba a la izquierda</option></select></label>
+      <label class="field grow"><span>Tamaño</span><select data-cam="size"><option value="s">Chico</option><option value="m">Mediano</option><option value="l">Grande</option></select></label>
+      <label class="field grow"><span>Espejo</span><select data-cam="mirror"><option value="1">Sí</option><option value="0">No</option></select></label></div>
     <div class="now-label" style="margin-top:20px">Apariencia</div>
     <div class="row" style="align-items:flex-start;gap:18px;margin-top:8px">
       <div><div class="muted" style="font-size:13px;font-weight:600;margin-bottom:4px">TROFEO (PNG transparente, 512 x 512)</div><div id="logoDrop"></div><button class="mini-btn" id="logoReset" style="margin-top:6px">Usar el trofeo original</button></div>
@@ -2044,6 +2164,13 @@ function buildSettings(el) {
     }, 500));
   });
   $('#allowDoodle').onchange = e => DB.update('config', { allowDoodle: e.target.checked });
+  const cam = c.cam || {};
+  $('#camOn').onchange = e => DB.update('config/cam', { on: e.target.checked });
+  $$('[data-cam]', el).forEach(sel => {
+    const f = sel.dataset.cam; const def = { mode: 'remove', shape: 'circle', corner: 'br', size: 'm', mirror: '1' }[f];
+    sel.value = f === 'mirror' ? (cam.mirror === false ? '0' : '1') : (cam[f] || def);
+    sel.onchange = () => DB.update('config/cam', { [f]: f === 'mirror' ? sel.value === '1' : sel.value });
+  });
   const logoDrop = imgDrop(c.logo, v => DB.update('config', { logo: v || null }), 'Trofeo', { max: 512, png: true, ref: false });
   logoDrop.style.cssText = 'width:120px;height:120px;background:#1e1631'; $('#logoDrop').appendChild(logoDrop);
   $('#logoReset').onclick = () => logoDrop.clear();
