@@ -217,9 +217,10 @@ const TYPE_LABEL = {
   guess: 'En vivo: adiviná quién dibujó',
   collab: 'En vivo: pizarra colaborativa',
   memoriam: 'In Memoriam',
-  slide: 'Diapositiva libre'
+  slide: 'Diapositiva libre',
+  auction: 'Subasta de Pollo Monedas'
 };
-const TYPE_SHORT = { classic: 'Votación', draw: 'Dibujo', guess: 'Adiviná', collab: 'Pizarra', memoriam: 'Memoriam', slide: 'Diapositiva' };
+const TYPE_SHORT = { auction: 'Subasta', classic: 'Votación', draw: 'Dibujo', guess: 'Adiviná', collab: 'Pizarra', memoriam: 'Memoriam', slide: 'Diapositiva' };
 function catsSorted() { return Object.entries(S.cats || {}).map(([id, c]) => ({ ...c, id })).sort((a, b) => (a.order || 0) - (b.order || 0)); }
 function getCat(id) { return id && S.cats && S.cats[id] ? { ...S.cats[id], id } : null; }
 function curCat() { return getCat(S.stage && S.stage.cat); }
@@ -246,6 +247,7 @@ function catSteps(cat) {
     }
     case 'collab': return [s('intro'), s('collab'), s('collabDone')];
     case 'memoriam': return [s('intro'), ...range(n).map(i => s('memoriam', i))];
+    case 'auction': return [s('intro'), ...range(n).flatMap(i => [s('auctionBid', i), s('auctionReveal', i)])];
     default: return [s('slide')];
   }
 }
@@ -276,6 +278,8 @@ function stepLabel(st) {
     case 'collabDone': return 'Mostrar la obra final';
     case 'memoriam': { const n = nomineesOf(cat)[st.idx]; return `En memoria de: ${n ? n.name : ''}`; }
     case 'slide': return 'Mostrar diapositiva';
+    case 'auctionBid': { const n = nomineesOf(cat)[st.idx]; return `Abrir ofertas: ${n ? n.name : ''}`; }
+    case 'auctionReveal': { const n = nomineesOf(cat)[st.idx]; return `Revelar ganador: ${n ? n.name : ''}`; }
   }
   return st.phase;
 }
@@ -289,8 +293,9 @@ async function computeResults(catId) {
   const dr = cat.type === 'draw' ? (await DB.get('drawings/' + catId)) : null;
   const cands = candidates(cat, dr);
   const votes = (await DB.get('votes/' + catId)) || {};
+  const effects = (await DB.get('effects')) || {};
   const counts = Object.fromEntries(cands.map(c => [c.id, 0]));
-  Object.values(votes).forEach(v => { if (v && v.pick && v.pick in counts) counts[v.pick]++; });
+  Object.entries(votes).forEach(([u, v]) => { if (v && v.pick && v.pick in counts) counts[v.pick] += (effects[u] && effects[u].double === catId) ? 2 : 1; });
   const ranking = cands.map(c => ({ id: c.id, name: c.name, votes: counts[c.id] })).sort((a, b) => b.votes - a.votes);
   const groups = [];
   ranking.forEach(r => { const g = groups[groups.length - 1]; if (g && g.votes === r.votes) g.ids.push(r.id); else groups.push({ votes: r.votes, ids: [r.id] }); });
@@ -339,11 +344,100 @@ function detectiveScores(onlyCat) {
   return sc;
 }
 
+/* ---------- Pollo Monedas ----------
+   Balance = 100 + what the night pays out (quiniela, drawings, detectives) + ledger (auction payments, robberies, prizes). */
+const START_COINS = 100;
+const EFFECTS = {
+  double: 'Voto doble en la próxima votación',
+  shield: 'Escudo contra robos',
+  steal: 'Robar 30 monedas',
+  vandal: 'Vandalizar un avatar',
+  mystery: 'Caja misteriosa',
+  patron: 'Mecenas del Salón de la Fama',
+  custom: 'Premio libre'
+};
+function coinBalances() {
+  const bal = {};
+  const add = (u, n) => { bal[u] = (bal[u] ?? START_COINS) + n; };
+  Object.keys(S.players || {}).forEach(u => add(u, 0));
+  Object.entries(oracleScores()).forEach(([u, n]) => add(u, n * 20));
+  Object.entries(detectiveScores()).forEach(([u, n]) => add(u, n * 10));
+  for (const [cid, res] of Object.entries(S.results || {})) {
+    const c = S.cats && S.cats[cid]; if (!c || !res) continue;
+    if ((c.type === 'draw' && res.kind === 'vote') || (c.type === 'guess' && res.kind === 'guess')) (res.winners || []).forEach(u => add(u, 30));
+  }
+  Object.values(S.ledger || {}).forEach(l => { if (l && l.u) add(l.u, l.amt || 0); });
+  return bal;
+}
+function coinsOf(u) { const b = coinBalances(); return b[u] ?? START_COINS; }
+function coinHTML(n, size = 'm') { return `<span class="coin coin-${size}"><i>P</i>${n}</span>`; }
+function nextVoteCatAfter(catId) {
+  const list = catsSorted(); const i = list.findIndex(c => c.id === catId);
+  const n = list.slice(i + 1).find(c => c.type === 'classic' || c.type === 'draw');
+  return n ? n.id : null;
+}
+function announce(txt) { return DB.set('announce', { txt, t: DB.now() }); }
+async function resolveAuction(catId, idx) {
+  const cat = getCat(catId); const it = nomineesOf(cat)[idx]; if (!it) return;
+  if (await DB.get(`auction/${catId}/${it.id}`)) return;
+  const raw = (await DB.get(`bids/${catId}/${it.id}`)) || {};
+  const bal = coinBalances();
+  const bids = Object.entries(raw).map(([u, b]) => ({ u, a: Math.max(0, Math.floor((b && b.a) || 0)), t: (b && b.t) || 0 })).filter(b => b.a > 0)
+    .sort((x, y) => y.a - x.a || x.t - y.t);
+  const win = bids.find(b => b.a <= (bal[b.u] ?? START_COINS));
+  const res = { bids: bids.slice().reverse(), winner: win ? win.u : null, amt: win ? win.a : 0, effect: it.effect || 'custom', item: it.name || '', note: '', at: DB.now() };
+  const o = {};
+  if (win) {
+    o['ledger/' + newId()] = { u: win.u, amt: -win.a, why: 'Subasta: ' + (it.name || ''), t: DB.now() };
+    let eff = res.effect;
+    if (eff === 'mystery') {
+      const pool = [
+        { k: 'coins', n: 60, note: 'La caja tenía 60 monedas.' },
+        { k: 'refund', note: 'La caja le devuelve todo lo que pagó.' },
+        { k: 'double', note: 'La caja tenía un voto doble.' },
+        { k: 'shield', note: 'La caja tenía un escudo contra robos.' },
+        { k: 'steal', note: 'La caja tenía un robo gratis.' },
+        { k: 'none', note: 'Un pollo de hule. Felicidades.' },
+        { k: 'none', note: 'Una nota que dice "gracias por participar".' }
+      ];
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      res.note = pick.note;
+      if (pick.k === 'coins') o['ledger/' + newId() + 'm'] = { u: win.u, amt: pick.n, why: 'Caja misteriosa', t: DB.now() };
+      if (pick.k === 'refund') o['ledger/' + newId() + 'r'] = { u: win.u, amt: win.a, why: 'Caja misteriosa: reembolso', t: DB.now() };
+      eff = ['double', 'shield', 'steal'].includes(pick.k) ? pick.k : null;
+    }
+    if (eff === 'double') {
+      const nx = nextVoteCatAfter(catId);
+      if (nx) { o[`effects/${win.u}/double`] = nx; res.note = res.note || `Su voto vale doble en "${getCat(nx).title}".`; }
+      else res.note = res.note || 'Ya no quedan votaciones. Pésima inversión.';
+    }
+    if (eff === 'shield') { o[`effects/${win.u}/shield`] = true; res.note = res.note || 'Nadie le puede robar el resto de la noche.'; }
+    if (eff === 'steal') { o[`effects/${win.u}/pending`] = { type: 'steal', item: it.name || '' }; res.note = res.note || 'Ahora elige a quién robarle 30 monedas.'; }
+    if (eff === 'vandal') { o[`effects/${win.u}/pending`] = { type: 'vandal', item: it.name || '' }; res.note = 'Ahora elige a quién le dibuja encima del avatar.'; }
+    if (eff === 'patron') { o[`hall/${S.config.year || new Date().getFullYear()}/patron`] = { title: 'Mecenas de los Pollo Awards', nominees: [], winner: playerName(win.u), img: '', order: 99999 }; res.note = 'Su nombre queda para siempre en el Salón de la Fama.'; }
+    if (eff === 'custom') res.note = it.comment || '';
+  }
+  o[`auction/${catId}/${it.id}`] = res;
+  await DB.update('', o);
+}
+async function doSteal(target) {
+  const me = DB.uid;
+  await DB.remove(`effects/${me}/pending`);
+  if (S.effects && S.effects[target] && S.effects[target].shield) { await announce(`${playerName(me)} intentó robarle a ${playerName(target)}, pero tenía escudo`); return 0; }
+  const amt = Math.min(30, Math.max(0, coinsOf(target)));
+  const t = DB.now();
+  await DB.update('ledger', { [newId() + 'a']: { u: target, amt: -amt, why: 'Le robó ' + playerName(me), t }, [newId() + 'b']: { u: me, amt, why: 'Le robó a ' + playerName(target), t } });
+  await announce(`${playerName(me)} le robó ${amt} monedas a ${playerName(target)}`);
+  return amt;
+}
+
 /* ---------- host actions ---------- */
 async function goTo(step) {
   const st = { cat: step.cat || null, phase: step.phase, idx: step.idx || 0, t: DB.now(), endsAt: null };
   const cat = getCat(st.cat);
   if (st.phase === 'drawing' || st.phase === 'collab') st.endsAt = DB.now() + ((cat && cat.seconds) || 90) * 1000;
+  if (st.phase === 'auctionBid') st.endsAt = DB.now() + ((cat && cat.seconds) || 20) * 1000;
+  if (cat && st.phase === 'auctionReveal') await resolveAuction(cat.id, st.idx);
   if (cat && cat.type !== 'guess' && (st.phase === 'closed' || (st.phase === 'reveal' && !S.results[cat.id]))) await computeResults(cat.id);
   if (cat && st.phase === 'guessScores') await computeGuessResults(cat.id);
   await DB.set('stage', st);
@@ -551,10 +645,13 @@ function stageContent() {
         <div class="crowd" data-bind="crowd"></div></div>`;
     case 'intro': {
       if (cat.type === 'memoriam') return `<div class="sc sc-memoriam"><div class="candle"></div><div class="mem-title">${esc(cat.title || 'In Memoriam')}</div>${cat.subtitle ? `<div class="mem-sub">${esc(cat.subtitle)}</div>` : ''}</div>`;
+      if (cat.type === 'auction') return `<div class="sc sc-intro"><div class="kicker">Subasta de Pollo Monedas</div><h1 class="cat-title">${esc(cat.title)}</h1>${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}
+        <div class="rules"><div>Oferta secreta desde tu teléfono</div><div>Gana la oferta más alta. Si empatan, gana quien ofertó primero</div><div>Las monedas que no gastes no valen nada al final</div></div></div>`;
       const live = ['draw', 'guess', 'collab'].includes(cat.type) ? `<div class="badge">${esc(TYPE_LABEL[cat.type])}</div>` : '';
       return `<div class="sc sc-intro"><div class="kicker">${cat.type === 'slide' ? '' : 'Categoría'}</div><h1 class="cat-title">${esc(cat.title)}</h1>
         ${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}${cat.proposer ? `<div class="byline">Propuesta por <b>${esc(cat.proposer)}</b></div>` : ''}${live}</div>`;
     }
+    case 'auctionBid': case 'auctionReveal': return auctionHTML(cat, st);
     case 'slide':
       return `<div class="sc sc-intro">${cat.img ? `<img ${srcAttr(cat.img)} style="max-width:900px;max-height:430px;border-radius:20px;margin-bottom:30px;box-shadow:0 20px 60px #000c" alt="">` : ''}
         <h1 class="cat-title" style="font-size:${cat.img ? 70 : 96}px">${esc(cat.title)}</h1>${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}</div>`;
@@ -611,6 +708,26 @@ function stageContent() {
   return '<div class="sc"></div>';
 }
 
+function auctionHTML(cat, st) {
+  const items = nomineesOf(cat); const it = items[st.idx]; if (!it) return '<div class="sc"></div>';
+  const left = `<div class="nom-img auc-img">${it.img ? imgBox(it.img, it.name) : `<div class="big-coin">P</div>`}</div>`;
+  const head = `<div class="kicker">${esc(cat.title)} / Artículo ${st.idx + 1} de ${items.length}</div><h2 class="auc-name">${esc(it.name)}</h2>
+    <div class="badge" style="margin-top:4px">${esc(EFFECTS[it.effect || 'custom'])}</div>${it.comment ? `<p class="nom-comment" style="font-size:26px;margin:14px 0 0">${esc(it.comment)}</p>` : ''}`;
+  if (st.phase === 'auctionBid') {
+    return `<div class="sc sc-winner">${left}<div class="nom-info">${head}<div class="timer-big" data-bind="timer" style="font-size:110px;margin:16px 0 4px"></div>
+      <div class="vote-meter" style="margin-top:0;font-size:32px"><b data-bind="bidCount">0</b> ofertas secretas</div><div class="voters" data-bind="bidders" style="justify-content:flex-start"></div></div></div>`;
+  }
+  const res = S.auction && S.auction[cat.id] && S.auction[cat.id][it.id];
+  if (!res) return `<div class="sc">${left}<div class="sc-title-sm">Abriendo ofertas...</div></div>`;
+  const bids = (res.bids || []).slice(-8);
+  const rows = bids.map((b, i) => { const w = b.u === res.winner; return `<div class="bidrow ${w ? 'win' : ''}" style="animation-delay:${(i * 0.45).toFixed(2)}s">${avatarHTML(b.u, w ? 56 : 40)}<span class="bn">${esc(playerName(b.u))}</span>${w ? '<span class="tagw">GANA</span>' : ''}${coinHTML(b.a, w ? 'l' : 'm')}</div>`; }).join('');
+  const after = (bids.length * 0.45 + 0.2).toFixed(2);
+  return `<div class="sc sc-winner">${left}<div class="nom-info">${head}
+    <div class="bids">${rows || '<div class="cat-sub">Nadie ofertó. El pollo se queda en la bodega.</div>'}</div>
+    ${res.winner && res.note ? `<div class="auc-note" style="animation-delay:${after}s">${esc(res.note)}</div>` : ''}
+    ${res.winner && (res.bids || []).length > 8 ? `<div class="muted" style="margin-top:8px">y ${(res.bids.length - 8)} ofertas más bajas</div>` : ''}</div></div>`;
+}
+function magnateRows(n = 8) { return Object.entries(coinBalances()).sort((a, b) => b[1] - a[1]).slice(0, n); }
 function revealHTML(cat, st) {
   const res = S.results[cat.id];
   if (!res) return `<div class="sc"><div class="envelope"></div><div class="sc-title-sm">Contando votos...</div></div>`;
@@ -678,7 +795,8 @@ function oracleHTML() {
   const det = Object.entries(detectiveScores()).sort((a, b) => b[1] - a[1]).slice(0, 8);
   return `<div class="sc"><div class="kicker">Premios especiales</div><div class="sc-title-sm" style="font-size:72px">El Oráculo Pollo</div><div class="board">
     <div class="lb"><h3>Quiniela</h3><div class="lbs">Ganadores adivinados durante la noche</div>${ora.map(row).join('') || '<div class="lbs">Nadie predijo nada</div>'}</div>
-    ${det.length ? `<div class="lb"><h3>Detectives</h3><div class="lbs">Autores de dibujos adivinados</div>${det.map(row).join('')}</div>` : ''}</div></div>`;
+    ${det.length ? `<div class="lb"><h3>Detectives</h3><div class="lbs">Autores de dibujos adivinados</div>${det.map(row).join('')}</div>` : ''}
+    <div class="lb"><h3>Magnate Pollo</h3><div class="lbs">Más Pollo Monedas al final de la noche</div>${magnateRows().map(([u, n], i) => `<div class="lbr"><span class="rk">${i + 1}</span>${avatarHTML(u, 48)}<span>${esc(playerName(u))}</span><span class="sc2">${coinHTML(n)}</span></div>`).join('') || '<div class="lbs">Nadie</div>'}</div></div></div>`;
 }
 function hallEntries() {
   const out = [];
@@ -697,7 +815,7 @@ function stageKey() {
   return JSON.stringify([p, st.cat, st.idx, st.t, V.cats, V.results, V.config,
     ['gallery', 'guessing', 'guessReveal', 'guessScores', 'voting', 'reveal', 'closed'].includes(p) ? V.drawings : 0,
     p === 'hall' ? V.hall : 0, p === 'oracle' || p === 'guessScores' || p === 'guessReveal' ? [V.votes, V.guesses, V.players] : 0,
-    p === 'reveal' ? V.votes : 0]);
+    p === 'reveal' ? V.votes : 0, p === 'auctionReveal' ? V.auction : 0, p === 'oracle' ? V.ledger : 0]);
 }
 function setBind(root, k, html) {
   root.querySelectorAll(`[data-bind="${k}"]`).forEach(el => { if (el._h !== html) { el._h = html; el.innerHTML = html; } });
@@ -725,6 +843,14 @@ function patchStage(root) {
     const done = Object.entries((S.guesses && S.guesses[cat.id]) || {}).filter(([g, m]) => ds.filter(o => o !== g).every(o => m && m[o])).length;
     setBind(root, 'guessDone', String(done));
   }
+  if (cat && st.phase === 'auctionBid') {
+    const it = nomineesOf(cat)[st.idx];
+    const who = it ? Object.keys((S.bids && S.bids[cat.id] && S.bids[cat.id][it.id]) || {}) : [];
+    setBind(root, 'bidCount', String(who.length));
+    setBind(root, 'bidders', who.map(u => avatarHTML(u, 44)).join(''));
+  }
+  const an = S.announce;
+  setBind(root, 'announce', an && an.t && DB.now() - an.t < 7000 ? `<div class="announce">${esc(an.txt)}</div>` : '');
   if (cat && st.phase === 'memoriam') setBind(root, 'respects', String((S.respects && S.respects[cat.id] && S.respects[cat.id][st.idx]) || 0));
   setBind(root, 'appeals', S.appeals ? `Apelaciones rechazadas esta noche: <b>${S.appeals}</b>` : '');
 }
@@ -764,7 +890,7 @@ const StageView = {
       <div class="stage-canvas" id="stageRoot"></div>
       <canvas class="stage-overlay" id="ov" width="1600" height="900"></canvas>
       <div class="stage-overlay" id="reactLayer"></div>
-      <div class="stage-corner" data-bind="appeals"></div></div></div>
+      <div class="stage-corner" data-bind="appeals"></div><div class="announce-slot" data-bind="announce"></div></div></div>
       <button class="btn gold sound-btn" id="soundBtn">Activar sonido</button>
       <div class="stage-toolbar"><button class="btn small" id="fsBtn">Pantalla completa</button></div>`;
     const fit = () => { $('#scaler').style.transform = `scale(${Math.min(innerWidth / 1600, innerHeight / 900)})`; };
@@ -805,6 +931,14 @@ const StageView = {
       case 'intro': if (cat && cat.type === 'memoriam') SFX.sad(); else SFX.whoosh(); break;
       case 'drawing': case 'collab': case 'voting': SFX.go(); break;
       case 'end': SFX.fanfare(); this.burst(); break;
+      case 'auctionBid': SFX.go(); break;
+      case 'auctionReveal': {
+        const it = cat && nomineesOf(cat)[st.idx]; const res = it && S.auction && S.auction[cat.id] && S.auction[cat.id][it.id];
+        const n = res ? Math.min(8, (res.bids || []).length) : 0;
+        SFX.drum(Math.max(1, n * 0.45));
+        if (res && res.winner) setTimeout(() => { SFX.fanfare(); this.burst(); }, n * 450 + 300);
+        break;
+      }
       default: SFX.whoosh();
     }
   },
@@ -895,7 +1029,7 @@ const PlayerView = {
     app.innerHTML = `<div class="p-wrap"><div class="p-head">${logoSVG(40)}<div class="ttl">${esc(S.config.title || 'Pollo Awards')} ${esc(S.config.year || '')}</div><button class="chip" id="meChip"></button></div>
       ${DEMO ? '<div class="demo-banner">Modo demo: solo funciona en este navegador</div>' : ''}
       <div class="p-tabs"><button data-tab="live">En vivo</button><button data-tab="hall">Salón de la Fama</button></div>
-      <div id="pmain"></div><div class="doodle-box hidden" id="doodleBox"><div class="hint">Dibujá encima de la vista previa y aparece en la pantalla compartida. Se borra solo.</div>
+      <div id="ppending"></div><div id="pmain"></div><div class="doodle-box hidden" id="doodleBox"><div class="hint">Dibujá encima de la vista previa y aparece en la pantalla compartida. Se borra solo.</div>
         <div class="doodle-stage"><div id="doodleMirror"></div><canvas id="doodleCv"></canvas></div><div id="doodleTb"></div></div></div>
       <div class="bottom-bar"><div class="inner" id="pbar"></div></div>`;
     $('#meChip').onclick = () => { this.editingProfile = true; this.render(); };
@@ -903,7 +1037,9 @@ const PlayerView = {
   },
   renderBar() {
     const me = S.players[DB.uid];
-    $('#meChip').innerHTML = `${avatarHTML(DB.uid, 30)}<span>${esc(me.name)}</span>`;
+    const chip = `${avatarHTML(DB.uid, 30)}<span>${esc(me.name)}</span>${coinHTML(coinsOf(DB.uid), 's')}`;
+    if ($('#meChip')._h !== chip) { $('#meChip')._h = chip; $('#meChip').innerHTML = chip; }
+    renderPending();
     $$('.p-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === this.tab));
     const ph = (S.stage || {}).phase;
     const appeal = ['closed', 'reveal', 'guessReveal', 'guessScores'].includes(ph);
@@ -940,6 +1076,7 @@ const PlayerView = {
   liveKey() {
     const st = S.stage || {}; const p = st.phase;
     if (p === 'drawing' || p === 'collab') return JSON.stringify([p, st.cat]);
+    if (p === 'auctionBid') return JSON.stringify([p, st.cat, st.idx]);
     return JSON.stringify([p, st.cat, st.idx, st.t, V.cats, V.results,
       ['gallery', 'guessing', 'guessReveal', 'guessScores', 'voting', 'reveal'].includes(p) ? V.drawings : 0,
       p === 'hall' ? V.hall : 0, p === 'oracle' ? [V.votes, V.guesses] : 0]);
@@ -962,12 +1099,13 @@ const PlayerView = {
     if (cat && p === 'drawing') return buildDrawing(el, cat, this);
     if (cat && p === 'guessing') return buildGuessing(el, cat);
     if (cat && p === 'collab') return buildCollab(el, cat, this);
+    if (cat && p === 'auctionBid') return buildBid(el, cat, st.idx);
     const hints = {
       lobby: 'Ya estás dentro. Esperá a que arranque la ceremonia.',
       intro: 'Nueva categoría', nominee: 'Conociendo a los nominados', summary: 'Ya casi se vota...',
       closed: 'Votación cerrada. <b>Mirá la pantalla.</b>', reveal: 'Revelando resultados', gallery: 'La galería',
       guessReveal: '¿Le atinaste?', guessScores: 'Resultados de la ronda', collabDone: 'Obra terminada',
-      memoriam: 'Un momento de silencio', slide: '', oracle: 'Premios especiales', hall: 'Salón de la Fama', end: 'Fin de la ceremonia'
+      memoriam: 'Un momento de silencio', auctionReveal: 'Abriendo las ofertas', intro: 'Nueva categoría', slide: '', oracle: 'Premios especiales', hall: 'Salón de la Fama', end: 'Fin de la ceremonia'
     };
     el.innerHTML = `<div class="hint">${hints[p] || ''}</div><div id="pmirror"></div><div id="pextra"></div>`;
     this.mirror = makeMirror($('#pmirror'));
@@ -977,6 +1115,7 @@ const PlayerView = {
       let last = 0;
       $('#fBtn').onclick = () => { if (Date.now() - last < 300) return; last = Date.now(); DB.txn(`respects/${cat.id}/${st.idx}`, n => (n || 0) + 1); };
     }
+    if (cat && p === 'auctionReveal') extra.innerHTML = '<div data-bind="aucme"></div>';
     if (cat && p === 'reveal' && isFinalReveal(st)) {
       const v = S.votes && S.votes[cat.id] && S.votes[cat.id][DB.uid]; const res = S.results[cat.id];
       if (v && v.predict && res) extra.innerHTML = `<div class="status-ok" style="${(res.winners || []).includes(v.predict) ? '' : 'border-color:var(--comb);background:#ff5a3622;color:#ffd0c4'}">${(res.winners || []).includes(v.predict) ? 'Le atinaste en la quiniela. +1 para el Oráculo.' : 'No le atinaste en la quiniela esta vez.'}</div>`;
@@ -996,9 +1135,100 @@ const PlayerView = {
       const b = $('[data-act=submit]', el); if (b) b.textContent = mine ? 'Volver a entregar' : 'Entregar dibujo';
     }
     if (st.phase === 'guessing') patchGuessing(el, cat);
+    if (st.phase === 'auctionBid') patchBid(el, cat, st.idx);
+    if (st.phase === 'auctionReveal') {
+      const it = nomineesOf(cat)[st.idx]; const res = it && S.auction && S.auction[cat.id] && S.auction[cat.id][it.id];
+      setBind(el, 'aucme', res && res.winner === DB.uid ? `<div class="status-ok">Ganaste "${esc(it.name)}" por ${res.amt} monedas. ${esc(res.note || '')}</div>` : '');
+    }
   }
 };
 
+function buildBid(el, cat, idx) {
+  const it = nomineesOf(cat)[idx]; if (!it) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="p-title">${esc(it.name)}</div><div class="badge" style="font-size:14px;margin:4px 0 8px">${esc(EFFECTS[it.effect || 'custom'])}</div>
+    ${it.comment ? `<div class="p-sub">${esc(it.comment)}</div>` : ''}${it.img ? `<div class="mirror" style="aspect-ratio:16/9;margin-bottom:10px"><img ${srcAttr(it.img)} style="width:100%;height:100%;object-fit:contain" alt=""></div>` : ''}
+    <div class="timer-pill" data-bind="timer"></div>
+    <div class="card" style="margin-top:8px"><div class="row"><div class="grow">Tenés <b data-bind="mycoins"></b></div></div>
+      <div class="row" style="margin-top:10px"><input type="number" id="bidAmt" min="0" step="1" inputmode="numeric" class="grow" style="font-size:22px;font-weight:800"></div>
+      <div class="row" style="margin-top:8px"><button class="btn small" data-q="10">+10</button><button class="btn small" data-q="25">+25</button><button class="btn small" data-q="50">+50</button><button class="btn small" data-q="all">Todo</button><button class="btn small" data-q="0">0</button></div>
+      <button class="btn gold big" style="width:100%;margin-top:12px" id="bidGo">Ofertar</button><div data-bind="bidstatus"></div></div>
+    <div class="hint">Nadie ve tu oferta hasta el final. Podés cambiarla mientras corra el tiempo.</div>`;
+  const inp = $('#bidAmt', el);
+  const mine = S.bids && S.bids[cat.id] && S.bids[cat.id][it.id] && S.bids[cat.id][it.id][DB.uid];
+  inp.value = mine ? mine.a : '';
+  $$('[data-q]', el).forEach(b => b.onclick = () => {
+    const have = coinsOf(DB.uid); const q = b.dataset.q;
+    inp.value = q === 'all' ? have : q === '0' ? 0 : Math.min(have, (+inp.value || 0) + (+q));
+  });
+  $('#bidGo', el).onclick = async () => {
+    const st = S.stage || {};
+    if (st.endsAt && DB.now() > st.endsAt + 1500) { toast('Ya se cerraron las ofertas'); return; }
+    const have = coinsOf(DB.uid); let a = Math.floor(+inp.value || 0);
+    if (a < 0) a = 0;
+    if (a > have) { toast(`Solo tenés ${have} monedas`); inp.value = have; return; }
+    if (a === 0) await DB.remove(`bids/${cat.id}/${it.id}/${DB.uid}`);
+    else await DB.set(`bids/${cat.id}/${it.id}/${DB.uid}`, { a, t: DB.now() });
+    toast(a ? `Oferta secreta: ${a}` : 'Oferta retirada');
+  };
+}
+function patchBid(el, cat, idx) {
+  const it = nomineesOf(cat)[idx]; if (!it) return;
+  setBind(el, 'mycoins', `${coinsOf(DB.uid)} monedas`);
+  const mine = S.bids && S.bids[cat.id] && S.bids[cat.id][it.id] && S.bids[cat.id][it.id][DB.uid];
+  const st = S.stage || {}; const closed = st.endsAt && DB.now() > st.endsAt;
+  setBind(el, 'bidstatus', mine ? `<div class="status-ok">Tu oferta secreta: ${mine.a} monedas${closed ? '' : '. Podés cambiarla.'}</div>` : (closed ? '<div class="status-ok" style="border-color:var(--comb);color:#ffd0c4;background:#ff5a3622">Se acabó el tiempo</div>' : ''));
+}
+// A prize that needs a choice from the winner (robbery, vandalism) stays pinned on their phone until done
+let pendingKey = null;
+function renderPending() {
+  const box = $('#ppending'); if (!box) return;
+  const pend = S.effects && S.effects[DB.uid] && S.effects[DB.uid].pending;
+  const k = pend ? JSON.stringify(pend) : '';
+  if (k === pendingKey) return; pendingKey = k;
+  if (box._pad) { box._pad.destroy(); box._pad = null; }
+  if (!pend) { box.innerHTML = ''; return; }
+  const others = Object.keys(S.players || {}).filter(u => u !== DB.uid).sort((a, b) => playerName(a).localeCompare(playerName(b)));
+  const opts = others.map(u => `<option value="${esc(u)}">${esc(playerName(u))}</option>`).join('');
+  if (pend.type === 'steal') {
+    box.innerHTML = `<div class="card pend"><div class="p-title">Ganaste un robo</div><div class="p-sub">Elegí a quién robarle 30 monedas. Si tiene escudo, te quedás sin nada.</div>
+      <select id="stealT"><option value="">Elegí a tu víctima</option>${opts}</select><button class="btn red big" style="width:100%;margin-top:10px" id="stealGo">Robar</button></div>`;
+    $('#stealGo').onclick = async () => {
+      const t = $('#stealT').value; if (!t) return toast('Elegí a alguien');
+      const got = await doSteal(t); toast(got ? `Le robaste ${got} monedas a ${playerName(t)}` : `${playerName(t)} tenía escudo. Nada.`, 3500);
+    };
+  }
+  if (pend.type === 'vandal') {
+    box.innerHTML = `<div class="card pend"><div class="p-title">Vandalizá un avatar</div><div class="p-sub">Elegí a alguien y dibujale encima. Así va a quedar el resto de la noche.</div>
+      <select id="vanT"><option value="">Elegí a tu víctima</option>${opts}</select>
+      <div class="pad-wrap" style="width:240px;margin:12px auto 0"><canvas style="aspect-ratio:1"></canvas></div><div id="vanTb"></div>
+      <button class="btn red big" style="width:100%;margin-top:10px" id="vanGo">Guardar el vandalismo</button></div>`;
+    const pad = new Pad($('canvas', box), { size: 14, color: '#e63946' }); box._pad = pad;
+    $('#vanTb').appendChild(padToolbar(pad, { clearLabel: 'Borrar' }));
+    $('#vanT').onchange = () => {
+      const t = $('#vanT').value; pad.local = []; pad.bgImg = null; pad.render();
+      if (!t) return;
+      let av = S.players[t] && S.players[t].avatar;
+      if (!av) { // no drawn avatar: vandalize their initials circle instead
+        const c = document.createElement('canvas'); c.width = c.height = 200; const x = c.getContext('2d');
+        x.fillStyle = '#fff'; x.fillRect(0, 0, 200, 200); x.fillStyle = uidColor(t); x.beginPath(); x.arc(100, 100, 96, 0, Math.PI * 2); x.fill();
+        x.fillStyle = '#120c1e'; x.font = '800 80px Outfit, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(initials(playerName(t)), 100, 106);
+        av = c.toDataURL('image/png');
+      }
+      const img = new Image(); img.onload = () => { pad.bgImg = img; pad.render(); }; img.src = av;
+    };
+    $('#vanGo').onclick = async () => {
+      const t = $('#vanT').value; if (!t) return toast('Elegí a alguien');
+      if (!pad.local.length) return toast('Dibujale algo primero');
+      const p = S.players[t] || {};
+      const upd = { avatar: pad.toDataURL(200, 200, 'image/jpeg', 0.85) };
+      if (p.avatarOrig === undefined) upd.avatarOrig = p.avatar || 'none';
+      await DB.update('players/' + t, upd);
+      await DB.remove(`effects/${DB.uid}/pending`);
+      await announce(`${playerName(DB.uid)} vandalizó el avatar de ${playerName(t)}`);
+      toast('Vandalismo guardado');
+    };
+  }
+}
 function buildJoin(el, editing) {
   const prev = S.players[DB.uid] || (() => { try { return JSON.parse(localStorage.getItem('pollo_profile') || 'null'); } catch { return null; } })() || {};
   el.innerHTML = `<div class="p-wrap"><div class="join-card card"><div class="row">${logoSVG(56)}<div><div class="display" style="color:var(--gold);font-size:24px">${esc(S.config.title || 'Pollo Awards')} ${esc(S.config.year || '')}</div>
@@ -1203,7 +1433,7 @@ const HostView = {
   },
   renderQuick() {
     const st = S.stage || {}; const q = $('#hquick'); if (!q) return;
-    const timed = st.phase === 'drawing' || st.phase === 'collab';
+    const timed = st.phase === 'drawing' || st.phase === 'collab' || st.phase === 'auctionBid';
     q.innerHTML = (timed ? '<button class="btn small" data-q="plus">+30 s</button><button class="btn small" data-q="stop">Terminar tiempo</button>' : '')
       + (st.cat && st.phase === 'voting' ? '<button class="btn small" data-q="resetv">Reiniciar votos de esta categoría</button>' : '')
       + (st.cat && st.phase === 'collab' ? '<button class="btn small" data-q="clearc">Limpiar pizarra</button>' : '')
@@ -1242,8 +1472,13 @@ function buildCatsTab(el) {
   $('#addCat').onclick = async () => {
     const type = $('#newType').value; const id = newId();
     const max = Math.max(0, ...catsSorted().map(c => c.order || 0));
-    const base = { type, title: { classic: 'Nueva categoría', draw: 'Dibujá...', guess: 'Adiviná quién dibujó', collab: 'Pizarra colaborativa', memoriam: 'In Memoriam', slide: 'Categoría patrocinada por' }[type], subtitle: '', proposer: '', order: max + 10 };
+    const base = { type, title: { auction: 'Subasta de Pollo Monedas', classic: 'Nueva categoría', draw: 'Dibujá...', guess: 'Adiviná quién dibujó', collab: 'Pizarra colaborativa', memoriam: 'In Memoriam', slide: 'Categoría patrocinada por' }[type], subtitle: '', proposer: '', order: max + 10 };
     if (['draw', 'guess', 'collab'].includes(type)) { base.prompt = ''; base.seconds = type === 'collab' ? 120 : 90; }
+    if (type === 'auction') {
+      base.seconds = 20; base.nominees = {};
+      [['Voto doble', 'Tu voto cuenta doble en la próxima votación', 'double'], ['Caja misteriosa', 'Nadie sabe qué hay adentro. Ni nosotros.', 'mystery'], ['Escudo', 'Nadie te puede robar el resto de la noche', 'shield']]
+        .forEach(([name, comment, effect], k) => { base.nominees['i' + k + newId()] = { name, comment, effect, img: '', order: (k + 1) * 10 }; });
+    }
     await DB.set('cats/' + id, base); await sleep(60);
     HostView.edSel = id; renderCatList(); buildCatEditor();
   };
@@ -1292,20 +1527,21 @@ function buildCatEditor() {
   const cat = getCat(HostView.edSel);
   if (!cat) { el.innerHTML = '<div class="muted">Elegí o agregá una categoría.</div>'; return; }
   const live = ['draw', 'guess', 'collab'].includes(cat.type);
-  const hasNoms = ['classic', 'memoriam'].includes(cat.type);
+  const hasNoms = ['classic', 'memoriam', 'auction'].includes(cat.type);
   el.innerHTML = `<div class="row"><div class="display grow" style="color:var(--gold);font-size:20px">${esc(TYPE_LABEL[cat.type])}</div><button class="btn small red" id="delCat">Eliminar categoría</button></div>
     <label class="field"><span>Título</span><input type="text" data-f="title"></label>
     <label class="field"><span>${cat.type === 'memoriam' ? 'Subtítulo solemne' : 'Comentario o chiste de la categoría'}</span><input type="text" data-f="subtitle"></label>
     ${cat.type !== 'slide' ? '<label class="field"><span>Propuesta por</span><input type="text" data-f="proposer" placeholder="Quién se inventó esto"></label>' : ''}
     ${live ? `<label class="field"><span>${cat.type === 'collab' ? 'Tema de la pizarra' : 'Qué hay que dibujar'}</span><input type="text" data-f="prompt"></label>
       <label class="field" style="max-width:200px"><span>Segundos</span><input type="number" min="15" max="900" data-f="seconds"></label>` : ''}
+    ${cat.type === 'auction' ? '<label class="field" style="max-width:220px"><span>Segundos para ofertar</span><input type="number" min="5" max="300" data-f="seconds"></label>' : ''}
     ${cat.type === 'slide' ? '<div class="section-label">Imagen (opcional)</div><div id="slideImg"></div>' : ''}
-    ${hasNoms ? `<div class="row" style="margin-top:16px"><div class="section-label grow" style="margin:0">${cat.type === 'memoriam' ? 'En memoria de' : 'Nominados'}</div>
+    ${hasNoms ? `<div class="row" style="margin-top:16px"><div class="section-label grow" style="margin:0">${cat.type === 'memoriam' ? 'En memoria de' : cat.type === 'auction' ? 'Artículos a subastar' : 'Nominados'}</div>
       ${cat.type === 'classic' ? '<button class="btn small" id="champs">Traer campeones del Salón de la Fama</button>' : ''}<button class="btn small gold" id="addNom">Agregar</button></div>
       <p class="muted" style="font-size:13px;margin:6px 0 10px">Imagen: clic para subir, arrastrá un archivo, o seleccioná el cuadro y pegá (Ctrl+V) una imagen o un link.</p><div id="noms"></div>` : ''}`;
   $$('[data-f]', el).forEach(inp => {
     const f = inp.dataset.f; inp.value = cat[f] ?? '';
-    const save = debounce(() => DB.update('cats/' + cat.id, { [f]: inp.type === 'number' ? Math.max(15, +inp.value || 90) : inp.value }), 350);
+    const save = debounce(() => DB.update('cats/' + cat.id, { [f]: inp.type === 'number' ? Math.max(cat.type === 'auction' ? 5 : 15, +inp.value || (cat.type === 'auction' ? 20 : 90)) : inp.value }), 350);
     inp.addEventListener('input', () => { save(); if (f === 'title') setTimeout(renderCatList, 500); });
   });
   $('#delCat').onclick = async () => { if (!confirm(`¿Eliminar "${cat.title}"?`)) return; await DB.remove('cats/' + cat.id); await sleep(60); HostView.edSel = (catsSorted()[0] || {}).id || null; renderCatList(); buildCatEditor(); };
@@ -1318,6 +1554,7 @@ function buildCatEditor() {
       row.innerHTML = `<div class="img-col"><div class="img-lbl">${two ? 'Sola (horizontal)' : 'Imagen'}</div><div class="slot-h"></div>
           ${two ? '<div class="img-lbl">Todos juntos (vertical)</div><div class="slot-v"></div>' : ''}</div>
         <div class="col"><input type="text" data-n="name" placeholder="Nombre"><textarea data-n="comment" placeholder="${cat.type === 'memoriam' ? 'Epitafio' : 'Comentario en broma'}" rows="2"></textarea>
+          ${cat.type === 'auction' ? `<div class="img-lbl" style="margin-top:6px">Efecto al ganarlo</div><select data-n="effect">${Object.entries(EFFECTS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>` : ''}
           ${two ? `<div class="img-lbl" style="margin-top:6px">Vista de todos juntos (opcional)</div><input type="text" data-n="nameV" placeholder="Nombre corto. Vacío = el mismo nombre"><input type="text" data-n="commentV" placeholder="Comentario corto, ej: (Super Mario Movie 1993)">` : ''}</div>
         <div class="col"><button class="mini-btn" data-m="up" ${i === 0 ? 'disabled' : ''}>▲</button><button class="mini-btn" data-m="down" ${i === arr.length - 1 ? 'disabled' : ''}>▼</button>
           <button class="mini-btn" data-m="noimg">${two ? 'Sin horizontal' : 'Sin imagen'}</button>${two ? '<button class="mini-btn" data-m="noimgv">Sin vertical</button>' : ''}<button class="mini-btn" data-m="del">Quitar</button></div>`;
@@ -1327,7 +1564,8 @@ function buildCatEditor() {
       let dropV = null;
       if (two) { dropV = imgDrop(n.imgV, v => DB.update(`cats/${cat.id}/nominees/${n.id}`, { imgV: v }), 'Vertical 2:3', { max: 900, q: 0.8 }); dropV.classList.add('v'); $('.slot-v', row).appendChild(dropV); }
       $$('[data-n]', row).forEach(inp => {
-        inp.value = n[inp.dataset.n] || '';
+        inp.value = n[inp.dataset.n] || (inp.tagName === 'SELECT' ? 'custom' : '');
+        if (inp.tagName === 'SELECT') inp.addEventListener('change', () => DB.update(`cats/${cat.id}/nominees/${n.id}`, { [inp.dataset.n]: inp.value }));
         const save = debounce(() => DB.update(`cats/${cat.id}/nominees/${n.id}`, { [inp.dataset.n]: inp.value }), 350);
         inp.addEventListener('input', save);
       });
@@ -1346,7 +1584,7 @@ function buildCatEditor() {
     });
     $('#addNom').onclick = async () => {
       const max = Math.max(0, ...nomineesOf(cat).map(n => n.order || 0));
-      await DB.set(`cats/${cat.id}/nominees/${newId()}`, { name: cat.type === 'memoriam' ? 'Algo que murió' : 'Nuevo nominado', comment: '', img: '', order: max + 10 });
+      await DB.set(`cats/${cat.id}/nominees/${newId()}`, { name: cat.type === 'memoriam' ? 'Algo que murió' : cat.type === 'auction' ? 'Nuevo artículo' : 'Nuevo nominado', comment: '', img: '', order: max + 10, ...(cat.type === 'auction' ? { effect: 'custom' } : {}) });
       await sleep(60); buildCatEditor();
       const last = $$('#noms .nom-ed input[data-n=name]').pop(); if (last) { last.focus(); last.select(); }
     };
@@ -1425,7 +1663,7 @@ async function seedShow() {
   (window.POLLO_SEED_SHOW || []).forEach((c, i) => {
     const id = newId() + i; const cat = { type: c.type, title: c.title, subtitle: c.subtitle || '', proposer: c.proposer || '', order: (i + 1) * 10 };
     if (c.prompt) cat.prompt = c.prompt; if (c.seconds) cat.seconds = c.seconds;
-    if (c.nominees) { cat.nominees = {}; c.nominees.forEach(([name, comment], k) => { cat.nominees['n' + k + newId()] = { name, comment, img: '', order: (k + 1) * 10 }; }); }
+    if (c.nominees) { cat.nominees = {}; c.nominees.forEach(([name, comment, effect], k) => { cat.nominees['n' + k + newId()] = { name, comment, img: '', order: (k + 1) * 10, ...(effect ? { effect } : {}) }; }); }
     o[id] = cat;
   });
   await DB.update('cats', o);
@@ -1435,7 +1673,7 @@ async function seedShow() {
 function renderPlayersTab(el) {
   const uids = Object.keys(S.players || {}).sort((a, b) => playerName(a).localeCompare(playerName(b)));
   const html = `<div class="card"><div class="now-label" style="margin-bottom:8px">${uids.length} perfiles, ${onlineUids().length} conectados</div>${uids.map(u => `<div class="pl-row"><span class="dot ${isOnline(u) ? 'on' : ''}"></span>${avatarHTML(u, 40)}<b class="grow">${esc(playerName(u))}</b>
-    <span class="muted">Quiniela ${oracleScores()[u] || 0} / Detective ${detectiveScores()[u] || 0}</span><button class="mini-btn" data-kick="${u}">Quitar</button></div>`).join('') || '<p class="muted">Nadie ha entrado todavía.</p>'}</div>`;
+    <span class="muted">Quiniela ${oracleScores()[u] || 0} / Detective ${detectiveScores()[u] || 0}</span>${coinHTML(coinsOf(u), 's')}<button class="mini-btn" data-kick="${u}">Quitar</button></div>`).join('') || '<p class="muted">Nadie ha entrado todavía.</p>'}</div>`;
   if (el._h !== html) { el._h = html; el.innerHTML = html; $$('[data-kick]', el).forEach(b => b.onclick = () => { if (confirm(`¿Quitar a ${playerName(b.dataset.kick)}? Puede volver a entrar.`)) DB.remove('players/' + b.dataset.kick); }); }
 }
 function buildSettings(el) {
@@ -1456,7 +1694,7 @@ function buildSettings(el) {
     <p class="muted">Tip: en Meet compartí la <b>pestaña</b> de la pantalla (no la ventana) y marcá "Compartir también el audio de la pestaña" para que suenen el redoble y la fanfarria. Tocá "Activar sonido" una vez.</p></div>
     <div class="card"><div class="now-label">Datos</div>
     <div class="row" style="margin-top:10px"><button class="btn" id="exp">Exportar respaldo</button><button class="btn" id="imp">Importar respaldo</button></div>
-    <div class="row" style="margin-top:10px"><button class="btn" id="optImg">Optimizar imágenes</button><button class="btn" id="seedS">Agregar categorías de ejemplo</button>${!(S.hall[2023] || S.hall[2024]) ? '<button class="btn" id="seedH">Cargar historial 2023 y 2024</button>' : ''}</div>
+    <div class="row" style="margin-top:10px"><button class="btn" id="optImg">Optimizar imágenes</button><button class="btn" id="restoreAv">Restaurar avatares vandalizados</button><button class="btn" id="seedS">Agregar categorías de ejemplo</button>${!(S.hall[2023] || S.hall[2024]) ? '<button class="btn" id="seedH">Cargar historial 2023 y 2024</button>' : ''}</div>
     <div class="row" style="margin-top:22px"><button class="btn red" id="resetShow">Reiniciar show</button></div><p class="muted" style="font-size:14px">Borra votos, quinielas, dibujos, resultados y garabatos, y vuelve a la sala de espera. Mantiene categorías, jugadores y Salón de la Fama.</p>
     <div class="row" style="margin-top:12px"><button class="btn red" id="wipe">Borrar TODO</button></div></div></div>`;
   $$('[data-c]', el).forEach(inp => {
@@ -1483,11 +1721,16 @@ function buildSettings(el) {
     i.click();
   };
   $('#seedS').onclick = async () => { await seedShow(); toast('Categorías de ejemplo agregadas'); };
+  $('#restoreAv').onclick = async () => {
+    const o = {}; let n = 0;
+    for (const [u, pl] of Object.entries(S.players || {})) if (pl && pl.avatarOrig !== undefined) { o[`${u}/avatar`] = pl.avatarOrig === 'none' ? '' : pl.avatarOrig; o[`${u}/avatarOrig`] = null; n++; }
+    if (n) await DB.update('players', o); toast(n ? `${n} avatares restaurados` : 'No hay avatares vandalizados');
+  };
   $('#optImg').onclick = async () => { const r = await optimizeImages(); toast(`Listo: ${r.moved} imágenes movidas, ${r.removed} sin usar borradas`, 4000); };
   if ($('#seedH')) $('#seedH').onclick = async () => { await seedHall(); toast('Historial cargado'); };
   $('#resetShow').onclick = async () => {
     if (!confirm('¿Reiniciar el show? Se borran votos, dibujos y resultados.')) return;
-    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
+    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, bids: null, auction: null, ledger: null, effects: null, announce: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
     toast('Show reiniciado');
   };
   $('#wipe').onclick = async () => {
@@ -1520,6 +1763,11 @@ async function main() {
   sub('guesses', 'guesses', {});
   sub('respects', 'respects', {});
   sub('appeals', 'appeals', 0);
+  sub('ledger', 'ledger', {});
+  sub('effects', 'effects', {});
+  sub('auction', 'auction', {});
+  sub('bids', 'bids', {});
+  sub('announce', 'announce', null, { after: () => setTimeout(scheduleRender, 7100) });
   setInterval(() => { updateTimers(); }, 250);
   setInterval(() => { if (S.players[DB.uid] && VIEW === 'play') DB.update('players/' + DB.uid, { seen: DB.now() }); scheduleRender(); }, 20000);
 }

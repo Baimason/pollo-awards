@@ -334,3 +334,27 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .img-drop.h { width: 150px; height: 84px; }
 .img-drop.v { width: 84px; height: 126px; }
 .sc-grid.portrait .vcard .gn { flex: 1; white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.1; }
+
+.coin { display: inline-flex; align-items: center; gap: 5px; font-weight: 800; color: var(--gold); font-family: var(--display); white-space: nowrap; }
+.coin i { font-style: normal; display: inline-grid; place-items: center; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff3b0, #f5c518 45%, #b8860b); color: #6b4a00; font-family: var(--display); box-shadow: inset 0 0 0 2px #d9a90e; }
+.coin-s { font-size: 14px; } .coin-s i { width: 18px; height: 18px; font-size: 10px; }
+.coin-m { font-size: 24px; } .coin-m i { width: 28px; height: 28px; font-size: 15px; }
+.coin-l { font-size: 40px; } .coin-l i { width: 44px; height: 44px; font-size: 24px; }
+.chip .coin { margin-left: 4px; }
+.rules { margin-top: 30px; display: flex; flex-direction: column; gap: 10px; font-size: 28px; font-weight: 600; }
+.rules div { background: #0008; border: 2px solid var(--line); border-radius: 14px; padding: 10px 22px; }
+.auc-name { font-family: var(--display); font-size: 64px; line-height: 1.05; color: var(--gold); margin: 10px 0 8px; }
+.auc-img { width: 560px; height: 560px; }
+.big-coin { width: 340px; height: 340px; border-radius: 50%; display: grid; place-items: center; font-family: var(--display); font-size: 200px; color: #6b4a00; background: radial-gradient(circle at 35% 30%, #fff3b0, #f5c518 45%, #b8860b); box-shadow: inset 0 0 0 14px #d9a90e, 0 20px 60px #000c; }
+.bids { margin-top: 18px; display: flex; flex-direction: column; gap: 6px; max-width: 760px; }
+.bidrow { display: flex; align-items: center; gap: 12px; font-size: 22px; font-weight: 700; background: #0008; border: 2px solid var(--line); border-radius: 12px; padding: 4px 12px; animation: bidIn .4s ease both; }
+.bidrow .bn { flex: 1; }
+.bidrow.win { font-size: 30px; border-color: var(--gold); background: #f5c51826; padding: 8px 14px; box-shadow: 0 0 40px #f5c51855; }
+.bidrow .tagw { font-family: var(--display); color: var(--comb); font-size: 24px; }
+@keyframes bidIn { from { opacity: 0; transform: translateX(-40px) scale(.95); } to { opacity: 1; transform: none; } }
+.auc-note { margin-top: 14px; font-size: 26px; font-weight: 700; color: var(--text); background: var(--comb); padding: 10px 18px; border-radius: 14px; display: inline-block; animation: bidIn .5s ease both; }
+.announce-slot { position: absolute; left: 0; right: 0; top: 24px; display: flex; justify-content: center; z-index: 25; pointer-events: none; }
+.announce { background: var(--comb); color: #fff; font-family: var(--display); font-size: 30px; padding: 12px 28px; border-radius: 16px; box-shadow: 0 10px 40px #000a; animation: rxPop .5s cubic-bezier(.3,1.7,.5,1) both; }
+.pend { border-color: var(--comb); margin-bottom: 12px; }
+.board { flex-wrap: wrap; justify-content: center; gap: 30px; }
+.board .lb { width: 460px; }

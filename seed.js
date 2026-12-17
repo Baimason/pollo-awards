@@ -48,8 +48,19 @@ window.POLLO_SEED_SHOW = [
     ['Frescoleche Caramelo', 'Nadie recuerda si le gustó'],
     ['Frescoleche Milán Menta', 'El que diga que la probó está mintiendo y lo sabe']
   ] },
+  { type: 'auction', title: 'Subasta de calentamiento', subtitle: 'Para ir entendiendo cómo funciona esto', seconds: 20, nominees: [
+    ['Voto doble', 'Tu voto cuenta doble en la próxima votación', 'double'],
+    ['Caja misteriosa', 'Nadie sabe qué hay adentro. Ni nosotros.', 'mystery'],
+    ['Escudo', 'Nadie te puede robar el resto de la noche', 'shield']
+  ] },
   { type: 'draw', title: 'Dibujá un pollo ejecutivo', subtitle: 'Corbata obligatoria', prompt: 'Un pollo ejecutivo en una reunión que pudo ser un correo', seconds: 90 },
   { type: 'guess', title: 'Adiviná quién dibujó', subtitle: 'Nadie firma, todos sospechan', prompt: 'Dibujá tu escritorio de trabajo tal como está ahora mismo', seconds: 90 },
+  { type: 'auction', title: 'La subasta seria', subtitle: 'Ahora sí va en serio', seconds: 20, nominees: [
+    ['Robo', 'Le robás 30 monedas a quien quieras. Salvo que tenga escudo.', 'steal'],
+    ['Vandalismo', 'Le dibujás encima del avatar a alguien. Así queda toda la noche.', 'vandal'],
+    ['Voto doble', 'Tu voto cuenta doble en la próxima votación', 'double'],
+    ['Mecenas', 'Tu nombre queda para siempre en el Salón de la Fama', 'patron']
+  ] },
   { type: 'memoriam', title: 'In Memoriam', subtitle: 'Cosas que nos dejaron este año', nominees: [
     ['El microondas de la oficina', 'Calentó mil almuerzos. Nunca limpiado.'],
     ['Ese build que pasó certificación a la primera', 'Nadie lo vio, pero dicen que existió.']
