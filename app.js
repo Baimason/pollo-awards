@@ -976,7 +976,7 @@ function stageContent() {
       const noms = nomineesOf(cat); const n = noms[st.idx]; if (!n) return '<div class="sc"></div>';
       return `<div class="sc sc-nominee"><div class="kicker">${esc(cat.title)} <span style="color:var(--gold)">/ Nominado ${st.idx + 1} de ${noms.length}</span></div>
         <div class="nom-hero">${imgBox(himg(n)[0], n.name, himg(n)[1])}</div>
-        <div class="nom-cap"><h2>${esc(n.name)}</h2>${n.comment ? `<p>${esc(n.comment)}</p>` : ''}</div></div>`;
+        <div class="nom-cap"><h2${n.font ? ` style="font-family:'${esc(n.font).replace(/'/g, '')}', var(--display);text-transform:none;font-size-adjust:none"` : ''}>${esc(n.name)}</h2>${n.comment ? `<p>${esc(n.comment)}</p>` : ''}</div></div>`;
     }
     case 'summary': {
       const noms = nomineesOf(cat);
@@ -1969,11 +1969,12 @@ const HostView = {
 
 /* ---------- host: categories editor ---------- */
 function buildCatsTab(el) {
-  el.innerHTML = `<div class="ed-grid"><div><div class="card" style="padding:12px"><div class="row" style="margin-bottom:10px"><select id="newType" class="grow">${Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>
+  el.innerHTML = `<div class="ed-grid"><div><div class="card" style="padding:12px"><div class="row" style="margin-bottom:10px"><select id="newType" class="grow">${Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}<optgroup label="Plantillas"><option value="tpl:fonts">Mejor Font (fonts meme)</option></optgroup></select>
     <button class="btn gold small" id="addCat">Agregar</button></div><div class="cat-list" id="catList"></div></div></div><div class="card" id="catEd"></div></div>`;
   $('#addCat').onclick = async () => {
     const type = $('#newType').value; const id = newId();
     const max = Math.max(0, ...catsSorted().map(c => c.order || 0));
+    if (type === 'tpl:fonts') { toast('Creando la categoría y dibujando cada letra...'); const nid = await addFontTemplate(max + 10); HostView.edSel = nid; renderCatList(); buildCatEditor(); return; }
     const base = { type, title: { pool: 'Billar de avatares', auction: 'Subasta de Pollo Monedas', classic: 'Nueva categoría', draw: 'Dibujá...', guess: 'Adiviná quién dibujó', collab: 'Pizarra colaborativa', memoriam: 'In Memoriam', slide: 'Categoría patrocinada por' }[type], subtitle: '', proposer: '', order: max + 10 };
     if (['draw', 'guess', 'collab'].includes(type)) { base.prompt = ''; base.seconds = type === 'collab' ? 120 : 90; }
     if (type === 'pool') { base.rounds = 3; base.seconds = 15; }
@@ -2088,6 +2089,7 @@ function buildCatEditor() {
   if (cat.type === 'slide') $('#slideImg').appendChild(imgDrop(cat.img, v => DB.update('cats/' + cat.id, { img: v }), 'Clic, arrastrar o pegar imagen', { max: 1280, q: 0.8 }));
   if (hasNoms) {
     const box = $('#noms');
+    if (cat.fontMode && !$('#fontList')) { const dl = document.createElement('datalist'); dl.id = 'fontList'; dl.innerHTML = ['Comic Sans MS', 'Jokerman', 'Papyrus', 'Impact', 'Wingdings', 'Curlz MT', 'Chiller', 'Times New Roman', 'Arial', 'Calibri', 'Brush Script MT', 'Algerian', 'Old English Text MT', 'Courier New', 'Webdings', 'Bradley Hand ITC', 'Showcard Gothic', 'Snap ITC', 'Ravie', 'Stencil'].map(f => `<option value="${f}">`).join(''); document.body.appendChild(dl); }
     nomineesOf(cat).forEach((n, i, arr) => {
       const row = document.createElement('div'); row.className = 'nom-ed'; row.dataset.id = n.id;
       const two = cat.type === 'classic';
@@ -2095,6 +2097,8 @@ function buildCatEditor() {
           ${two ? `<div class="img-lbl">Todos juntos (vertical)</div><div class="slot-v"></div><button class="mini-btn" data-m="framev">Encuadrar${n.imgVFit ? ' (ajustada)' : ''}</button>` : ''}</div>
         <div class="col"><input type="text" data-n="name" placeholder="Nombre"><textarea data-n="comment" placeholder="${cat.type === 'memoriam' ? 'Epitafio' : 'Comentario en broma'}" rows="2"></textarea>
           ${cat.type === 'auction' ? `<div class="img-lbl" style="margin-top:6px">Efecto al ganarlo</div><select data-n="effect">${Object.entries(EFFECTS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>` : ''}
+          ${two && cat.fontMode ? `<div class="img-lbl" style="margin-top:6px">Letra instalada en la compu</div><div class="row" style="gap:6px"><input type="text" data-n="font" class="grow" placeholder="Ej: Comic Sans MS" list="fontList"><button class="mini-btn" data-m="fontimg">Dibujar con su letra</button></div>
+            <span class="font-ok" style="font-size:12px"></span>` : ''}
           ${two ? `<div class="img-lbl" style="margin-top:6px">Vista de todos juntos (opcional)</div><input type="text" data-n="nameV" placeholder="Nombre corto. Vacío = el mismo nombre"><input type="text" data-n="commentV" placeholder="Comentario corto, ej: (Super Mario Movie 1993)">` : ''}</div>
         <div class="col"><button class="mini-btn" data-m="noimg">${two ? 'Sin horizontal' : 'Sin imagen'}</button>${two ? '<button class="mini-btn" data-m="noimgv">Sin vertical</button>' : ''}<button class="mini-btn" data-m="del">Quitar</button></div>`;
       const drop = imgDrop(n.img, v => DB.update(`cats/${cat.id}/nominees/${n.id}`, { img: v }), 'Horizontal 16:9', { max: 1280, q: 0.8 });
@@ -2102,6 +2106,10 @@ function buildCatEditor() {
       $('.slot-h', row).appendChild(drop);
       let dropV = null;
       if (two) { dropV = imgDrop(n.imgV, v => DB.update(`cats/${cat.id}/nominees/${n.id}`, { imgV: v }), 'Vertical 2:3', { max: 900, q: 0.8 }); dropV.classList.add('v'); $('.slot-v', row).appendChild(dropV); }
+      const fok = row.querySelector('.font-ok');
+      const checkFont = v => { if (!fok) return; v = (v || '').trim(); fok.textContent = !v ? '' : fontInstalled(v) ? 'Instalada en esta compu' : 'No está instalada en esta compu'; fok.style.color = v && fontInstalled(v) ? 'var(--ok)' : 'var(--comb)'; };
+      checkFont(n.font);
+      const fin = row.querySelector('[data-n=font]'); if (fin) fin.addEventListener('input', () => checkFont(fin.value));
       $$('[data-n]', row).forEach(inp => {
         inp.value = n[inp.dataset.n] || (inp.tagName === 'SELECT' ? 'custom' : '');
         if (inp.tagName === 'SELECT') inp.addEventListener('change', () => DB.update(`cats/${cat.id}/nominees/${n.id}`, { [inp.dataset.n]: inp.value }));
@@ -2112,6 +2120,13 @@ function buildCatEditor() {
         const m = e.target.dataset.m; if (!m) return;
         if (m === 'noimg') return drop.clear();
         if (m === 'noimgv') return dropV && dropV.clear();
+        if (m === 'fontimg') {
+          await sleep(400); // let the font field save first
+          const r = await makeFontImages(cat.id, n.id);
+          if (r === 'missing') return toast(`"${getCat(cat.id).nominees[n.id].font}" no está instalada en esta compu`, 5000);
+          if (r === 'nofont') return toast('Escribí el nombre de la letra');
+          await sleep(60); return buildCatEditor();
+        }
         if (m === 'frameh' || m === 'framev') {
           const cur = getCat(cat.id) && getCat(cat.id).nominees && getCat(cat.id).nominees[n.id] || n;
           const vert = m === 'framev'; const src = vert ? cur.imgV : cur.img;
@@ -2170,6 +2185,63 @@ function framingModal(src, aspect, fit, title, onSave, defMode = 'cover') {
     if (t.dataset.reset !== undefined) { await onSave(null); return bg.remove(); }
     if (t.dataset.ok !== undefined) { await onSave(f); bg.remove(); }
   };
+}
+const FONT_TEMPLATE = {
+  title: 'Mejor Font', subtitle: 'Porque el diseño gráfico también merece justicia',
+  nominees: [
+    ['Comic Sans MS', 'Rotulación oficial de todo bazar y de todo profe de primaria', '(La del rótulo del bazar)'],
+    ['Jokerman', 'Para cuando el WordArt no era suficiente', '(Office 2003 en su máximo esplendor)'],
+    ['Papyrus', 'Avatar costó 237 millones de dólares y usó esta', '(Gracias, James Cameron)'],
+    ['Impact', 'Sin ella no existirían los memes de 2010', '(TEXTO ARRIBA, TEXTO ABAJO)'],
+    ['Wingdings', 'Nadie sabe qué dice, pero suena a amenaza', '(Mensaje cifrado)'],
+    ['Curlz MT', 'Invitación de quince años, edición 2004', '(Con brillitos)']
+  ]
+};
+// true when the computer really has the font (the text measures differently than the fallback)
+function fontInstalled(font) {
+  const c = document.createElement('canvas').getContext('2d'); const t = 'mmmmmmmmmmlli1WQ@#Pollo';
+  return ['monospace', 'serif', 'sans-serif'].some(b => { c.font = `72px ${b}`; const w0 = c.measureText(t).width; c.font = `72px "${font}", ${b}`; return Math.abs(c.measureText(t).width - w0) > 0.5; });
+}
+function fontCardURL(font, text, w, h) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d');
+  let hue = 0; for (const ch of font) hue = (hue * 31 + ch.charCodeAt(0)) % 360;
+  const g = x.createLinearGradient(0, 0, w, h); g.addColorStop(0, `hsl(${hue} 70% 32%)`); g.addColorStop(1, `hsl(${(hue + 50) % 360} 75% 16%)`);
+  x.fillStyle = g; x.fillRect(0, 0, w, h);
+  x.globalAlpha = 0.08; x.fillStyle = '#fff'; for (let i = -h; i < w; i += 60) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i + 30, 0); x.lineTo(i + 30 + h, h); x.lineTo(i + h, h); x.fill(); } x.globalAlpha = 1;
+  // break the text into lines that fit, then pick the biggest size that fits
+  const words = text.split(/\s+/); const maxW = w * 0.86, maxH = h * 0.62;
+  let size = Math.round(h * 0.5), lines = [text];
+  for (; size > 16; size -= 4) {
+    x.font = `${size}px "${font}"`; lines = []; let cur = '';
+    for (const wd of words) { const t = cur ? cur + ' ' + wd : wd; if (x.measureText(t).width > maxW && cur) { lines.push(cur); cur = wd; } else cur = t; }
+    lines.push(cur);
+    if (lines.every(l => x.measureText(l).width <= maxW) && lines.length * size * 1.15 <= maxH) break;
+  }
+  x.font = `${size}px "${font}"`; x.textAlign = 'center'; x.textBaseline = 'middle';
+  const lh = size * 1.15, top = h * 0.44 - (lines.length - 1) * lh / 2;
+  lines.forEach((l, i) => { x.fillStyle = '#0008'; x.fillText(l, w / 2 + size * 0.04, top + i * lh + size * 0.05); x.fillStyle = '#fff6e0'; x.fillText(l, w / 2, top + i * lh); });
+  x.font = `600 ${Math.round(Math.min(w, h) * 0.055)}px ${FB()}`; x.fillStyle = '#ffffffb0'; x.fillText(font, w / 2, h * 0.88);
+  return c.toDataURL('image/jpeg', 0.86);
+}
+async function makeFontImages(catId, nid) {
+  const n = getCat(catId).nominees[nid]; const font = (n.font || '').trim();
+  if (!font) return 'nofont';
+  if (!fontInstalled(font)) return 'missing';
+  const label = n.name || font;
+  const img = await storeImage(fontCardURL(font, label, 1300, 700));
+  const imgV = await storeImage(fontCardURL(font, label, 800, 1200));
+  await DB.update(`cats/${catId}/nominees/${nid}`, { img, imgV, imgFit: null, imgVFit: null });
+  return 'ok';
+}
+async function addFontTemplate(order) {
+  const id = newId(); const nominees = {};
+  FONT_TEMPLATE.nominees.forEach(([font, comment, commentV], k) => { nominees['f' + k + newId()] = { name: font, font, comment, commentV, img: '', order: (k + 1) * 10 }; });
+  await DB.set('cats/' + id, { type: 'classic', fontMode: true, title: FONT_TEMPLATE.title, subtitle: FONT_TEMPLATE.subtitle, proposer: '', order, nominees });
+  await sleep(80);
+  const missing = [];
+  for (const nid of Object.keys(nominees)) { if ((await makeFontImages(id, nid)) === 'missing') missing.push(nominees[nid].font); }
+  toast(missing.length ? `Listo. En esta compu no están instaladas: ${missing.join(', ')}. Generá esas imágenes desde una compu con Windows y Office.` : 'Categoría Mejor Font creada con sus imágenes', 7000);
+  return id;
 }
 function champsModal(cat) {
   const es = hallEntries().filter(e => e.winner && e.winner !== 'Nadie');
