@@ -218,9 +218,10 @@ const TYPE_LABEL = {
   collab: 'En vivo: pizarra colaborativa',
   memoriam: 'In Memoriam',
   slide: 'Diapositiva libre',
-  auction: 'Subasta de Pollo Monedas'
+  auction: 'Subasta de Pollo Monedas',
+  pool: 'En vivo: billar de avatares'
 };
-const TYPE_SHORT = { auction: 'Subasta', classic: 'Votación', draw: 'Dibujo', guess: 'Adiviná', collab: 'Pizarra', memoriam: 'Memoriam', slide: 'Diapositiva' };
+const TYPE_SHORT = { pool: 'Billar', auction: 'Subasta', classic: 'Votación', draw: 'Dibujo', guess: 'Adiviná', collab: 'Pizarra', memoriam: 'Memoriam', slide: 'Diapositiva' };
 function catsSorted() { return Object.entries(S.cats || {}).map(([id, c]) => ({ ...c, id })).sort((a, b) => (a.order || 0) - (b.order || 0)); }
 function getCat(id) { return id && S.cats && S.cats[id] ? { ...S.cats[id], id } : null; }
 function curCat() { return getCat(S.stage && S.stage.cat); }
@@ -248,6 +249,7 @@ function catSteps(cat) {
     case 'collab': return [s('intro'), s('collab'), s('collabDone')];
     case 'memoriam': return [s('intro'), ...range(n).map(i => s('memoriam', i))];
     case 'auction': return [s('intro'), ...range(n).flatMap(i => [s('auctionBid', i), s('auctionReveal', i)])];
+    case 'pool': return [s('intro'), ...range(Math.max(1, cat.rounds || 3)).flatMap(i => [s('poolAim', i + 1), s('poolShot', i + 1)]), s('poolScores')];
     default: return [s('slide')];
   }
 }
@@ -279,6 +281,9 @@ function stepLabel(st) {
     case 'memoriam': { const n = nomineesOf(cat)[st.idx]; return `En memoria de: ${n ? n.name : ''}`; }
     case 'slide': return 'Mostrar diapositiva';
     case 'auctionBid': { const n = nomineesOf(cat)[st.idx]; return `Abrir ofertas: ${n ? n.name : ''}`; }
+    case 'poolAim': return `Ronda ${st.idx}: a apuntar (arranca el tiempo)`;
+    case 'poolShot': return `Ronda ${st.idx}: disparar`;
+    case 'poolScores': return 'Resultados del billar';
     case 'auctionReveal': { const n = nomineesOf(cat)[st.idx]; return `Revelar ganador: ${n ? n.name : ''}`; }
   }
   return st.phase;
@@ -431,6 +436,201 @@ async function doSteal(target) {
   return amt;
 }
 
+/* ---------- Billar de avatares ----------
+   Everyone aims at the same time, then all shots fire together. The simulation only uses + - * / and sqrt
+   with a fixed step and a fixed order, so every screen computes exactly the same game from the same data. */
+const POOL = { W: 1000, H: 500, VMAX: 1400, DT: 1 / 120, DAMP: 0.9905, MAXT: 10 };
+const POCKETS = [[0, 0], [500, -6], [1000, 0], [0, 500], [500, 506], [1000, 500]];
+function poolRadius(n) { return Math.max(13, Math.min(26, 30 - n * 0.45)); }
+function poolSimInit(start, shots) {
+  const pos = (start && start.pos) || {}; const ids = Object.keys(pos).sort();
+  const n = ids.length + (start && start.gold ? 1 : 0);
+  const R = poolRadius(n);
+  const balls = ids.map(u => {
+    const sh = shots && shots[u];
+    const vx = sh ? +sh.vx || 0 : 0, vy = sh ? +sh.vy || 0 : 0;
+    return { u, x: pos[u][0], y: pos[u][1], vx, vy, out: false, owner: (vx || vy) ? u : null };
+  });
+  if (start && start.gold) balls.push({ u: '__gold', gold: true, x: start.gold[0], y: start.gold[1], vx: 0, vy: 0, out: false, owner: null });
+  return { balls, R, PR: R * 1.9, t: 0, steps: 0, done: false, events: [], pts: {}, combo: {}, pairs: {}, out: [], goldOut: false };
+}
+function poolStep(sim) {
+  if (sim.done) return;
+  const { balls, R, PR } = sim; const dt = POOL.DT; const add = (u, n) => { sim.pts[u] = (sim.pts[u] || 0) + n; };
+  for (const b of balls) { if (b.out) continue; b.x += b.vx * dt; b.y += b.vy * dt; }
+  for (const b of balls) {
+    if (b.out) continue;
+    for (const [px, py] of POCKETS) {
+      const dx = b.x - px, dy = b.y - py;
+      if (dx * dx + dy * dy < PR * PR) {
+        b.out = true; b.vx = b.vy = 0;
+        if (b.gold) { sim.goldOut = true; if (b.owner) { add(b.owner, 10); sim.events.push({ s: sim.steps, k: 'gold', x: px, y: py, u: b.owner }); } }
+        else {
+          sim.out.push(b.u);
+          if (b.owner && b.owner !== b.u) { add(b.owner, 5); sim.events.push({ s: sim.steps, k: 'pocket', x: px, y: py, u: b.owner, v: b.u }); }
+          else { add(b.u, -3); sim.events.push({ s: sim.steps, k: 'auto', x: px, y: py, u: b.u }); }
+        }
+        break;
+      }
+    }
+    if (b.out) continue;
+    if (b.x < R) { b.x = R; b.vx = -b.vx * 0.9; } else if (b.x > POOL.W - R) { b.x = POOL.W - R; b.vx = -b.vx * 0.9; }
+    if (b.y < R) { b.y = R; b.vy = -b.vy * 0.9; } else if (b.y > POOL.H - R) { b.y = POOL.H - R; b.vy = -b.vy * 0.9; }
+  }
+  for (let i = 0; i < balls.length; i++) {
+    const a = balls[i]; if (a.out) continue;
+    for (let j = i + 1; j < balls.length; j++) {
+      const b = balls[j]; if (b.out) continue;
+      const dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy, min = 2 * R;
+      if (d2 >= min * min || d2 === 0) continue;
+      const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, ov = (min - d) / 2;
+      a.x -= nx * ov; a.y -= ny * ov; b.x += nx * ov; b.y += ny * ov;
+      const rel = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+      if (rel <= 0) continue;
+      const sa = a.vx * a.vx + a.vy * a.vy, sb = b.vx * b.vx + b.vy * b.vy;
+      const hit = sa >= sb ? a : b, vic = hit === a ? b : a;
+      const imp = rel * 0.97;
+      a.vx -= imp * nx; a.vy -= imp * ny; b.vx += imp * nx; b.vy += imp * ny;
+      if (hit.owner) {
+        const key = hit.owner + '|' + (vic.u < hit.u ? vic.u + hit.u : hit.u + vic.u);
+        if (!sim.pairs[key]) { sim.pairs[key] = 1; add(hit.owner, 1); sim.combo[hit.owner] = (sim.combo[hit.owner] || 0) + 1; sim.events.push({ s: sim.steps, k: 'hit', x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, u: hit.owner, c: sim.combo[hit.owner] }); }
+        vic.owner = hit.owner;
+      }
+    }
+  }
+  let moving = false;
+  for (const b of balls) {
+    if (b.out) continue;
+    b.vx *= POOL.DAMP; b.vy *= POOL.DAMP;
+    if (b.vx * b.vx + b.vy * b.vy < 9) { b.vx = 0; b.vy = 0; } else moving = true;
+  }
+  sim.steps++; sim.t = sim.steps * dt;
+  if (!moving || sim.t >= POOL.MAXT) {
+    sim.done = true;
+    for (const [u, c] of Object.entries(sim.combo)) { const bonus = c >= 5 ? 5 : c >= 3 ? 2 : 0; if (bonus) { add(u, bonus); sim.events.push({ s: sim.steps, k: 'combo', u, c, b: bonus }); } }
+  }
+}
+function poolRun(start, shots) { const sim = poolSimInit(start, shots); while (!sim.done) poolStep(sim); return sim; }
+function poolData(catId) { return (S.pool && S.pool[catId]) || {}; }
+function poolTotals(catId) {
+  const t = {}; for (const r of Object.values(poolData(catId).res || {})) for (const [u, n] of Object.entries((r && r.pts) || {})) t[u] = (t[u] || 0) + n; return t;
+}
+async function preparePoolRound(catId, r) {
+  if (await DB.get(`pool/${catId}/start/${r}`)) return;
+  const prevRes = r > 1 ? await DB.get(`pool/${catId}/res/${r - 1}`) : null;
+  const prevStart = r > 1 ? await DB.get(`pool/${catId}/start/${r - 1}`) : null;
+  const keep = (prevRes && prevRes.pos) || {};
+  const ids = [...new Set([...Object.keys((prevStart && prevStart.pos) || {}), ...onlineUids()])].sort();
+  const R = poolRadius(ids.length + 1);
+  const pos = {}; const taken = [];
+  const free = (x, y) => taken.every(([a, b]) => (a - x) * (a - x) + (b - y) * (b - y) > (2.4 * R) * (2.4 * R));
+  const spawn = () => { for (let k = 0; k < 400; k++) { const x = 80 + Math.random() * (POOL.W - 160), y = 70 + Math.random() * (POOL.H - 140); if (free(x, y)) return [Math.round(x), Math.round(y)]; } return [500, 250]; };
+  for (const u of ids) if (keep[u]) { pos[u] = keep[u]; taken.push(keep[u]); }
+  let gold = prevRes && !prevRes.goldOut && prevRes.gold ? prevRes.gold : null;
+  if (gold) taken.push(gold);
+  for (const u of ids) if (!pos[u]) { pos[u] = spawn(); taken.push(pos[u]); }
+  if (!gold) gold = spawn();
+  await DB.set(`pool/${catId}/start/${r}`, { pos, gold });
+}
+async function simulatePoolRound(catId, r) {
+  if (await DB.get(`pool/${catId}/res/${r}`)) return;
+  const start = await DB.get(`pool/${catId}/start/${r}`); if (!start) return;
+  const shots = (await DB.get(`pool/${catId}/shots/${r}`)) || {};
+  const sim = poolRun(start, shots);
+  const pos = {}; let gold = null;
+  for (const b of sim.balls) { if (b.out) continue; if (b.gold) gold = [Math.round(b.x), Math.round(b.y)]; else pos[b.u] = [Math.round(b.x), Math.round(b.y)]; }
+  await DB.set(`pool/${catId}/res/${r}`, { pts: sim.pts, pos, gold, goldOut: sim.goldOut, out: sim.out, shots });
+}
+async function payPool(catId) {
+  if (await DB.get(`pool/${catId}/paid`)) return;
+  const tot = Object.entries(poolTotals(catId)).sort((a, b) => b[1] - a[1]);
+  const o = {}; const t = DB.now(); const bonus = [50, 30, 20];
+  tot.forEach(([u, n], i) => { const coins = Math.max(0, n) * 3 + (n > 0 && i < 3 ? bonus[i] : 0); if (coins) o[newId() + i] = { u, amt: coins, why: 'Billar: ' + n + ' puntos', t }; });
+  if (Object.keys(o).length) await DB.update('ledger', o);
+  await DB.set(`pool/${catId}/paid`, true);
+}
+// drawing
+const AV_IMG = {};
+function avatarImage(u) {
+  const src = (S.players && S.players[u] && S.players[u].avatar) || '';
+  const c = AV_IMG[u];
+  if (c && c.src0 === src) return c.img;
+  if (!src) { AV_IMG[u] = { src0: src, img: null }; return null; }
+  const img = new Image(); img.src = src; AV_IMG[u] = { src0: src, img }; return img;
+}
+function drawPoolTable(ctx, W, H, balls, R, o = {}) {
+  const k = W / POOL.W;
+  ctx.clearRect(0, 0, W, H);
+  const g = ctx.createRadialGradient(W / 2, H / 2, 10, W / 2, H / 2, W * 0.6); g.addColorStop(0, '#1f8a4c'); g.addColorStop(1, '#0f5a30');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = '#ffffff14'; ctx.lineWidth = 2 * k; ctx.beginPath(); ctx.moveTo(250 * k, 0); ctx.lineTo(250 * k, H); ctx.stroke();
+  for (const [px, py] of POCKETS) { ctx.fillStyle = '#050505'; ctx.beginPath(); ctx.arc(px * k, py * k, R * 1.9 * k, 0, Math.PI * 2); ctx.fill(); }
+  for (const b of balls) {
+    if (b.out) continue;
+    const x = b.x * k, y = b.y * k, r = R * k;
+    ctx.save(); ctx.fillStyle = '#0006'; ctx.beginPath(); ctx.arc(x + 3 * k, y + 4 * k, r, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    if (b.gold) {
+      const gg = ctx.createRadialGradient(x - r * .3, y - r * .3, 1, x, y, r); gg.addColorStop(0, '#fff3b0'); gg.addColorStop(.5, '#f5c518'); gg.addColorStop(1, '#b8860b');
+      ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#6b4a00'; ctx.font = `${Math.round(r * 1.1)}px Bungee, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('P', x, y + r * .08);
+      continue;
+    }
+    const img = avatarImage(b.u);
+    ctx.save(); ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.closePath();
+    ctx.fillStyle = uidColor(b.u); ctx.fill(); ctx.clip();
+    if (img && img.complete && img.naturalWidth) ctx.drawImage(img, x - r, y - r, 2 * r, 2 * r);
+    else { ctx.fillStyle = '#120c1e'; ctx.font = `800 ${Math.round(r * .9)}px Outfit, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(initials(playerName(b.u)), x, y + r * .05); }
+    ctx.restore();
+    const ring = o.me === b.u ? '#ffffff' : (o.ready && o.ready[b.u]) ? '#2ec27e' : uidColor(b.u);
+    ctx.lineWidth = (o.me === b.u ? 4 : 3) * k; ctx.strokeStyle = ring; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+    if (o.names) { ctx.font = `700 ${Math.max(10, Math.round(12 * k * 1.3))}px Outfit, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillStyle = '#fff'; ctx.shadowColor = '#000'; ctx.shadowBlur = 4; ctx.fillText(playerName(b.u), x, y + r + 3 * k); ctx.shadowBlur = 0; }
+  }
+}
+const POP_TXT = e => e.k === 'hit' ? (e.c >= 3 ? `COMBO x${e.c}` : '+1') : e.k === 'pocket' ? '+5 ¡A LA BUCHACA!' : e.k === 'gold' ? '+10 ¡ORO!' : e.k === 'auto' ? '-3 AUTOGOL' : `+${e.b} COMBO`;
+// every .pool-cv canvas on the page draws the current round: static while aiming, animated after the shot
+function poolTick() {
+  const st = S.stage || {}; const cat = curCat();
+  document.querySelectorAll('canvas.pool-cv').forEach(cv => {
+    if (!cat || cat.type !== 'pool') return;
+    const W = cv.width, H = cv.height, ctx = cv.getContext('2d'), k = W / POOL.W;
+    const pd = poolData(cat.id), r = st.idx;
+    const start = pd.start && pd.start[r];
+    if (st.phase === 'poolAim' || st.phase === 'intro') {
+      cv._sim = null; if (!start) { ctx.fillStyle = '#0f5a30'; ctx.fillRect(0, 0, W, H); return; }
+      const sim = poolSimInit(start, null);
+      drawPoolTable(ctx, W, H, sim.balls, sim.R, { ready: (pd.shots && pd.shots[r]) || {}, names: W > 700 && sim.balls.length <= 24, me: cv.dataset.me });
+      return;
+    }
+    if (st.phase !== 'poolShot' || !start) return;
+    const key = cat.id + ':' + r;
+    if (!cv._sim || cv._key !== key) { const used = pd.res && pd.res[r] && pd.res[r].shots; cv._sim = poolSimInit(start, used || (pd.shots && pd.shots[r]) || {}); cv._key = key; cv._t0 = performance.now(); cv._pops = []; cv._ev = 0; }
+    const sim = cv._sim; const target = Math.floor((performance.now() - cv._t0) / 1000 / POOL.DT);
+    while (!sim.done && sim.steps < target) poolStep(sim);
+    while (cv._ev < sim.events.length) { const e = sim.events[cv._ev++]; cv._pops.push({ e, born: performance.now() }); if (cv.dataset.sfx && (e.k === 'pocket' || e.k === 'gold')) SFX.hit(); }
+    drawPoolTable(ctx, W, H, sim.balls, sim.R, { names: W > 700 && sim.balls.length <= 24, me: cv.dataset.me });
+    const now = performance.now();
+    cv._pops = cv._pops.filter(pp => now - pp.born < 1600);
+    for (const pp of cv._pops) {
+      const a = 1 - (now - pp.born) / 1600; const e = pp.e; if (e.x === undefined) continue;
+      ctx.save(); ctx.globalAlpha = a; ctx.font = `${Math.round((e.k === 'hit' && e.c < 3 ? 22 : 30) * k * 1.4)}px Bungee, sans-serif`; ctx.textAlign = 'center';
+      ctx.fillStyle = e.k === 'auto' ? '#ff5a36' : e.k === 'gold' ? '#ffdf6b' : '#fff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 4;
+      const ty = e.y * k - 30 * k - (1 - a) * 40 * k; const txt = POP_TXT(e) + (e.k !== 'auto' ? ' ' + playerName(e.u) : '');
+      ctx.strokeText(txt, e.x * k, ty); ctx.fillText(txt, e.x * k, ty); ctx.restore();
+    }
+    if (sim.done && now - cv._t0 > (sim.t * 1000 + 600)) {
+      const rows = Object.entries(sim.pts).sort((a, b) => b[1] - a[1]).slice(0, 6);
+      if (rows.length) {
+        ctx.save(); ctx.fillStyle = '#000b'; const bw = 330 * k * 1.3, bh = (50 + rows.length * 34) * k * 1.3; ctx.fillRect(W - bw - 14 * k, 14 * k, bw, bh);
+        ctx.fillStyle = '#f5c518'; ctx.font = `${Math.round(22 * k * 1.3)}px Bungee, sans-serif`; ctx.textAlign = 'left'; ctx.fillText('Esta ronda', W - bw, 46 * k * 1.3);
+        ctx.font = `700 ${Math.round(18 * k * 1.3)}px Outfit, sans-serif`;
+        rows.forEach(([u, n], i) => { ctx.fillStyle = '#fff'; ctx.fillText(playerName(u), W - bw, (80 + i * 34) * k * 1.3); ctx.fillStyle = n < 0 ? '#ff5a36' : '#f5c518'; ctx.textAlign = 'right'; ctx.fillText((n > 0 ? '+' : '') + n, W - 30 * k, (80 + i * 34) * k * 1.3); ctx.textAlign = 'left'; });
+        ctx.restore();
+      }
+    }
+  });
+  requestAnimationFrame(poolTick);
+}
+
 /* ---------- host actions ---------- */
 async function goTo(step) {
   const st = { cat: step.cat || null, phase: step.phase, idx: step.idx || 0, t: DB.now(), endsAt: null };
@@ -438,6 +638,9 @@ async function goTo(step) {
   if (st.phase === 'drawing' || st.phase === 'collab') st.endsAt = DB.now() + ((cat && cat.seconds) || 90) * 1000;
   if (st.phase === 'auctionBid') st.endsAt = DB.now() + ((cat && cat.seconds) || 20) * 1000;
   if (cat && st.phase === 'auctionReveal') await resolveAuction(cat.id, st.idx);
+  if (cat && st.phase === 'poolAim') { await preparePoolRound(cat.id, st.idx); st.endsAt = DB.now() + ((cat && cat.seconds) || 15) * 1000; }
+  if (cat && st.phase === 'poolShot') await simulatePoolRound(cat.id, st.idx);
+  if (cat && st.phase === 'poolScores') await payPool(cat.id);
   if (cat && cat.type !== 'guess' && (st.phase === 'closed' || (st.phase === 'reveal' && !S.results[cat.id]))) await computeResults(cat.id);
   if (cat && st.phase === 'guessScores') await computeGuessResults(cat.id);
   await DB.set('stage', st);
@@ -645,6 +848,8 @@ function stageContent() {
         <div class="crowd" data-bind="crowd"></div></div>`;
     case 'intro': {
       if (cat.type === 'memoriam') return `<div class="sc sc-memoriam"><div class="candle"></div><div class="mem-title">${esc(cat.title || 'In Memoriam')}</div>${cat.subtitle ? `<div class="mem-sub">${esc(cat.subtitle)}</div>` : ''}</div>`;
+      if (cat.type === 'pool') return `<div class="sc sc-intro"><div class="kicker">Billar de avatares</div><h1 class="cat-title">${esc(cat.title)}</h1>${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}
+        <div class="rules"><div>Apuntá desde tu teléfono estirando tu bola como resortera. Todos tiran a la vez</div><div>+1 por bola golpeada, combos de cadena, +5 por meter a alguien, +10 la bola de oro</div><div>Meterte solo resta 3. Los puntos se pagan en Pollo Monedas</div></div></div>`;
       if (cat.type === 'auction') return `<div class="sc sc-intro"><div class="kicker">Subasta de Pollo Monedas</div><h1 class="cat-title">${esc(cat.title)}</h1>${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}
         <div class="rules"><div>Oferta secreta desde tu teléfono</div><div>Gana la oferta más alta. Si empatan, gana quien ofertó primero</div><div>Las monedas que no gastes no valen nada al final</div></div></div>`;
       const live = ['draw', 'guess', 'collab'].includes(cat.type) ? `<div class="badge">${esc(TYPE_LABEL[cat.type])}</div>` : '';
@@ -652,6 +857,17 @@ function stageContent() {
         ${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}${cat.proposer ? `<div class="byline">Propuesta por <b>${esc(cat.proposer)}</b></div>` : ''}${live}</div>`;
     }
     case 'auctionBid': case 'auctionReveal': return auctionHTML(cat, st);
+    case 'poolAim': case 'poolShot':
+      return `<div class="sc" style="justify-content:flex-start;padding-top:26px"><div class="row" style="width:1360px;justify-content:space-between">
+        <div style="text-align:left"><div class="kicker">${esc(cat.title)}</div><div class="sc-title-sm" style="font-size:44px">Ronda ${st.idx} de ${cat.rounds || 3}${st.phase === 'poolAim' ? ': a apuntar' : ''}</div></div>
+        ${st.phase === 'poolAim' ? '<div style="text-align:right"><div class="timer-big" data-bind="timer" style="font-size:70px;margin:0"></div><div class="vote-meter" style="margin:0;font-size:24px"><b data-bind="aimCount">0</b> listos</div></div>' : ''}</div>
+        <canvas class="pool-cv" data-sfx="1" width="1360" height="680" style="margin-top:14px"></canvas></div>`;
+    case 'poolScores': {
+      const tot = Object.entries(poolTotals(cat.id)).sort((a, b) => b[1] - a[1]).slice(0, 10);
+      return `<div class="sc"><div class="kicker">${esc(cat.title)}</div><div class="sc-title-sm" style="font-size:72px">Resultados del billar</div>
+        <div class="board"><div class="lb" style="width:760px">${tot.map(([u, n], i) => `<div class="lbr"><span class="rk">${i + 1}</span>${avatarHTML(u, 48)}<span>${esc(playerName(u))}</span><span class="sc2">${n} pts</span></div>`).join('') || '<div class="lbs">Nadie tiró</div>'}
+        <div class="lbs" style="margin-top:12px">Cada punto vale 3 Pollo Monedas. Bonus de 50, 30 y 20 para el podio.</div></div></div></div>`;
+    }
     case 'slide':
       return `<div class="sc sc-intro">${cat.img ? `<img ${srcAttr(cat.img)} style="max-width:900px;max-height:430px;border-radius:20px;margin-bottom:30px;box-shadow:0 20px 60px #000c" alt="">` : ''}
         <h1 class="cat-title" style="font-size:${cat.img ? 70 : 96}px">${esc(cat.title)}</h1>${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}</div>`;
@@ -815,7 +1031,7 @@ function stageKey() {
   return JSON.stringify([p, st.cat, st.idx, st.t, V.cats, V.results, V.config,
     ['gallery', 'guessing', 'guessReveal', 'guessScores', 'voting', 'reveal', 'closed'].includes(p) ? V.drawings : 0,
     p === 'hall' ? V.hall : 0, p === 'oracle' || p === 'guessScores' || p === 'guessReveal' ? [V.votes, V.guesses, V.players] : 0,
-    p === 'reveal' ? V.votes : 0, p === 'auctionReveal' ? V.auction : 0, p === 'oracle' ? V.ledger : 0]);
+    p === 'reveal' ? V.votes : 0, p === 'auctionReveal' ? V.auction : 0, p === 'oracle' ? V.ledger : 0, p === 'poolScores' ? V.pool : 0]);
 }
 function setBind(root, k, html) {
   root.querySelectorAll(`[data-bind="${k}"]`).forEach(el => { if (el._h !== html) { el._h = html; el.innerHTML = html; } });
@@ -849,6 +1065,7 @@ function patchStage(root) {
     setBind(root, 'bidCount', String(who.length));
     setBind(root, 'bidders', who.map(u => avatarHTML(u, 44)).join(''));
   }
+  if (cat && st.phase === 'poolAim') setBind(root, 'aimCount', String(Object.keys((poolData(cat.id).shots || {})[st.idx] || {}).length));
   const an = S.announce;
   setBind(root, 'announce', an && an.t && DB.now() - an.t < 7000 ? `<div class="announce">${esc(an.txt)}</div>` : '');
   if (cat && st.phase === 'memoriam') setBind(root, 'respects', String((S.respects && S.respects[cat.id] && S.respects[cat.id][st.idx]) || 0));
@@ -931,7 +1148,9 @@ const StageView = {
       case 'intro': if (cat && cat.type === 'memoriam') SFX.sad(); else SFX.whoosh(); break;
       case 'drawing': case 'collab': case 'voting': SFX.go(); break;
       case 'end': SFX.fanfare(); this.burst(); break;
-      case 'auctionBid': SFX.go(); break;
+      case 'auctionBid': case 'poolAim': SFX.go(); break;
+      case 'poolShot': SFX.hit(); break;
+      case 'poolScores': SFX.fanfare(); this.burst(); break;
       case 'auctionReveal': {
         const it = cat && nomineesOf(cat)[st.idx]; const res = it && S.auction && S.auction[cat.id] && S.auction[cat.id][it.id];
         const n = res ? Math.min(8, (res.bids || []).length) : 0;
@@ -1076,7 +1295,7 @@ const PlayerView = {
   liveKey() {
     const st = S.stage || {}; const p = st.phase;
     if (p === 'drawing' || p === 'collab') return JSON.stringify([p, st.cat]);
-    if (p === 'auctionBid') return JSON.stringify([p, st.cat, st.idx]);
+    if (p === 'auctionBid' || p === 'poolAim' || p === 'poolShot') return JSON.stringify([p, st.cat, st.idx]);
     return JSON.stringify([p, st.cat, st.idx, st.t, V.cats, V.results,
       ['gallery', 'guessing', 'guessReveal', 'guessScores', 'voting', 'reveal'].includes(p) ? V.drawings : 0,
       p === 'hall' ? V.hall : 0, p === 'oracle' ? [V.votes, V.guesses] : 0]);
@@ -1100,12 +1319,18 @@ const PlayerView = {
     if (cat && p === 'guessing') return buildGuessing(el, cat);
     if (cat && p === 'collab') return buildCollab(el, cat, this);
     if (cat && p === 'auctionBid') return buildBid(el, cat, st.idx);
+    if (cat && p === 'poolAim') return buildPoolAim(el, cat, st.idx);
+    if (cat && p === 'poolShot') {
+      el.innerHTML = `<div class="p-title">Ronda ${st.idx}</div><div class="p-sub">Los tiros salieron. Mirá la pantalla o seguilo aquí.</div>
+        <canvas class="pool-cv pool-phone" width="1000" height="500" data-me="${esc(DB.uid)}"></canvas><div data-bind="poolme"></div>`;
+      return;
+    }
     const hints = {
       lobby: 'Ya estás dentro. Esperá a que arranque la ceremonia.',
       intro: 'Nueva categoría', nominee: 'Conociendo a los nominados', summary: 'Ya casi se vota...',
       closed: 'Votación cerrada. <b>Mirá la pantalla.</b>', reveal: 'Revelando resultados', gallery: 'La galería',
       guessReveal: '¿Le atinaste?', guessScores: 'Resultados de la ronda', collabDone: 'Obra terminada',
-      memoriam: 'Un momento de silencio', auctionReveal: 'Abriendo las ofertas', intro: 'Nueva categoría', slide: '', oracle: 'Premios especiales', hall: 'Salón de la Fama', end: 'Fin de la ceremonia'
+      memoriam: 'Un momento de silencio', poolScores: 'Resultados del billar', auctionReveal: 'Abriendo las ofertas', intro: 'Nueva categoría', slide: '', oracle: 'Premios especiales', hall: 'Salón de la Fama', end: 'Fin de la ceremonia'
     };
     el.innerHTML = `<div class="hint">${hints[p] || ''}</div><div id="pmirror"></div><div id="pextra"></div>`;
     this.mirror = makeMirror($('#pmirror'));
@@ -1136,6 +1361,8 @@ const PlayerView = {
     }
     if (st.phase === 'guessing') patchGuessing(el, cat);
     if (st.phase === 'auctionBid') patchBid(el, cat, st.idx);
+    if (st.phase === 'poolAim') { const mine = ((poolData(cat.id).shots || {})[st.idx] || {})[DB.uid]; setBind(el, 'aimstatus', mine ? '<div class="status-ok">Tiro guardado. Podés volver a apuntar mientras corra el tiempo.</div>' : ''); }
+    if (st.phase === 'poolShot') { const res = (poolData(cat.id).res || {})[st.idx]; const n = res && res.pts ? (res.pts[DB.uid] || 0) : null; const tot = poolTotals(cat.id)[DB.uid] || 0; setBind(el, 'poolme', n === null ? '' : `<div class="status-ok">Esta ronda: ${n > 0 ? '+' : ''}${n}. Total: ${tot} puntos.</div>`); }
     if (st.phase === 'auctionReveal') {
       const it = nomineesOf(cat)[st.idx]; const res = it && S.auction && S.auction[cat.id] && S.auction[cat.id][it.id];
       setBind(el, 'aucme', res && res.winner === DB.uid ? `<div class="status-ok">Ganaste "${esc(it.name)}" por ${res.amt} monedas. ${esc(res.note || '')}</div>` : '');
@@ -1143,6 +1370,52 @@ const PlayerView = {
   }
 };
 
+function buildPoolAim(el, cat, r) {
+  el.innerHTML = `<div class="p-title">Ronda ${r}: apuntá</div><div class="p-sub">Tocá y arrastrá hacia atrás, como una resortera. Más lejos, más fuerza. Tu bola tiene borde blanco.</div>
+    <div class="timer-pill" data-bind="timer"></div><canvas class="pool-aim" width="1000" height="500"></canvas>
+    <div class="row" style="margin-top:8px"><button class="btn small" id="aimClear">Borrar tiro</button></div><div data-bind="aimstatus"></div>`;
+  const cv = $('canvas', el), ctx = cv.getContext('2d');
+  let drag = null, shot = null;
+  const tp = e => { const b = cv.getBoundingClientRect(); return [(e.clientX - b.left) / b.width * POOL.W, (e.clientY - b.top) / b.height * POOL.H]; };
+  const draw = () => {
+    if (!cv.isConnected) return;
+    const pd = poolData(cat.id); const start = pd.start && pd.start[r];
+    if (start) {
+      const sim = poolSimInit(start, null);
+      drawPoolTable(ctx, 1000, 500, sim.balls, sim.R, { me: DB.uid, names: true });
+      const mineSaved = ((pd.shots || {})[r] || {})[DB.uid];
+      const me = sim.balls.find(b => b.u === DB.uid);
+      const v = drag ? drag.v : (shot || mineSaved);
+      if (me && v) {
+        const L = Math.sqrt(v.vx * v.vx + v.vy * v.vy) / POOL.VMAX * 420;
+        const sp = Math.sqrt(v.vx * v.vx + v.vy * v.vy) || 1;
+        ctx.save(); ctx.setLineDash([10, 10]); ctx.lineWidth = 5; ctx.strokeStyle = '#ffffffcc';
+        ctx.beginPath(); ctx.moveTo(me.x, me.y); ctx.lineTo(me.x + v.vx / sp * L, me.y + v.vy / sp * L); ctx.stroke(); ctx.restore();
+        if (drag) { ctx.save(); ctx.lineWidth = 4; ctx.strokeStyle = '#ff5a36'; ctx.beginPath(); ctx.moveTo(me.x, me.y); ctx.lineTo(drag.x, drag.y); ctx.stroke(); ctx.restore(); }
+      }
+      if (!me) { ctx.fillStyle = '#000a'; ctx.fillRect(0, 200, 1000, 100); ctx.fillStyle = '#fff'; ctx.font = '700 34px Outfit'; ctx.textAlign = 'center'; ctx.fillText('Entrás en la próxima ronda', 500, 262); }
+    }
+    requestAnimationFrame(draw);
+  };
+  requestAnimationFrame(draw);
+  const myBall = () => { const pd = poolData(cat.id); const start = pd.start && pd.start[r]; return start && start.pos && start.pos[DB.uid]; };
+  cv.style.touchAction = 'none';
+  cv.addEventListener('pointerdown', e => { if (!myBall()) return; cv.setPointerCapture(e.pointerId); const [x, y] = tp(e); drag = { x, y, v: null }; });
+  cv.addEventListener('pointermove', e => {
+    if (!drag) return; const [x, y] = tp(e); const b = myBall(); if (!b) return;
+    const dx = b[0] - x, dy = b[1] - y; const d = Math.sqrt(dx * dx + dy * dy) || 1; const pw = Math.min(1, d / 300);
+    drag = { x, y, v: { vx: Math.round(dx / d * pw * POOL.VMAX), vy: Math.round(dy / d * pw * POOL.VMAX) } };
+  });
+  const end = async () => {
+    if (!drag) return; const v = drag.v; drag = null;
+    const st = S.stage || {};
+    if (st.endsAt && DB.now() > st.endsAt + 1500) { toast('Ya se acabó el tiempo'); return; }
+    if (!v || (Math.abs(v.vx) + Math.abs(v.vy) < 40)) return;
+    shot = v; await DB.set(`pool/${cat.id}/shots/${r}/${DB.uid}`, v);
+  };
+  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+  $('#aimClear', el).onclick = async () => { shot = null; await DB.remove(`pool/${cat.id}/shots/${r}/${DB.uid}`); };
+}
 function buildBid(el, cat, idx) {
   const it = nomineesOf(cat)[idx]; if (!it) { el.innerHTML = ''; return; }
   el.innerHTML = `<div class="p-title">${esc(it.name)}</div><div class="badge" style="font-size:14px;margin:4px 0 8px">${esc(EFFECTS[it.effect || 'custom'])}</div>
@@ -1433,7 +1706,7 @@ const HostView = {
   },
   renderQuick() {
     const st = S.stage || {}; const q = $('#hquick'); if (!q) return;
-    const timed = st.phase === 'drawing' || st.phase === 'collab' || st.phase === 'auctionBid';
+    const timed = st.phase === 'drawing' || st.phase === 'collab' || st.phase === 'auctionBid' || st.phase === 'poolAim';
     q.innerHTML = (timed ? '<button class="btn small" data-q="plus">+30 s</button><button class="btn small" data-q="stop">Terminar tiempo</button>' : '')
       + (st.cat && st.phase === 'voting' ? '<button class="btn small" data-q="resetv">Reiniciar votos de esta categoría</button>' : '')
       + (st.cat && st.phase === 'collab' ? '<button class="btn small" data-q="clearc">Limpiar pizarra</button>' : '')
@@ -1472,8 +1745,9 @@ function buildCatsTab(el) {
   $('#addCat').onclick = async () => {
     const type = $('#newType').value; const id = newId();
     const max = Math.max(0, ...catsSorted().map(c => c.order || 0));
-    const base = { type, title: { auction: 'Subasta de Pollo Monedas', classic: 'Nueva categoría', draw: 'Dibujá...', guess: 'Adiviná quién dibujó', collab: 'Pizarra colaborativa', memoriam: 'In Memoriam', slide: 'Categoría patrocinada por' }[type], subtitle: '', proposer: '', order: max + 10 };
+    const base = { type, title: { pool: 'Billar de avatares', auction: 'Subasta de Pollo Monedas', classic: 'Nueva categoría', draw: 'Dibujá...', guess: 'Adiviná quién dibujó', collab: 'Pizarra colaborativa', memoriam: 'In Memoriam', slide: 'Categoría patrocinada por' }[type], subtitle: '', proposer: '', order: max + 10 };
     if (['draw', 'guess', 'collab'].includes(type)) { base.prompt = ''; base.seconds = type === 'collab' ? 120 : 90; }
+    if (type === 'pool') { base.rounds = 3; base.seconds = 15; }
     if (type === 'auction') {
       base.seconds = 20; base.nominees = {};
       [['Voto doble', 'Tu voto cuenta doble en la próxima votación', 'double'], ['Caja misteriosa', 'Nadie sabe qué hay adentro. Ni nosotros.', 'mystery'], ['Escudo', 'Nadie te puede robar el resto de la noche', 'shield']]
@@ -1534,6 +1808,7 @@ function buildCatEditor() {
     ${cat.type !== 'slide' ? '<label class="field"><span>Propuesta por</span><input type="text" data-f="proposer" placeholder="Quién se inventó esto"></label>' : ''}
     ${live ? `<label class="field"><span>${cat.type === 'collab' ? 'Tema de la pizarra' : 'Qué hay que dibujar'}</span><input type="text" data-f="prompt"></label>
       <label class="field" style="max-width:200px"><span>Segundos</span><input type="number" min="15" max="900" data-f="seconds"></label>` : ''}
+    ${cat.type === 'pool' ? '<div class="row"><label class="field" style="max-width:200px"><span>Rondas</span><input type="number" min="1" max="10" data-f="rounds"></label><label class="field" style="max-width:220px"><span>Segundos para apuntar</span><input type="number" min="5" max="120" data-f="seconds"></label></div>' : ''}
     ${cat.type === 'auction' ? '<label class="field" style="max-width:220px"><span>Segundos para ofertar</span><input type="number" min="5" max="300" data-f="seconds"></label>' : ''}
     ${cat.type === 'slide' ? '<div class="section-label">Imagen (opcional)</div><div id="slideImg"></div>' : ''}
     ${hasNoms ? `<div class="row" style="margin-top:16px"><div class="section-label grow" style="margin:0">${cat.type === 'memoriam' ? 'En memoria de' : cat.type === 'auction' ? 'Artículos a subastar' : 'Nominados'}</div>
@@ -1541,7 +1816,7 @@ function buildCatEditor() {
       <p class="muted" style="font-size:13px;margin:6px 0 10px">Imagen: clic para subir, arrastrá un archivo, o seleccioná el cuadro y pegá (Ctrl+V) una imagen o un link.</p><div id="noms"></div>` : ''}`;
   $$('[data-f]', el).forEach(inp => {
     const f = inp.dataset.f; inp.value = cat[f] ?? '';
-    const save = debounce(() => DB.update('cats/' + cat.id, { [f]: inp.type === 'number' ? Math.max(cat.type === 'auction' ? 5 : 15, +inp.value || (cat.type === 'auction' ? 20 : 90)) : inp.value }), 350);
+    const save = debounce(() => DB.update('cats/' + cat.id, { [f]: inp.type !== 'number' ? inp.value : f === 'rounds' ? Math.min(10, Math.max(1, +inp.value || 3)) : Math.max(['auction', 'pool'].includes(cat.type) ? 5 : 15, +inp.value || (cat.type === 'auction' ? 20 : cat.type === 'pool' ? 15 : 90)) }), 350);
     inp.addEventListener('input', () => { save(); if (f === 'title') setTimeout(renderCatList, 500); });
   });
   $('#delCat').onclick = async () => { if (!confirm(`¿Eliminar "${cat.title}"?`)) return; await DB.remove('cats/' + cat.id); await sleep(60); HostView.edSel = (catsSorted()[0] || {}).id || null; renderCatList(); buildCatEditor(); };
@@ -1662,7 +1937,7 @@ async function seedShow() {
   const o = {};
   (window.POLLO_SEED_SHOW || []).forEach((c, i) => {
     const id = newId() + i; const cat = { type: c.type, title: c.title, subtitle: c.subtitle || '', proposer: c.proposer || '', order: (i + 1) * 10 };
-    if (c.prompt) cat.prompt = c.prompt; if (c.seconds) cat.seconds = c.seconds;
+    if (c.prompt) cat.prompt = c.prompt; if (c.seconds) cat.seconds = c.seconds; if (c.rounds) cat.rounds = c.rounds;
     if (c.nominees) { cat.nominees = {}; c.nominees.forEach(([name, comment, effect], k) => { cat.nominees['n' + k + newId()] = { name, comment, img: '', order: (k + 1) * 10, ...(effect ? { effect } : {}) }; }); }
     o[id] = cat;
   });
@@ -1730,7 +2005,7 @@ function buildSettings(el) {
   if ($('#seedH')) $('#seedH').onclick = async () => { await seedHall(); toast('Historial cargado'); };
   $('#resetShow').onclick = async () => {
     if (!confirm('¿Reiniciar el show? Se borran votos, dibujos y resultados.')) return;
-    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, bids: null, auction: null, ledger: null, effects: null, announce: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
+    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, bids: null, auction: null, ledger: null, effects: null, announce: null, pool: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
     toast('Show reiniciado');
   };
   $('#wipe').onclick = async () => {
@@ -1768,6 +2043,8 @@ async function main() {
   sub('auction', 'auction', {});
   sub('bids', 'bids', {});
   sub('announce', 'announce', null, { after: () => setTimeout(scheduleRender, 7100) });
+  sub('pool', 'pool', {});
+  requestAnimationFrame(poolTick);
   setInterval(() => { updateTimers(); }, 250);
   setInterval(() => { if (S.players[DB.uid] && VIEW === 'play') DB.update('players/' + DB.uid, { seen: DB.now() }); scheduleRender(); }, 20000);
 }

@@ -61,6 +61,7 @@ window.POLLO_SEED_SHOW = [
     ['Voto doble', 'Tu voto cuenta doble en la próxima votación', 'double'],
     ['Mecenas', 'Tu nombre queda para siempre en el Salón de la Fama', 'patron']
   ] },
+  { type: 'pool', title: 'Billar de avatares', subtitle: 'Tu cara es la bola', rounds: 3, seconds: 15 },
   { type: 'memoriam', title: 'In Memoriam', subtitle: 'Cosas que nos dejaron este año', nominees: [
     ['El microondas de la oficina', 'Calentó mil almuerzos. Nunca limpiado.'],
     ['Ese build que pasó certificación a la primera', 'Nadie lo vio, pero dicen que existió.']
