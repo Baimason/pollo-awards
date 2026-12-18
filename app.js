@@ -32,10 +32,10 @@ function avatarHTML(uid, size = 48, extraClass = '') {
     ? `<img class="av ${extraClass}" title="${title}" style="width:${size}px;height:${size}px" src="${p.avatar}" alt="">`
     : `<span class="av av-txt ${extraClass}" title="${title}" style="width:${size}px;height:${size}px;background:${uidColor(uid)};font-size:${Math.round(size * 0.4)}px">${esc(initials(p && p.name))}</span>`;
   const ef = (S.effects && S.effects[uid]) || {};
-  const hats = hatsOf(uid);
-  if (!hats.length && !ef.rubber) return base;
+  const hats = hatsOf(uid), flip = isFlipped(uid);
+  if (!hats.length && !ef.rubber && !flip) return base;
   const hp = Math.round(size * 0.62);
-  return `<span class="avw">${base}${ef.rubber ? `<img class="rubber" src="${rubberChickenURL()}" style="width:${hp}px" alt="">` : ''}${hats.slice(0, size >= 80 ? 30 : size >= 44 ? 10 : 5).map((h, i) => hatHTML(h, hp, i)).join('')}</span>`;
+  return `<span class="avw${flip ? ' flipped' : ''}">${base}${ef.rubber ? `<img class="rubber" src="${rubberChickenURL()}" style="width:${hp}px" alt="">` : ''}${hats.slice(0, size >= 80 ? 30 : size >= 44 ? 10 : 5).map((h, i) => hatHTML(h, hp, i)).join('')}</span>`;
 }
 async function fileToDataURL(file, max = 640, q = 0.78, png = false) {
   const url = URL.createObjectURL(file);
@@ -275,7 +275,10 @@ function catsSorted() { return Object.entries(S.cats || {}).map(([id, c]) => ({ 
 function getCat(id) { return id && S.cats && S.cats[id] ? { ...S.cats[id], id } : null; }
 function curCat() { return getCat(S.stage && S.stage.cat); }
 function nomineesOf(cat) { return Object.entries((cat && cat.nominees) || {}).map(([id, n]) => ({ ...n, id })).sort((a, b) => (a.order || 0) - (b.order || 0)); }
-function playerName(uid) { return (S.players && S.players[uid] && S.players[uid].name) || 'Alguien'; }
+function realName(uid) { return (S.players && S.players[uid] && S.players[uid].name) || 'Alguien'; }
+// a sabotage nickname replaces the name everywhere while it lasts
+function playerName(uid) { const n = S.effects && S.effects[uid] && S.effects[uid].nick; return n && n.until > DB.now() && n.txt ? n.txt : realName(uid); }
+function isFlipped(uid) { const f = S.effects && S.effects[uid] && S.effects[uid].flip; return !!(f && f.until > DB.now()); }
 function drawingsList(dr) {
   return Object.entries(dr || {}).map(([uid, d]) => ({ id: uid, uid, img: d.img, t: d.t || 0, name: playerName(uid) }))
     .sort((a, b) => a.t - b.t).map((d, i) => ({ ...d, n: i + 1 }));
@@ -556,20 +559,28 @@ async function doSteal(target) {
    how many of each item are already in play and how rich the room is. Slot items live in a 2 slot inventory. */
 const INV_SLOTS = 2;
 const SHOP = {
-  shield: { name: 'Escudo', desc: 'Bloquea 3 robos. Cuando bloquea, el ladrón pierde lo que pagó.', base: 50, per: 0.3, slot: true, ch: 3 },
+  shield: { name: 'Escudo', desc: 'Bloquea 3 robos o sabotajes. Cuando bloquea, el atacante pierde lo que pagó.', base: 50, per: 0.3, slot: true, ch: 3 },
   steal_s: { name: 'Carterista', desc: 'Roba 15 monedas a quien elijas.', base: 20, per: 0.45, slot: true, amt: 15 },
   steal_m: { name: 'Asalto', desc: 'Roba 40 monedas a quien elijas.', base: 45, per: 0.3, slot: true, amt: 40 },
   steal_p: { name: 'Atraco', desc: 'Roba el 25% de las monedas de quien elijas. Nadie sabe cuánto se llevó.', base: 70, per: 0.18, slot: true, pct: 25 },
   double: { name: 'Voto doble', desc: 'Tu voto vale doble en la votación abierta o en la siguiente.', base: 35, per: 0.25, slot: true },
   hat: { name: 'Sombrero', desc: 'Se apila encima de tu torre de sombreros. Se puede comprar varias veces.', base: 15, per: 1, keep: true },
-  emoji: { name: 'Emoji exclusivo', desc: 'Un emoji de reacción que nadie más puede usar.', base: 40, per: 0.12 }
+  emoji: { name: 'Emoji exclusivo', desc: 'Un emoji de reacción que nadie más puede usar.', base: 40, per: 0.12 },
+  sab_hat: { name: 'Sombrero ridículo', desc: 'Le ponés a alguien un sombrero ridículo encima de su torre. No se lo puede quitar.', base: 15, per: 0.6, sab: true },
+  sab_flip: { name: 'De cabeza', desc: 'Le volteás el avatar a alguien durante 8 minutos.', base: 20, per: 0.4, sab: true },
+  sab_nick: { name: 'Apodo', desc: 'Le cambiás el nombre a alguien durante 8 minutos. Sale así en todas partes.', base: 25, per: 0.3, sab: true }
 };
-const SHOP_ICON = { shield: 'ESC', steal_s: 'R15', steal_m: 'R40', steal_p: '25%', double: 'x2', hat: 'SOM', emoji: 'EMO' };
+const SILLY_HATS = ['🪣', '🍉', '🐔', '🍝', '🧻', '🥫', '🪴', '🦆'];
+const SAB_MS = 8 * 60 * 1000;
+const SHOP_ICON = { shield: 'ESC', steal_s: 'R15', steal_m: 'R40', steal_p: '25%', double: 'x2', hat: 'SOM', emoji: 'EMO', sab_hat: 'RID', sab_flip: 'INV', sab_nick: 'APO' };
 const isSteal = k => k === 'steal_s' || k === 'steal_m' || k === 'steal_p';
 function invOf(uid) { const inv = (S.effects && S.effects[uid] && S.effects[uid].inv) || {}; return Object.entries(inv).filter(([, v]) => v && v.k).map(([id, v]) => ({ id, ...v })).sort((a, b) => (a.t || 0) - (b.t || 0)); }
 function inPlay(k) {
   if (k === 'hat') return Object.keys(S.players || {}).reduce((n, u) => n + hatsOf(u).length, 0);
   if (k === 'emoji') return takenEmojis().length;
+  if (k === 'sab_flip') return Object.keys(S.players || {}).filter(isFlipped).length;
+  if (k === 'sab_nick') return Object.keys(S.players || {}).filter(u => playerName(u) !== realName(u)).length;
+  if (k === 'sab_hat') return Object.values(S.itemlog || {}).filter(l => l && l.k === 'sab_hat' && l.a === 'use').length;
   return Object.keys(S.effects || {}).reduce((n, u) => n + invOf(u).filter(i => i.k === k).length, 0);
 }
 function roomSize() { return Math.max(1, Object.keys(S.players || {}).length); }
@@ -606,6 +617,8 @@ async function buyItem(k, choice) {
   if (it.slot && invOf(me).length >= INV_SLOTS) return toast('Tu inventario está lleno. Usá o tirá algo primero.', 3500);
   if (k === 'emoji' && (!choice || takenEmojis().includes(choice))) return toast('Ese emoji ya tiene dueño. Elegí otro.');
   if (k === 'hat' && !choice) return toast('Elegí un sombrero');
+  if (it.sab && (!choice || !choice.to)) return toast('Elegí a quién');
+  if (k === 'sab_nick' && !(choice.txt || '').trim()) return toast('Escribí el apodo');
   const price = shopPrice(k);
   if (coinsOf(me) < price) return toast(`No te alcanza: cuesta ${price} y tenés ${coinsOf(me)}.`, 3500);
   const r = await DB.txn(`shop/items/${k}/stock`, n => (n || 0) > 0 ? n - 1 : undefined);
@@ -617,10 +630,22 @@ async function buyItem(k, choice) {
   if (k === 'emoji') o[`effects/${me}/emoji`] = choice;
   o['itemlog/' + newId()] = { u: me, k, a: 'buy', p: price, t };
   await DB.update('', o);
+  if (it.sab) { DB.txn(`shop/sold/${k}`, n => (n || 0) + 1); return sabotage(k, choice); }
   DB.txn(`shop/sold/${k}`, n => (n || 0) + 1);
   if (k === 'hat') announce(`${playerName(me)} ya lleva ${hatsOf(me).length + 1} sombreros en la cabeza`);
   else if (k !== 'emoji') announce(`Alguien compró un ${it.name}`);
   toast(`Compraste ${it.name} por ${price}`, 2500);
+}
+async function sabotage(k, c) {
+  const me = DB.uid, to = c.to, it = SHOP[k];
+  const sh = await tryShield(to);
+  if (sh) { await logItem({ u: me, k, a: 'block', to }); return announce(`${playerName(me)} intentó un ${it.name} contra ${playerName(to)}, pero rebotó en su escudo${sh.left == null ? '' : sh.left ? ` (le quedan ${sh.left})` : ' (se rompió)'}`); }
+  const victim = playerName(to), t = DB.now(), o = { ['itemlog/' + newId()]: { u: me, k, a: 'use', to, t } };
+  if (k === 'sab_hat') o[`effects/${to}/hats/${newId()}`] = { h: c.h || SILLY_HATS[Math.floor(Math.random() * SILLY_HATS.length)], t, by: me };
+  if (k === 'sab_flip') o[`effects/${to}/flip`] = { until: t + SAB_MS, by: me };
+  if (k === 'sab_nick') { const txt = c.txt.trim().slice(0, 22); o[`effects/${to}/nick`] = { txt, until: t + SAB_MS, by: me }; o['itemlog/' + newId() + 'n'] = { u: me, k, a: 'nick', to, txt, t }; }
+  await DB.update('', o);
+  announce(k === 'sab_hat' ? `${playerName(me)} le puso un sombrero ridículo a ${victim}` : k === 'sab_flip' ? `${playerName(me)} puso de cabeza a ${victim}` : `Desde ahora ${victim} se llama "${c.txt.trim().slice(0, 22)}"`);
 }
 async function dropItem(slotId) {
   const it = invOf(DB.uid).find(i => i.id === slotId); if (!it) return;
@@ -651,21 +676,112 @@ async function useSteal(slotId, target) {
   await DB.update('', { ['ledger/' + newId() + 'a']: { u: target, amt: -amt, why: 'Le robó ' + playerName(me), t }, ['ledger/' + newId() + 'b']: { u: me, amt, why: 'Le robó a ' + playerName(target), t }, ['itemlog/' + newId()]: { u: me, k: it0.k, a: 'use', to: target, amt, t } });
   announce(it.pct ? `${playerName(me)} le hizo un atraco a ${playerName(target)}. Nadie sabe cuánto se llevó.` : `${playerName(me)} le robó ${amt} monedas a ${playerName(target)}`);
 }
+/* Bets: the stake is charged right away as a ledger row (cancelling deletes that row). At the final reveal
+   the whole pot is split among the people who bet on a winner, in proportion to what each one bet. */
+function betsOf(catId) { return (S.bets && S.bets[catId]) || {}; }
+function betPot(catId) { return Object.values(betsOf(catId)).reduce((n, b) => n + ((b && b.a) || 0), 0); }
+async function placeBet(cat, pick, amt) {
+  const me = DB.uid; amt = Math.floor(+amt || 0);
+  const prev = betsOf(cat.id)[me];
+  const have = coinsOf(me) + (prev ? prev.a : 0);
+  if (amt < 5) return toast('La apuesta mínima es 5');
+  if (amt > have) return toast(`No te alcanza: tenés ${have}`);
+  const lid = newId(), t = DB.now(), c = candidates(cat).find(x => x.id === pick);
+  const o = { [`bets/${cat.id}/${me}`]: { pick, a: amt, lid, t }, ['ledger/' + lid]: { u: me, amt: -amt, why: 'Apuesta: ' + (cat.title || ''), t }, ['itemlog/' + newId()]: { u: me, k: 'bet', a: 'bet', amt, cat: cat.id, pick: c ? c.name : pick, t } };
+  if (prev && prev.lid) o['ledger/' + prev.lid] = null;
+  await DB.update('', o);
+  toast(`Apostaste ${amt} a ${c ? c.name : 'tu elegido'}`);
+}
+async function cancelBet(cat) {
+  const b = betsOf(cat.id)[DB.uid]; if (!b) return;
+  await DB.update('', { [`bets/${cat.id}/${DB.uid}`]: null, ['ledger/' + b.lid]: null });
+}
+async function settleBets(catId) {
+  const bets = (await DB.get('bets/' + catId)) || {}; const res = (await DB.get('results/' + catId)) || {};
+  if (!Object.keys(bets).length || (await DB.get('betres/' + catId))) return null;
+  const pot = Object.values(bets).reduce((n, b) => n + ((b && b.a) || 0), 0);
+  const win = Object.entries(bets).filter(([, b]) => b && (res.winners || []).includes(b.pick));
+  const wsum = win.reduce((n, [, b]) => n + b.a, 0), pay = {}, t = DB.now(), o = {};
+  win.forEach(([u, b]) => { pay[u] = Math.floor(pot * b.a / wsum); o['ledger/' + newId() + 'w'] = { u, amt: pay[u], why: 'Ganó la apuesta', t }; });
+  o['betres/' + catId] = { pot, pay, t };
+  await DB.update('', o);
+  const cat = getCat(catId);
+  const top = Object.entries(pay).sort((a, b) => b[1] - a[1]);
+  await announce(top.length ? `Pozo de ${pot}: ${top.slice(0, 3).map(([u, n]) => `${playerName(u)} +${n}`).join(', ')}${top.length > 3 ? ` y ${top.length - 3} más` : ''}` : `Nadie le atinó. La casa se queda el pozo de ${pot}${cat ? '' : ''}`);
+  return { pot, pay };
+}
+
+/* Duels: rock paper scissors for an equal stake. The challenge waits for an answer, both pick in secret,
+   and whoever completes the pair resolves it inside a transaction so it can only be paid once. */
+const RPS = { r: 'Piedra', p: 'Papel', s: 'Tijera' };
+const RPS_BEATS = { r: 's', p: 'r', s: 'p' };
+function myDuel() { return Object.entries(S.duels || {}).map(([id, d]) => ({ id, ...d })).find(d => d && (d.a === DB.uid || d.b === DB.uid) && ['open', 'fight'].includes(d.st) && DB.now() - (d.t || 0) < 5 * 60 * 1000); }
+async function challenge(to, amt) {
+  amt = Math.floor(+amt || 0);
+  if (!to) return toast('Elegí a quién retar');
+  if (amt < 10) return toast('El duelo mínimo es de 10');
+  if (amt > coinsOf(DB.uid)) return toast('No te alcanza para ese duelo');
+  if (myDuel()) return toast('Ya tenés un duelo en curso');
+  if (Object.values(S.duels || {}).some(d => d && (d.a === to || d.b === to) && ['open', 'fight'].includes(d.st) && DB.now() - (d.t || 0) < 5 * 60 * 1000)) return toast(`${playerName(to)} ya está en otro duelo`);
+  await DB.set('duels/' + newId(), { a: DB.uid, b: to, amt, st: 'open', t: DB.now() });
+  announce(`${playerName(DB.uid)} retó a ${playerName(to)} a un duelo por ${amt} monedas`);
+}
+async function answerDuel(id, yes) {
+  const d = S.duels[id]; if (!d || d.st !== 'open') return;
+  if (yes && coinsOf(DB.uid) < d.amt) return toast('No te alcanza para aceptar');
+  await DB.update('duels/' + id, yes ? { st: 'fight', ft: DB.now(), round: 1 } : { st: 'no' });
+  if (!yes) announce(`${playerName(DB.uid)} le sacó el cuerpo al duelo de ${playerName(d.a)}`);
+}
+async function pickDuel(id, m) {
+  const d = S.duels[id]; if (!d || d.st !== 'fight') return;
+  const side = d.a === DB.uid ? 'pa' : 'pb';
+  await DB.update('duels/' + id, { [side]: m });
+  await resolveDuel(id);
+}
+async function resolveDuel(id, claim) {
+  let out = null;
+  const r = await DB.txn('duels/' + id, d => {
+    if (!d || d.st !== 'fight') return undefined;
+    if (claim) { // the rival never picked: whoever did pick takes it
+      const mine = d.a === DB.uid ? d.pa : d.pb, theirs = d.a === DB.uid ? d.pb : d.pa;
+      if (!mine || theirs || DB.now() - (d.ft || 0) < 25000) return undefined;
+      out = { w: DB.uid, l: d.a === DB.uid ? d.b : d.a, why: 'forfeit' }; return { ...d, st: 'done', w: out.w };
+    }
+    if (!d.pa || !d.pb) return undefined;
+    if (d.pa === d.pb) {
+      if ((d.round || 1) >= 3) { out = { tie: true }; return { ...d, st: 'tie' }; }
+      out = { again: true, m: d.pa }; return { ...d, pa: null, pb: null, round: (d.round || 1) + 1, ft: DB.now() };
+    }
+    const aw = RPS_BEATS[d.pa] === d.pb;
+    out = { w: aw ? d.a : d.b, l: aw ? d.b : d.a, mw: aw ? d.pa : d.pb, ml: aw ? d.pb : d.pa };
+    return { ...d, st: 'done', w: out.w };
+  });
+  if (!r || !r.committed || !out) return;
+  const d = S.duels[id] || (await DB.get('duels/' + id)) || {};
+  if (out.again) return announce(`Empate en el duelo (${RPS[out.m]} contra ${RPS[out.m]}). Otra vez`);
+  if (out.tie) return announce(`Tres empates seguidos entre ${playerName(d.a)} y ${playerName(d.b)}. Nadie pierde nada`);
+  const amt = Math.min(d.amt || 0, Math.max(0, coinsOf(out.l))), t = DB.now();
+  await DB.update('', { ['ledger/' + newId() + 'l']: { u: out.l, amt: -amt, why: 'Perdió un duelo', t }, ['ledger/' + newId() + 'w']: { u: out.w, amt, why: 'Ganó un duelo', t }, ['itemlog/' + newId()]: { u: out.w, k: 'duel', a: 'duel', to: out.l, amt, t } });
+  announce(out.why === 'forfeit' ? `${playerName(out.l)} no eligió a tiempo. ${playerName(out.w)} gana el duelo y se lleva ${amt}` : `${playerName(out.w)} le ganó el duelo a ${playerName(out.l)} (${RPS[out.mw]} contra ${RPS[out.ml]}) y se lleva ${amt}`);
+}
 function itemLogText(l) {
-  const n = SHOP[l.k] ? SHOP[l.k].name : l.k, who = playerName(l.u), to = l.to ? playerName(l.to) : '';
+  const n = SHOP[l.k] ? SHOP[l.k].name : l.k, who = realName(l.u), to = l.to ? realName(l.to) : '';
   switch (l.a) {
     case 'buy': return `${who} compró ${n} por ${l.p}`;
     case 'use': return l.to ? `${who} usó ${n} contra ${to}${l.amt != null ? ` (+${l.amt})` : ''}` : `${who} usó ${n}${l.cat && getCat(l.cat) ? ` en "${getCat(l.cat).title}"` : ''}`;
     case 'block': return `El escudo de ${to} bloqueó el ${n} de ${who}`;
     case 'fail': return `${who} usó ${n} contra ${to}, pero no tenía monedas`;
     case 'drop': return `${who} tiró su ${n}`;
+    case 'nick': return `${who} le puso de apodo "${l.txt}" a ${realName(l.to)}`;
+    case 'bet': return `${who} apostó ${l.amt} a ${l.pick}${l.cat && getCat(l.cat) ? ` en "${getCat(l.cat).title}"` : ''}`;
+    case 'duel': return `${who} le ganó un duelo a ${to} (+${l.amt})`;
   }
   return `${who}: ${l.a} ${n}`;
 }
 function itemsInPlaySummary() {
   const c = k => inPlay(k);
   const robos = c('steal_s') + c('steal_m') + c('steal_p');
-  return [[c('shield'), 'escudo', 'escudos'], [robos, 'robo guardado', 'robos guardados'], [c('double'), 'voto doble', 'votos dobles'], [c('hat'), 'sombrero', 'sombreros']].filter(([n]) => n).map(([n, one, many]) => `<span class="inplay"><b>${n}</b> ${n === 1 ? one : many}</span>`).join('');
+  return [[c('shield'), 'escudo', 'escudos'], [robos, 'robo guardado', 'robos guardados'], [c('sab_flip'), 'avatar de cabeza', 'avatares de cabeza'], [c('double'), 'voto doble', 'votos dobles'], [c('hat'), 'sombrero', 'sombreros']].filter(([n]) => n).map(([n, one, many]) => `<span class="inplay"><b>${n}</b> ${n === 1 ? one : many}</span>`).join('');
 }
 function rankingHTML(sub) {
   const rows = Object.entries(coinBalances()).filter(([u]) => S.players && S.players[u]).sort((a, b) => b[1] - a[1]).slice(0, 10);
@@ -906,6 +1022,7 @@ async function goTo(step) {
   if (cat && st.phase === 'guessScores') await computeGuessResults(cat.id);
   await DB.set('stage', st);
   if (cat && ((st.phase === 'reveal' && isFinalReveal(st)) || st.phase === 'guessScores')) await writeHallFor(cat.id);
+  if (cat && st.phase === 'reveal' && isFinalReveal(st)) await settleBets(cat.id);
 }
 function stepNav(delta) {
   const list = allSteps();
@@ -1229,7 +1346,7 @@ function stageContent() {
       const cs = candidates(cat);
       return `<div class="sc"><div class="kicker">${esc(cat.title)}</div><div class="sc-title-sm" style="font-size:72px">Votación abierta</div>
         ${cat.type === 'draw' ? `<div class="sc-grid" style="${gridStyle(cs.length, 440, 1440, 14)}">${cs.map(c => gcard(c.img, candLabel(cat, c, false))).join('')}</div>` : groupGrid(cs, 450, 14)}
-        <div class="vote-box"><div class="vote-meter"><b data-bind="votedCount">0</b> de <span data-bind="onlineCount">0</span> ya votaron</div><div class="voters named" data-bind="voters"></div></div></div>`;
+        <div class="vote-box"><div class="vote-meter"><b data-bind="votedCount">0</b> de <span data-bind="onlineCount">0</span> ya votaron<span data-bind="betpot"></span></div><div class="voters named" data-bind="voters"></div></div></div>`;
     }
     case 'closed': {
       const res = S.results[cat.id];
@@ -1392,6 +1509,7 @@ function patchStage(root) {
     const voted = Object.entries((S.votes && S.votes[cat.id]) || {}).filter(([, v]) => v && v.pick).map(([u]) => u);
     const pool = [...new Set([...onlineUids(), ...voted])];
     setBind(root, 'votedCount', String(voted.length)); setBind(root, 'onlineCount', String(pool.length));
+    { const pot = betPot(cat.id); setBind(root, 'betpot', pot ? `<span class="pot">Pozo de apuestas ${coinHTML(pot)}</span>` : ''); }
     setBind(root, 'voters', pool.slice().sort((a, b) => (voted.includes(b) - voted.includes(a)) || playerName(a).localeCompare(playerName(b))).map(u => `<span class="vchip ${voted.includes(u) ? 'on' : 'off'}">${avatarHTML(u, 44)}<i>${esc(playerName(u))}</i></span>`).join(''));
   }
   if (cat && st.phase === 'drawing') {
@@ -1777,7 +1895,7 @@ const PlayerView = {
     const me = S.players[DB.uid];
     const chip = `${avatarHTML(DB.uid, 30)}<span>${esc(me.name)}</span>${coinHTML(coinsOf(DB.uid), 's')}`;
     if ($('#meChip')._h !== chip) { $('#meChip')._h = chip; $('#meChip').innerHTML = chip; }
-    renderPending();
+    renderPending(); renderDuelCard();
     $$('.p-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === this.tab));
     const tt = (S.shop && S.shop.t) || 0;
     if (this.seenTanda == null) this.seenTanda = tt;
@@ -1785,11 +1903,11 @@ const PlayerView = {
     if (tt && tt !== this.toastTanda) { if (this.toastTanda != null && this.tab !== 'shop') toast('Llegó una tanda nueva a la tienda', 3500); this.toastTanda = tt; }
     $('#shopDot').classList.toggle('hidden', !(tt > this.seenTanda));
     if (this.logSeen == null) this.logSeen = DB.now();
-    const hits = Object.values(S.itemlog || {}).filter(l => l && l.to === DB.uid && l.t > this.logSeen);
+    const hits = Object.values(S.itemlog || {}).filter(l => l && l.to === DB.uid && l.t > this.logSeen && l.a !== 'nick');
     if (hits.length) {
       this.logSeen = Math.max(...hits.map(l => l.t));
       const l = hits.sort((a, b) => b.t - a.t)[0];
-      toast(l.a === 'block' ? `Tu escudo bloqueó un ${SHOP[l.k].name} de ${playerName(l.u)}` : l.a === 'use' ? `${playerName(l.u)} te robó ${l.amt} monedas` : `${playerName(l.u)} intentó robarte`, 4500);
+      toast(l.a === 'block' ? `Tu escudo bloqueó un ${SHOP[l.k].name} de ${playerName(l.u)}` : l.a === 'use' && SHOP[l.k] && SHOP[l.k].sab ? `${realName(l.u)} te saboteó: ${SHOP[l.k].name}` : l.a === 'use' ? `${playerName(l.u)} te robó ${l.amt} monedas` : l.a === 'fail' ? `${playerName(l.u)} intentó robarte` : '', 4500);
     }
     const ph = (S.stage || {}).phase;
     const appeal = ['closed', 'reveal', 'guessReveal', 'guessScores'].includes(ph);
@@ -2009,6 +2127,7 @@ function buildShop(el, view) {
   const extra = k => {
     if (view.shopPick !== k) return '';
     if (k === 'hat') return `<div class="pick-row">${HATS.map(h => `<button class="pick" data-pk="${esc(h)}">${normHat(h).startsWith('svg:') ? `<img src="${hatURL(normHat(h))}" style="width:34px" alt="">` : esc(h)}</button>`).join('')}</div>`;
+    if (SHOP[k].sab) return `<div class="use-box"><select id="sabT"><option value="">Elegí a tu víctima</option>${others.map(u => `<option value="${u}">${esc(playerName(u))}</option>`).join('')}</select>${k === 'sab_nick' ? '<input type="text" id="sabTxt" maxlength="22" placeholder="El apodo">' : ''}<button class="btn red" id="sabGo">${esc(SHOP[k].name)}</button></div>${k === 'sab_hat' ? `<div class="pick-row">${SILLY_HATS.map(h => `<button class="pick ${view.sabHat === h ? 'on' : ''}" data-sh="${esc(h)}">${esc(h)}</button>`).join('')}</div>` : ''}`;
     if (k === 'emoji') { const free = SPECIAL_EMOJIS.filter(e => !takenEmojis().includes(e)); return `<div class="pick-row">${free.map(e => `<button class="pick" data-pk="${esc(e)}">${esc(e)}</button>`).join('') || '<span class="muted">Ya no quedan emojis libres</span>'}</div>`; }
     return '';
   };
@@ -2022,23 +2141,52 @@ function buildShop(el, view) {
   const html = `<div class="shop-head"><div>${avatarHTML(me, 54)}</div><div class="grow"><div class="p-title" style="margin:0">Tienda</div><div class="muted">Tenés ${coinHTML(coins, 's')} (solo vos lo ves)</div></div></div>
     <div class="section-label">Tu inventario (${inv.length}/${INV_SLOTS})</div><div class="slots">${slots}</div>
     ${ef.double && getCat(ef.double) && !(S.results && S.results[ef.double]) ? `<div class="status-ok">Voto doble activo en "${esc(getCat(ef.double).title)}"</div>` : ''}
+    <div class="section-label">Duelo de piedra, papel o tijera</div>
+    ${myDuel() ? '<div class="hint">Tenés un duelo en curso arriba.</div>' : `<div class="duel-box"><div class="row" style="gap:6px"><select id="duelT" class="grow"><option value="">A quién retás</option>${others.map(u => `<option value="${u}">${esc(playerName(u))}</option>`).join('')}</select><input type="number" id="duelAmt" min="10" step="5" value="20" style="width:84px"></div><button class="btn red small" style="width:100%;margin-top:8px" id="duelGo">Retar a duelo</button><div class="muted" style="font-size:12px;margin-top:6px">Los dos ponen lo mismo y el que gana se lleva todo. Tres empates seguidos y nadie pierde.</div></div>`}
     <div class="section-label">A la venta${S.shop && S.shop.tanda ? ` (tanda ${S.shop.tanda})` : ''}</div>
     ${sale.length ? `<div class="shop-list">${cards}</div>` : '<div class="hint">La tienda abre con la primera tanda. Atento a la pantalla.</div>'}
     <p class="muted" style="font-size:12.5px;margin-top:12px">Los precios suben mientras más objetos de ese tipo haya en juego y más monedas tenga la gente.</p>`;
   if (el._shopH === html) return; // nothing visible changed: keep the DOM so taps never land on a node being replaced
   el._shopH = html; el.innerHTML = html;
   const sel = $('#useT', el); if (sel) { sel.value = view.useT || ''; sel.onchange = () => { view.useT = sel.value; }; }
+  const dt = $('#duelT', el); if (dt) { dt.value = view.duelT || ''; dt.onchange = () => { view.duelT = dt.value; }; }
+  const st_ = $('#sabT', el); if (st_) { st_.value = view.sabT || ''; st_.onchange = () => { view.sabT = st_.value; }; }
+  const sx = $('#sabTxt', el); if (sx) { sx.value = view.sabTxt || ''; sx.oninput = () => { view.sabTxt = sx.value; }; }
   let busy = false;
   el.onclick = async e => {
     const b = e.target.closest('button'); if (!b || busy) return;
     const run = async f => { busy = true; b.disabled = true; try { await f(); } finally { busy = false; el._shopH = null; scheduleRender(); } };
-    if (b.dataset.buy) { const k = b.dataset.buy; if (k === 'hat' || k === 'emoji') { view.shopPick = view.shopPick === k ? null : k; el._shopH = null; return scheduleRender(); } return run(() => buyItem(k)); }
+    if (b.id === 'duelGo') { const to = $('#duelT').value, a = $('#duelAmt').value; view.duelT = ''; return run(() => challenge(to, a)); }
+    if (b.dataset.sh) { view.sabHat = b.dataset.sh; el._shopH = null; return scheduleRender(); }
+    if (b.id === 'sabGo') { const to = $('#sabT').value; if (!to) return toast('Elegí a alguien'); const k = view.shopPick, txt = ($('#sabTxt') || {}).value || ''; view.shopPick = null; view.sabT = ''; view.sabTxt = ''; return run(() => buyItem(k, { to, txt, h: view.sabHat })); }
+    if (b.dataset.buy) { const k = b.dataset.buy; if (k === 'hat' || k === 'emoji' || SHOP[k].sab) { view.shopPick = view.shopPick === k ? null : k; el._shopH = null; return scheduleRender(); } return run(() => buyItem(k)); }
     if (b.dataset.pk) { const k = view.shopPick; view.shopPick = null; return run(() => buyItem(k, b.dataset.pk)); }
     if (b.dataset.drop) { if (!confirm('¿Tirar este objeto? No te devuelven nada.')) return; return run(() => dropItem(b.dataset.drop)); }
     if (b.dataset.dbl) return run(() => useDouble(b.dataset.dbl));
     if (b.dataset.use) { view.shopUse = b.dataset.use; el._shopH = null; return scheduleRender(); }
     if (b.id === 'useX') { view.shopUse = null; el._shopH = null; return scheduleRender(); }
     if (b.id === 'useGo') { const t = $('#useT').value; view.useT = ''; if (!t) return toast('Elegí a alguien'); const id = view.shopUse; view.shopUse = null; return run(() => useSteal(id, t)); }
+  };
+}
+// A duel in progress stays pinned at the top of the phone, whatever tab is open
+function renderDuelCard() {
+  let box = $('#pduel'); if (!box) { const pp = $('#ppending'); if (!pp) return; box = document.createElement('div'); box.id = 'pduel'; pp.parentNode.insertBefore(box, pp); }
+  const d = myDuel();
+  const iAmA = d && d.a === DB.uid, rival = d && (iAmA ? d.b : d.a), mine = d && (iAmA ? d.pa : d.pb);
+  const late = d && d.st === 'fight' && mine && !(iAmA ? d.pb : d.pa) && DB.now() - (d.ft || 0) > 25000;
+  const k = d ? JSON.stringify([d.id, d.st, d.round, mine, late, playerName(rival)]) : '';
+  if (box._k === k) return; box._k = k;
+  if (!d) { box.innerHTML = ''; return; }
+  if (d.st === 'open' && !iAmA && box._toasted !== d.id) { box._toasted = d.id; toast(`${playerName(rival)} te retó a duelo`, 3000); try { navigator.vibrate && navigator.vibrate(200); } catch (e) { /* no vibration */ } }
+  if (d.st === 'open') box.innerHTML = iAmA ? `<div class="card pend duel"><b>Retaste a ${esc(playerName(rival))}</b> por ${d.amt} monedas. Esperando respuesta...</div>`
+    : `<div class="card pend duel"><b>${esc(playerName(rival))} te retó a duelo</b> por ${d.amt} monedas. Piedra, papel o tijera.<div class="row" style="gap:8px;margin-top:10px"><button class="btn red grow" data-dy="1">Aceptar</button><button class="btn grow" data-dy="0">Sacarle el cuerpo</button></div></div>`;
+  else box.innerHTML = `<div class="card pend duel"><b>Duelo contra ${esc(playerName(rival))}</b> por ${d.amt}${(d.round || 1) > 1 ? ` (desempate ${d.round})` : ''}<div class="rps">${Object.entries(RPS).map(([m, n]) => `<button class="btn ${mine === m ? 'gold' : ''}" data-rps="${m}" ${mine ? 'disabled' : ''}>${n}</button>`).join('')}</div>
+    <div class="muted" style="font-size:13px">${mine ? `Elegiste ${RPS[mine]}. Esperando a ${esc(playerName(rival))}...` : 'Elegí rápido. Tu rival no ve tu jugada.'}</div>${late ? '<button class="btn gold small" style="margin-top:8px" data-claim="1">No eligió a tiempo: reclamar victoria</button>' : ''}</div>`;
+  box.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.dy) answerDuel(d.id, b.dataset.dy === '1');
+    if (b.dataset.rps) pickDuel(d.id, b.dataset.rps);
+    if (b.dataset.claim) resolveDuel(d.id, true);
   };
 }
 // A prize that needs a choice from the winner (robbery, vandalism) stays pinned on their phone until done
@@ -2161,7 +2309,13 @@ function buildVoting(el, cat) {
       const own = cat.type === 'draw' && c.id === DB.uid;
       return `<div class="cand" data-id="${esc(c.id)}"><div class="ci">${imgBox(himg(c)[0], c.name, cardFit(himg(c)[1]))}</div><div class="cn">${esc(own ? 'Tu dibujo' : candLabel(cat, c, false))}</div>
         <div class="cb"><button data-act="pick" ${own ? 'disabled' : ''}>Mi voto</button><button data-act="predict">Va a ganar</button></div></div>`;
-    }).join('') || '<div class="muted">No hay nominados.</div>'}</div><div data-bind="vstatus"></div>`;
+    }).join('') || '<div class="muted">No hay nominados.</div>'}</div><div data-bind="vstatus"></div>
+    <div class="bet-box"><div class="section-label" style="margin-top:0">Apuesta de monedas (opcional)</div>
+      <div class="muted" style="font-size:12.5px">El pozo se lo reparten los que le atinen al ganador, según cuánto apostó cada uno. Mientras menos gente le apueste al ganador, más paga.</div>
+      <div class="row" style="gap:6px;margin-top:8px"><select id="betPick" class="grow">${cs.map(c => `<option value="${esc(c.id)}">${esc(cat.type === 'draw' && c.id === DB.uid ? 'Tu dibujo' : candLabel(cat, c, false))}</option>`).join('')}</select><input type="number" id="betAmt" min="5" step="5" value="10" style="width:84px"></div>
+      <div class="row" style="gap:6px;margin-top:8px"><button class="btn gold small grow" id="betGo">Apostar</button><button class="btn small" id="betX">Quitar apuesta</button></div><div data-bind="betstatus"></div></div>`;
+  $('#betGo', el).onclick = () => placeBet(cat, $('#betPick', el).value, $('#betAmt', el).value);
+  $('#betX', el).onclick = () => cancelBet(cat);
   $('.cands', el).onclick = e => {
     const b = e.target.closest('button[data-act]'); if (!b || b.disabled) return;
     const id = b.closest('.cand').dataset.id;
@@ -2177,6 +2331,8 @@ function patchVoting(el, cat) {
   });
   const msg = v.pick && v.predict ? 'Listo. Voto y quiniela guardados. Podés cambiarlos hasta que cierre.' : v.pick ? 'Voto guardado. Te falta la quiniela.' : v.predict ? 'Quiniela guardada. Te falta votar.' : '';
   setBind(el, 'vstatus', msg ? `<div class="status-ok">${msg}</div>` : '');
+  const bt = betsOf(cat.id)[DB.uid], bc = bt && candidates(cat).find(c => c.id === bt.pick);
+  setBind(el, 'betstatus', `<div class="muted" style="margin-top:8px;font-size:13px">${bt ? `Apostaste <b>${bt.a}</b> a <b>${esc(bc ? bc.name : '')}</b>. ` : ''}Pozo actual: <b>${betPot(cat.id)}</b> monedas de ${Object.keys(betsOf(cat.id)).length} apostadores.</div>`);
 }
 function buildDrawing(el, cat, view) {
   el.innerHTML = `<div class="p-title">${esc(cat.title)}</div><div class="p-sub" style="font-size:18px;color:var(--text)">${esc(cat.prompt || '')}</div>
@@ -2839,7 +2995,7 @@ function buildSettings(el) {
   if ($('#seedH')) $('#seedH').onclick = async () => { await seedHall(); toast('Historial cargado'); };
   $('#resetShow').onclick = async () => {
     if (!confirm('¿Reiniciar el show? Se borran votos, dibujos y resultados.')) return;
-    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, bids: null, auction: null, ledger: null, effects: null, announce: null, pool: null, shop: null, itemlog: null, overlay: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
+    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, bids: null, auction: null, ledger: null, effects: null, announce: null, pool: null, shop: null, itemlog: null, overlay: null, bets: null, betres: null, duels: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
     toast('Show reiniciado');
   };
   $('#wipe').onclick = async () => {
@@ -2881,9 +3037,13 @@ async function main() {
   sub('shop', 'shop', {});
   sub('itemlog', 'itemlog', {});
   sub('overlay', 'overlay', null);
+  sub('bets', 'bets', {});
+  sub('betres', 'betres', {});
+  sub('duels', 'duels', {});
   requestAnimationFrame(poolTick);
   setInterval(() => { updateTimers(); }, 250);
   setInterval(() => { if (S.players[DB.uid] && VIEW === 'play') DB.update('players/' + DB.uid, { seen: DB.now() }); scheduleRender(); }, 20000);
+  setInterval(() => { if (VIEW === 'play' && myDuel()) scheduleRender(); }, 5000);
 }
 async function onReady() {
   if (VIEW === 'host' && !S.config.seeded) {
