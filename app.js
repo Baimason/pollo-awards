@@ -801,6 +801,90 @@ function shopDropHTML(cat) {
     <div class="shop-feed">${feed || '<div class="feed-row">La tienda está abierta en tu teléfono, pestaña Tienda</div>'}</div></div>`;
 }
 
+/* ---------- Lluvia de monedas ----------
+   At the closing screen every tap on a phone spends one coin and drops it on the shared screen. Taps are batched
+   into one ledger row plus one rain entry every few hundred ms. The screen piles the coins up at the bottom. */
+const Rain = {
+  pending: 0, timer: null,
+  tap(n = 1) {
+    const left = coinsOf(DB.uid) - this.pending;
+    n = Math.min(n, left); if (n <= 0) return toast('Ya no te quedan monedas');
+    this.pending += n; SFX.clink && SFX.clink();
+    if (!this.timer) this.timer = setTimeout(() => this.flush(), 350);
+  },
+  async flush() {
+    this.timer = null; const n = this.pending; if (!n) return;
+    this.pending = 0; const t = DB.now(), id = newId();
+    await DB.update('', { ['ledger/' + id]: { u: DB.uid, amt: -n, why: 'Lluvia de monedas', t }, ['rain/' + id]: { u: DB.uid, n, t } });
+  }
+};
+function rainTotals() { const o = {}; Object.values(S.rain || {}).forEach(r => { if (r && r.u) o[r.u] = (o[r.u] || 0) + (r.n || 0); }); return o; }
+function laneOf(uid) { let h = 0; for (const ch of String(uid)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return 120 + (h % 1360); }
+const RainFx = {
+  cv: null, ctx: null, seen: null, coins: [], pile: null, col: 16, raf: 0, bake: null, last: 0,
+  ensure() {
+    if (this.cv && document.body.contains(this.cv)) return true;
+    const host = $('#rainLayer'); if (!host) return false;
+    host.innerHTML = '<canvas width="1600" height="900"></canvas>';
+    this.cv = host.firstChild; this.ctx = this.cv.getContext('2d');
+    this.bake = document.createElement('canvas'); this.bake.width = 1600; this.bake.height = 900;
+    this.pile = new Float32Array(Math.ceil(1600 / this.col) + 1); this.coins = []; this.seen = null;
+    return true;
+  },
+  stop() { cancelAnimationFrame(this.raf); this.raf = 0; const h = $('#rainLayer'); if (h) h.innerHTML = ''; this.cv = null; this.seen = null; },
+  sync() {
+    if ((S.stage || {}).phase !== 'end') { if (this.cv) this.stop(); return; }
+    if (!this.ensure()) return;
+    const all = Object.entries(S.rain || {}).filter(([, r]) => r && r.u).sort((a, b) => a[1].t - b[1].t);
+    if (!this.seen) { this.seen = new Set(); all.forEach(([id, r]) => { this.seen.add(id); for (let i = 0; i < Math.min(r.n, 400); i++) this.land(this.spawn(r.u, true)); }); }
+    all.forEach(([id, r]) => { if (this.seen.has(id)) return; this.seen.add(id); const n = Math.min(r.n, 300); for (let i = 0; i < n; i++) this.coins.push(this.spawn(r.u, false, i)); });
+    if (!this.raf) this.loop();
+  },
+  spawn(u, instant, i = 0) {
+    const x = laneOf(u) + (Math.random() - 0.5) * 160;
+    return { u, x, y: instant ? 0 : -30 - i * 26 - Math.random() * 20, vx: (Math.random() - 0.5) * 120, vy: 40 + Math.random() * 120, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 10, r: 13 + Math.random() * 3, label: i === 0 && !instant };
+  },
+  pileAt(x) { const c = Math.max(0, Math.min(this.pile.length - 1, Math.round(x / this.col))); return 900 - this.pile[c]; },
+  land(c) {
+    const ci = Math.max(0, Math.min(this.pile.length - 1, Math.round(c.x / this.col)));
+    // slide down to a lower neighbour so the coins form mounds instead of needles
+    let at = ci; for (let k = 0; k < 6; k++) { const l = Math.max(0, at - 1), r = Math.min(this.pile.length - 1, at + 1); const lo = this.pile[l] < this.pile[r] ? l : r; if (this.pile[lo] < this.pile[at] - 10) at = lo; else break; }
+    if (this.pile[at] > 380) return;
+    const y = 900 - this.pile[at] - c.r * 0.45; this.pile[at] += 7;
+    this.drawCoin(this.bake.getContext('2d'), at * this.col + (Math.random() - 0.5) * 6, y, c.r, c.rot, true);
+    if (performance.now() - this.last > 45) { this.last = performance.now(); SFX.clink && SFX.clink(c.x); }
+  },
+  drawCoin(g, x, y, r, rot, flat) {
+    g.save(); g.translate(x, y); g.rotate(flat ? (rot % 0.6) - 0.3 : 0); g.scale(1, flat ? 0.45 : Math.max(0.15, Math.abs(Math.cos(rot))));
+    g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.fillStyle = '#b8860b'; g.fill();
+    g.beginPath(); g.arc(0, 0, r * 0.84, 0, Math.PI * 2); g.fillStyle = '#f5c518'; g.fill();
+    g.fillStyle = '#b8860b'; g.font = `900 ${Math.round(r * 1.1)}px ${FD()}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('P', 0, 1);
+    g.restore();
+  },
+  loop() {
+    let t0 = performance.now();
+    const step = () => {
+      if (!this.cv) return;
+      const now = performance.now(), dt = Math.min(0.05, (now - t0) / 1000); t0 = now;
+      const g = this.ctx; g.clearRect(0, 0, 1600, 900); g.drawImage(this.bake, 0, 0);
+      this.coins = this.coins.filter(c => {
+        c.vy += 1500 * dt; c.x += c.vx * dt; c.y += c.vy * dt; c.rot += c.vr * dt;
+        if (c.x < 10 || c.x > 1590) c.vx = -c.vx;
+        if (c.y >= this.pileAt(c.x) - c.r * 0.45) { this.land(c); return false; }
+        if (c.y > -40) { this.drawCoin(g, c.x, c.y, c.r, c.rot, false); if (c.label && c.y < 260) { g.save(); g.font = `800 26px ${FB()}`; g.textAlign = 'center'; g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 5; g.strokeText(playerName(c.u), c.x, c.y - 26); g.fillText(playerName(c.u), c.x, c.y - 26); g.restore(); } }
+        return true;
+      });
+      this.raf = requestAnimationFrame(step);
+    };
+    this.raf = requestAnimationFrame(step);
+  }
+};
+function generousHTML() {
+  const top = Object.entries(rainTotals()).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  if (!top.length) return '<div class="gen-box"><div class="kicker" style="font-size:18px">Tirá tus monedas desde el teléfono</div></div>';
+  return `<div class="gen-box"><div class="kicker" style="font-size:18px">Los más generosos</div>${top.map(([u, n], i) => `<div class="gen-row"><span class="rk">${i + 1}</span>${avatarHTML(u, 40)}<span class="grow">${esc(playerName(u))}</span>${coinHTML(n, 's')}</div>`).join('')}</div>`;
+}
+
 /* ---------- Billar de avatares ----------
    Everyone aims at the same time, then all shots fire together. The simulation only uses + - * / and sqrt
    with a fixed step and a fixed order, so every screen computes exactly the same game from the same data. */
@@ -976,18 +1060,21 @@ function poolTick() {
       return;
     }
     if (st.phase !== 'poolShot' || !start) return;
-    const key = cat.id + ':' + r;
+    // a replay request from the host restarts the same deterministic shot, optionally slowed down
+    const rp = pd.replay && pd.replay.r === r ? pd.replay : null, speed = rp ? rp.sp : 1;
+    const key = cat.id + ':' + r + (rp ? ':rp' + rp.t : '');
     if (!cv._sim || cv._key !== key) { const used = pd.res && pd.res[r] && pd.res[r].shots; cv._sim = poolSimInit(start, used || (pd.shots && pd.shots[r]) || {}); cv._sim.snd = []; cv._key = key; cv._t0 = performance.now(); cv._pops = []; cv._ev = 0; if (cv.dataset.sfx && POOL_SND.key !== key) { POOL_SND.key = key; POOL_SND.step = -1; SFX.poolBreak(cv._sim.balls.filter(b => b.vx || b.vy).length); } }
-    const sim = cv._sim; const target = Math.floor((performance.now() - cv._t0) / 1000 / POOL.DT);
+    const sim = cv._sim; const target = Math.floor((performance.now() - cv._t0) * speed / 1000 / POOL.DT);
     while (!sim.done && sim.steps < target) poolStep(sim);
     while (cv._ev < sim.events.length) { const e = sim.events[cv._ev++]; cv._pops.push({ e, born: performance.now() }); if (cv.dataset.sfx && e.s > POOL_SND.step) SFX.poolScore(e); }
     if (sim.snd.length) { if (cv.dataset.sfx && sim.steps > POOL_SND.step) SFX.poolBatch(sim.snd); sim.snd.length = 0; }
     if (cv.dataset.sfx) POOL_SND.step = Math.max(POOL_SND.step, sim.steps - 1);
     drawPoolTable(ctx, W, H, sim.balls, sim.R, { names: W > 700 && sim.balls.length <= 24, me: cv.dataset.me });
-    const now = performance.now();
-    cv._pops = cv._pops.filter(pp => now - pp.born < 1600);
+    const now = performance.now(), life = 1600 / speed;
+    if (rp) { ctx.save(); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.font = `${Math.round(22 * k * 1.4)}px ${FD()}`; ctx.fillStyle = '#ffdf6b'; ctx.strokeStyle = '#000'; ctx.lineWidth = 5; const lb = speed < 1 ? `REPETICIÓN EN CÁMARA LENTA x${speed}` : 'REPETICIÓN'; ctx.strokeText(lb, 40 * k, 60 * k); ctx.fillText(lb, 40 * k, 60 * k); ctx.restore(); }
+    cv._pops = cv._pops.filter(pp => now - pp.born < life);
     for (const pp of cv._pops) {
-      const a = 1 - (now - pp.born) / 1600; const e = pp.e; if (e.x === undefined) continue;
+      const a = 1 - (now - pp.born) / life; const e = pp.e; if (e.x === undefined) continue;
       ctx.save(); ctx.globalAlpha = a; ctx.font = `${Math.round((e.k === 'hit' && e.c < 3 ? 22 : 30) * k * 1.4)}px ${FD()}`; ctx.textAlign = 'center';
       ctx.fillStyle = e.k === 'auto' ? '#ff5a36' : e.k === 'gold' ? '#ffdf6b' : '#fff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 4;
       const ty = e.y * k - 30 * k - (1 - a) * 40 * k; const txt = POP_TXT(e) + (e.k !== 'auto' ? ' ' + playerName(e.u) : '');
@@ -1226,6 +1313,10 @@ const SFX = {
     else if (e.k === 'auto') [392, 370, 349, 294].forEach((f, i) => this._ping(f, t + i * 0.16, i === 3 ? 0.6 : 0.18, 0.12, out, 'sawtooth'));
     else if (e.k === 'hit' && e.c >= 3) this._ping(660 * Math.pow(1.122, Math.min(e.c, 12) - 3), t - 0.1, 0.25, 0.1, out, 'triangle');
     else if (e.k === 'combo') { [523, 659, 784, 1047].forEach((f, i) => this._ping(f, t + i * 0.05, 0.3, 0.12, out, 'square')); }
+  },
+  clink(x = 800) {
+    if (!this.on || !this.ctx) return; const t = this.ctx.currentTime, out = this._out(x / 800 - 1), f = 2600 + Math.random() * 1600;
+    this._ping(f, t, 0.12, 0.08, out); this._ping(f * 1.5, t, 0.08, 0.04, out);
   },
   // many contacts can land on one frame: play the loudest few
   poolBatch(list) {
@@ -1705,7 +1796,7 @@ const StageView = {
       <canvas class="stage-overlay" id="ov" width="1600" height="900"></canvas>
       <div id="vidLayer"></div>
       <div class="stage-overlay" id="reactLayer"></div>
-      <div class="stage-corner" data-bind="appeals"></div><div id="rankLayer"></div><div class="announce-slot" data-bind="announce"></div></div></div>
+      <div class="stage-corner" data-bind="appeals"></div><div id="rainLayer"></div><div data-bind="generous"></div><div id="rankLayer"></div><div class="announce-slot" data-bind="announce"></div></div></div>
       <button class="btn gold sound-btn" id="soundBtn">Activar sonido</button>
       <div class="stage-toolbar"><button class="btn small" id="fsBtn">Pantalla completa</button></div>`;
     const fit = () => { $('#scaler').style.transform = `scale(${Math.min(innerWidth / 1600, innerHeight / 900)})`; };
@@ -1737,6 +1828,8 @@ const StageView = {
     }
     patchStage($('#scaler'));
     this.syncVideo();
+    RainFx.sync();
+    setBind($('#scaler'), 'generous', (S.stage || {}).phase === 'end' ? generousHTML() : '');
     const ov = S.overlay && S.overlay.on, rk = ov ? JSON.stringify([V.ledger, V.effects, V.players, S.overlay.t]) : '';
     const rl = $('#rankLayer'); if (rl._k !== rk) { rl._k = rk; rl.className = ov ? 'rank-ov' : ''; rl.innerHTML = ov ? rankingHTML('Ranking en vivo') : ''; if (ov && !this.rankSfx) SFX.go(); this.rankSfx = ov; }
   },
@@ -1975,6 +2068,15 @@ const PlayerView = {
     if (cat && p === 'collab') return buildCollab(el, cat, this);
     if (cat && p === 'auctionBid') return buildBid(el, cat, st.idx);
     if (cat && p === 'poolAim') return buildPoolAim(el, cat, st.idx);
+    if (p === 'end') {
+      el.innerHTML = `<div class="p-title">Lluvia de monedas</div><div class="p-sub">Cada toque tira una de tus monedas a la pantalla. Que se vea quién es el más generoso.</div>
+        <button class="rain-btn" id="rainTap"><span>Tirar moneda</span></button>
+        <div class="row" style="gap:8px;margin-top:10px"><button class="btn grow" data-rn="10">Tirar 10</button><button class="btn grow" data-rn="all">Tirarlas todas</button></div>
+        <div class="muted" style="margin-top:12px;text-align:center" data-bind="rainme"></div>`;
+      $('#rainTap').onpointerdown = e => { e.preventDefault(); Rain.tap(1); const b = e.currentTarget; b.classList.remove('hit'); void b.offsetWidth; b.classList.add('hit'); };
+      $$('[data-rn]', el).forEach(b => b.onclick = () => Rain.tap(b.dataset.rn === 'all' ? Math.max(0, coinsOf(DB.uid) - Rain.pending) : 10));
+      return;
+    }
     if (cat && p === 'shopDrop') {
       el.innerHTML = `<div class="p-title">Tanda nueva en la tienda</div><div class="p-sub">Hay stock limitado. Lo que no se compre se queda para después.</div><button class="btn gold big" style="width:100%;margin-top:12px" id="goShop">Abrir la tienda</button>`;
       $('#goShop').onclick = () => { this.tab = 'shop'; this.key = null; this.seenTanda = (S.shop && S.shop.t) || 0; this.render(); };
@@ -2012,6 +2114,7 @@ const PlayerView = {
   },
   patchLive(el) {
     if (this.mirror) this.mirror.update();
+    if ((S.stage || {}).phase === 'end') setBind(el, 'rainme', `Te quedan ${Math.max(0, coinsOf(DB.uid) - Rain.pending)} monedas. Tiraste ${rainTotals()[DB.uid] || 0}.`);
     const st = S.stage || {}; const cat = curCat(); if (!cat) return;
     if (st.phase === 'voting') patchVoting(el, cat);
     if (st.phase === 'drawing') {
@@ -2472,6 +2575,7 @@ const HostView = {
     q.innerHTML = (timed ? '<button class="btn small" data-q="plus">+30 s</button><button class="btn small" data-q="stop">Terminar tiempo</button>' : '')
       + (st.cat && st.phase === 'voting' ? '<button class="btn small" data-q="resetv">Reiniciar votos de esta categoría</button>' : '')
       + (st.cat && st.phase === 'collab' ? '<button class="btn small" data-q="clearc">Limpiar pizarra</button>' : '')
+      + (st.cat && st.phase === 'poolShot' ? '<button class="btn small gold" data-q="rp-slow">Repetir en cámara lenta</button><button class="btn small" data-q="rp-norm">Repetir a velocidad normal</button>' : '')
       + (currentVideo() ? '<button class="btn small" data-q="v-play">Reproducir</button><button class="btn small" data-q="v-pause">Pausar</button><button class="btn small" data-q="v-restart">Desde el inicio</button>' : '')
       + `<button class="btn small" data-q="doodle">${S.config.allowDoodle === false ? 'Permitir garabatos' : 'Bloquear garabatos'}</button><button class="btn small" data-q="clearink">Borrar garabatos</button>`
       + `<button class="btn small ${S.overlay && S.overlay.on ? 'gold' : ''}" data-q="rank">${S.overlay && S.overlay.on ? 'Quitar ranking' : 'Ranking en pantalla'}</button>`
@@ -2485,6 +2589,7 @@ const HostView = {
       if (b.dataset.q === 'doodle') { await DB.update('config', { allowDoodle: S.config.allowDoodle === false }); }
       if (b.dataset.q === 'clearink') DB.remove('ink');
       if (b.dataset.q === 'cam') DB.update('config/cam', { on: !(S.config.cam && S.config.cam.on) });
+      if (b.dataset.q === 'rp-slow' || b.dataset.q === 'rp-norm') DB.set(`pool/${s.cat}/replay`, { r: s.idx, sp: b.dataset.q === 'rp-slow' ? 0.3 : 1, t: DB.now() });
       if (b.dataset.q === 'rank') DB.set('overlay', S.overlay && S.overlay.on ? null : { on: true, t: DB.now() });
       if (b.dataset.q && b.dataset.q.startsWith('v-')) DB.update('stage', { vcmd: { c: b.dataset.q.slice(2), t: DB.now() } });
     };
@@ -2995,7 +3100,7 @@ function buildSettings(el) {
   if ($('#seedH')) $('#seedH').onclick = async () => { await seedHall(); toast('Historial cargado'); };
   $('#resetShow').onclick = async () => {
     if (!confirm('¿Reiniciar el show? Se borran votos, dibujos y resultados.')) return;
-    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, bids: null, auction: null, ledger: null, effects: null, announce: null, pool: null, shop: null, itemlog: null, overlay: null, bets: null, betres: null, duels: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
+    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, bids: null, auction: null, ledger: null, effects: null, announce: null, pool: null, shop: null, itemlog: null, overlay: null, bets: null, betres: null, duels: null, rain: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
     toast('Show reiniciado');
   };
   $('#wipe').onclick = async () => {
@@ -3040,6 +3145,7 @@ async function main() {
   sub('bets', 'bets', {});
   sub('betres', 'betres', {});
   sub('duels', 'duels', {});
+  sub('rain', 'rain', {});
   requestAnimationFrame(poolTick);
   setInterval(() => { updateTimers(); }, 250);
   setInterval(() => { if (S.players[DB.uid] && VIEW === 'play') DB.update('players/' + DB.uid, { seen: DB.now() }); scheduleRender(); }, 20000);

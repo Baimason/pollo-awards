@@ -523,3 +523,13 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .shop-item .use-box { margin-top: 4px; }
 #pduel { position: sticky; top: 8px; z-index: 20; }
 #pduel .pend { box-shadow: 0 10px 30px #000a; }
+
+/* ---------- etapa 3: lluvia de monedas ---------- */
+#rainLayer { position: absolute; inset: 0; z-index: 25; pointer-events: none; }
+#rainLayer canvas { width: 100%; height: 100%; display: block; }
+.gen-box { position: absolute; top: 24px; left: 24px; z-index: 26; background: rgba(8, 5, 14, .82); border: 1px solid #ffffff22; border-radius: 18px; padding: 12px 18px; min-width: 300px; display: grid; gap: 6px; }
+.gen-row { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 700; }
+.gen-row .rk { width: 22px; color: var(--gold); font-family: var(--display); }
+.rain-btn { display: grid; place-items: center; width: 230px; height: 230px; margin: 22px auto 0; border-radius: 50%; border: 10px solid #b8860b; background: radial-gradient(circle at 35% 30%, #ffe680, #f5c518 55%, #c99a06); color: #5a3d00; font-family: var(--display); font-size: 28px; box-shadow: 0 12px 0 #8a6300, 0 18px 40px #000a; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.rain-btn.hit { animation: coinHit .18s ease-out; }
+@keyframes coinHit { 0% { transform: translateY(8px) scale(.94); box-shadow: 0 4px 0 #8a6300, 0 8px 20px #000a; } 100% { transform: none; } }
