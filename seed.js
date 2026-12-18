@@ -54,6 +54,7 @@ window.POLLO_SEED_SHOW = [
     ['Escudo', 'Nadie te puede robar el resto de la noche', 'shield'],
     ['Sombrero', 'Un sombrero sobre tu avatar el resto de la noche, en todas las pantallas', 'hat']
   ] },
+  { type: 'shopdrop', title: 'Abrió la tienda', subtitle: 'Escudos, robos y sombreros. Stock limitado' },
   { type: 'draw', title: 'Dibujá un pollo ejecutivo', subtitle: 'Corbata obligatoria', prompt: 'Un pollo ejecutivo en una reunión que pudo ser un correo', seconds: 90 },
   { type: 'guess', title: 'Adiviná quién dibujó', subtitle: 'Nadie firma, todos sospechan', prompt: 'Dibujá tu escritorio de trabajo tal como está ahora mismo', seconds: 90 },
   { type: 'auction', title: 'La subasta seria', subtitle: 'Ahora sí va en serio', seconds: 20, nominees: [
@@ -63,6 +64,7 @@ window.POLLO_SEED_SHOW = [
     ['Emoji exclusivo', 'Una reacción que solo vos podés mandar', 'emoji'],
     ['Mecenas', 'Tu nombre queda para siempre en el Salón de la Fama', 'patron']
   ] },
+  { type: 'ranking', title: 'A media noche', subtitle: '' },
   { type: 'pool', title: 'Billar de avatares', subtitle: 'Tu cara es la bola', rounds: 3, seconds: 15 },
   { type: 'memoriam', title: 'In Memoriam', subtitle: 'Cosas que nos dejaron este año', nominees: [
     ['El microondas de la oficina', 'Calentó mil almuerzos. Nunca limpiado.'],

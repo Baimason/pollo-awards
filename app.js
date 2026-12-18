@@ -32,8 +32,10 @@ function avatarHTML(uid, size = 48, extraClass = '') {
     ? `<img class="av ${extraClass}" title="${title}" style="width:${size}px;height:${size}px" src="${p.avatar}" alt="">`
     : `<span class="av av-txt ${extraClass}" title="${title}" style="width:${size}px;height:${size}px;background:${uidColor(uid)};font-size:${Math.round(size * 0.4)}px">${esc(initials(p && p.name))}</span>`;
   const ef = (S.effects && S.effects[uid]) || {};
-  if (!ef.hat && !ef.rubber) return base;
-  return `<span class="avw">${base}${ef.rubber ? `<img class="rubber" src="${rubberChickenURL()}" style="width:${Math.round(size * 0.62)}px" alt="">` : ''}${ef.hat ? hatHTML(ef.hat, Math.round(size * 0.62)) : ''}</span>`;
+  const hats = hatsOf(uid);
+  if (!hats.length && !ef.rubber) return base;
+  const hp = Math.round(size * 0.62);
+  return `<span class="avw">${base}${ef.rubber ? `<img class="rubber" src="${rubberChickenURL()}" style="width:${hp}px" alt="">` : ''}${hats.slice(0, size >= 80 ? 30 : size >= 44 ? 10 : 5).map((h, i) => hatHTML(h, hp, i)).join('')}</span>`;
 }
 async function fileToDataURL(file, max = 640, q = 0.78, png = false) {
   const url = URL.createObjectURL(file);
@@ -186,7 +188,7 @@ function demoBackend() {
     async get(p) { const v = getAt(p); return v == null ? null : JSON.parse(JSON.stringify(v)); },
     async set(p, v) { commit([[p, v]]); },
     async update(p, o) { commit(Object.entries(o).map(([k, v]) => [(p ? p + '/' : '') + k, v])); },
-    async txn(p, fn) { commit([[p, fn(getAt(p))]]); }
+    async txn(p, fn) { const cur = getAt(p); const r = fn(cur == null ? null : JSON.parse(JSON.stringify(cur))); if (r === undefined) return { committed: false }; commit([[p, r]]); return { committed: true }; }
   };
 }
 
@@ -254,14 +256,16 @@ const TYPE_LABEL = {
   memoriam: 'In Memoriam',
   slide: 'Diapositiva libre',
   auction: 'Subasta de Pollo Monedas',
-  pool: 'En vivo: billar de avatares'
+  pool: 'En vivo: billar de avatares',
+  shopdrop: 'Tanda de tienda',
+  ranking: 'Ranking de monedas'
 };
-const TYPE_SHORT = { pool: 'Billar', auction: 'Subasta', classic: 'Votación', draw: 'Dibujo', guess: 'Adiviná', collab: 'Pizarra', memoriam: 'Memoriam', slide: 'Diapositiva' };
-const KIND_OF = { classic: 'award', draw: 'game', guess: 'game', collab: 'game', pool: 'game', auction: 'shop', slide: 'slide', memoriam: 'memo' };
+const TYPE_SHORT = { pool: 'Billar', auction: 'Subasta', classic: 'Votación', draw: 'Dibujo', guess: 'Adiviná', collab: 'Pizarra', memoriam: 'Memoriam', slide: 'Diapositiva', shopdrop: 'Tienda', ranking: 'Ranking' };
+const KIND_OF = { classic: 'award', draw: 'game', guess: 'game', collab: 'game', pool: 'game', auction: 'shop', shopdrop: 'shop', ranking: 'shop', slide: 'slide', memoriam: 'memo' };
 const KIND_INFO = {
   award: { label: 'Premio', plural: 'premios', icon: '<path d="M7 3h10v5a5 5 0 0 1-10 0V3z"/><path d="M7 5H4v1a3 3 0 0 0 3 3M17 5h3v1a3 3 0 0 1-3 3"/><path d="M12 13v4M8 21h8M9 17h6v4H9z"/>' },
   game: { label: 'Actividad', plural: 'actividades', icon: '<rect x="2.5" y="7" width="19" height="11" rx="5.5"/><path d="M7.5 10.5v4M5.5 12.5h4"/><circle cx="15.5" cy="11.5" r=".9" fill="currentColor"/><circle cx="18" cy="13.8" r=".9" fill="currentColor"/>' },
-  shop: { label: 'Subasta', plural: 'subastas', icon: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="5"/><path d="M12 9.5v5"/>' },
+  shop: { label: 'Monedas', plural: 'de monedas', icon: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="5"/><path d="M12 9.5v5"/>' },
   slide: { label: 'Diapositiva', plural: 'diapositivas', icon: '<rect x="3" y="4.5" width="18" height="12" rx="1.5"/><path d="M12 16.5v3.5M8 20h8M7 9h10M7 12.5h6"/>' },
   memo: { label: 'Homenaje', plural: 'homenajes', icon: '<path d="M9.5 10h5v11h-5z"/><path d="M12 10V8"/><path d="M12 2.5c1.6 1.8 2 3 2 3.6a2 2 0 0 1-4 0c0-.6.4-1.8 2-3.6z"/>' }
 };
@@ -295,6 +299,8 @@ function catSteps(cat) {
     case 'memoriam': return [s('intro'), ...range(n).map(i => s('memoriam', i))];
     case 'auction': return [s('intro'), ...range(n).flatMap(i => [s('auctionBid', i), s('auctionReveal', i)])];
     case 'pool': return [s('intro'), ...range(Math.max(1, cat.rounds || 3)).flatMap(i => [s('poolAim', i + 1), s('poolShot', i + 1)]), s('poolScores')];
+    case 'shopdrop': return [s('shopDrop')];
+    case 'ranking': return [s('ranking')];
     default: return [s('slide')];
   }
 }
@@ -329,6 +335,8 @@ function stepLabel(st) {
     case 'poolAim': return `Ronda ${st.idx}: a apuntar (arranca el tiempo)`;
     case 'poolShot': return `Ronda ${st.idx}: disparar`;
     case 'poolScores': return 'Resultados del billar';
+    case 'shopDrop': return 'Soltar la tanda en la tienda';
+    case 'ranking': return 'Mostrar el ranking de monedas';
     case 'auctionReveal': { const n = nomineesOf(cat)[st.idx]; return `Revelar ganador: ${n ? n.name : ''}`; }
   }
   return st.phase;
@@ -417,10 +425,19 @@ const HAT_NAMES = { 'svg:cowboy': 'sombrero vaquero', 'svg:party': 'gorrito de f
 // earlier versions offered face emojis as hats; show them as the matching drawing
 function normHat(h) { return h === '🤠' ? 'svg:cowboy' : h === '🎉' ? 'svg:party' : h; }
 function hatURL(h) { const k = h.slice(4); return 'data:image/svg+xml;utf8,' + encodeURIComponent(HAT_SVG[k] || ''); }
-function hatHTML(h, px) {
+// Hats stack like a tower: each one sits on top of the previous, tilting a little left and right
+function hatsOf(uid) {
+  const ef = (S.effects && S.effects[uid]) || {};
+  const list = ef.hat ? [ef.hat] : [];
+  Object.entries(ef.hats || {}).sort((a, b) => ((a[1] && a[1].t) || 0) - ((b[1] && b[1].t) || 0) || (a[0] < b[0] ? -1 : 1)).forEach(([, v]) => { if (v && v.h) list.push(v.h); });
+  return list.slice(0, 30);
+}
+function hatHTML(h, px, i = 0) {
   h = normHat(h);
-  if (h.startsWith('svg:')) return `<img class="hat hat-img" src="${hatURL(h)}" style="width:${Math.round(px * (h === 'svg:party' ? 0.62 : 1.15))}px" alt="">`;
-  return `<span class="hat" style="font-size:${px}px">${esc(h)}</span>`;
+  const lift = i ? `top:${-Math.round(i * px * 0.46)}px;` : '';
+  const tilt = i ? `--tilt:${i % 2 ? 9 : -14}deg;` : '';
+  if (h.startsWith('svg:')) return `<img class="hat hat-img" src="${hatURL(h)}" style="${lift}${tilt}width:${Math.round(px * (h === 'svg:party' ? 0.62 : 1.15))}px" alt="">`;
+  return `<span class="hat" style="${lift}${tilt}font-size:${px}px">${esc(h)}</span>`;
 }
 const HAT_IMGS = {};
 function hatImg(h) { if (!HAT_IMGS[h]) { HAT_IMGS[h] = new Image(); HAT_IMGS[h].src = hatURL(h); } return HAT_IMGS[h]; }
@@ -499,7 +516,7 @@ async function resolveAuction(catId, idx) {
       if (pick.k === 'refund') o['ledger/' + newId() + 'r'] = { u: win.u, amt: win.a, why: 'Caja misteriosa: reembolso', t: DB.now() };
       eff = ['double', 'shield', 'steal'].includes(pick.k) ? pick.k : null;
       if (pick.k === 'rubber') o[`effects/${win.u}/rubber`] = true;
-      if (pick.k === 'hat') { const h = HATS[Math.floor(Math.random() * HATS.length)]; o[`effects/${win.u}/hat`] = h; res.note = `La caja tenía un sombrero: ${HAT_NAMES[h] || h}`; }
+      if (pick.k === 'hat') { const h = HATS[Math.floor(Math.random() * HATS.length)]; o[`effects/${win.u}/hats/${newId()}`] = { h, t: DB.now() }; res.note = `La caja tenía un sombrero: ${HAT_NAMES[h] || h}`; }
       if (pick.k === 'emoji') {
         const free = SPECIAL_EMOJIS.filter(e => !takenEmojis().includes(e));
         if (free.length) { const e = free[Math.floor(Math.random() * free.length)]; o[`effects/${win.u}/emoji`] = e; res.note = `La caja tenía un emoji exclusivo: ${e}. Nadie más lo puede usar.`; }
@@ -511,7 +528,7 @@ async function resolveAuction(catId, idx) {
       if (nx) { o[`effects/${win.u}/double`] = nx; res.note = res.note || `Su voto vale doble en "${getCat(nx).title}".`; }
       else res.note = res.note || 'Ya no quedan votaciones. Pésima inversión.';
     }
-    if (eff === 'shield') { o[`effects/${win.u}/shield`] = true; res.note = res.note || 'Nadie le puede robar el resto de la noche.'; }
+    if (eff === 'shield') { o[`effects/${win.u}/inv/${newId()}`] = { k: 'shield', ch: SHOP.shield.ch, t: DB.now() }; res.note = res.note || `Escudo con ${SHOP.shield.ch} cargas en su inventario.`; }
     if (eff === 'steal') { o[`effects/${win.u}/pending/steal`] = { type: 'steal', item: it.name || '' }; res.note = res.note || 'Ahora elige a quién robarle 30 monedas.'; }
     if (eff === 'vandal') { o[`effects/${win.u}/pending/vandal`] = { type: 'vandal', item: it.name || '' }; res.note = 'Ahora elige a quién le dibuja encima del avatar.'; }
     if (eff === 'hat') { o[`effects/${win.u}/pending/hat`] = { type: 'hat' }; res.note = 'Ahora elige su sombrero.'; }
@@ -525,12 +542,147 @@ async function resolveAuction(catId, idx) {
 async function doSteal(target) {
   const me = DB.uid;
   await DB.remove(`effects/${me}/pending/steal`);
-  if (S.effects && S.effects[target] && S.effects[target].shield) { await announce(`${playerName(me)} intentó robarle a ${playerName(target)}, pero tenía escudo`); return 0; }
+  const sh = await tryShield(target);
+  if (sh) { await logItem({ u: me, k: 'steal_m', a: 'block', to: target }); await announce(`${playerName(me)} intentó robarle a ${playerName(target)}, pero rebotó en su escudo${sh.left == null ? '' : sh.left ? ` (le quedan ${sh.left})` : ' (se rompió)'}`); return 0; }
   const amt = Math.min(30, Math.max(0, coinsOf(target)));
   const t = DB.now();
   await DB.update('ledger', { [newId() + 'a']: { u: target, amt: -amt, why: 'Le robó ' + playerName(me), t }, [newId() + 'b']: { u: me, amt, why: 'Le robó a ' + playerName(target), t } });
   await announce(`${playerName(me)} le robó ${amt} monedas a ${playerName(target)}`);
   return amt;
+}
+
+/* ---------- Tienda, inventario y robos ----------
+   The shop is open all night. The host drops "tandas" (restocks) from the show flow; stock and prices scale with
+   how many of each item are already in play and how rich the room is. Slot items live in a 2 slot inventory. */
+const INV_SLOTS = 2;
+const SHOP = {
+  shield: { name: 'Escudo', desc: 'Bloquea 3 robos. Cuando bloquea, el ladrón pierde lo que pagó.', base: 50, per: 0.3, slot: true, ch: 3 },
+  steal_s: { name: 'Carterista', desc: 'Roba 15 monedas a quien elijas.', base: 20, per: 0.45, slot: true, amt: 15 },
+  steal_m: { name: 'Asalto', desc: 'Roba 40 monedas a quien elijas.', base: 45, per: 0.3, slot: true, amt: 40 },
+  steal_p: { name: 'Atraco', desc: 'Roba el 25% de las monedas de quien elijas. Nadie sabe cuánto se llevó.', base: 70, per: 0.18, slot: true, pct: 25 },
+  double: { name: 'Voto doble', desc: 'Tu voto vale doble en la votación abierta o en la siguiente.', base: 35, per: 0.25, slot: true },
+  hat: { name: 'Sombrero', desc: 'Se apila encima de tu torre de sombreros. Se puede comprar varias veces.', base: 15, per: 1, keep: true },
+  emoji: { name: 'Emoji exclusivo', desc: 'Un emoji de reacción que nadie más puede usar.', base: 40, per: 0.12 }
+};
+const SHOP_ICON = { shield: 'ESC', steal_s: 'R15', steal_m: 'R40', steal_p: '25%', double: 'x2', hat: 'SOM', emoji: 'EMO' };
+const isSteal = k => k === 'steal_s' || k === 'steal_m' || k === 'steal_p';
+function invOf(uid) { const inv = (S.effects && S.effects[uid] && S.effects[uid].inv) || {}; return Object.entries(inv).filter(([, v]) => v && v.k).map(([id, v]) => ({ id, ...v })).sort((a, b) => (a.t || 0) - (b.t || 0)); }
+function inPlay(k) {
+  if (k === 'hat') return Object.keys(S.players || {}).reduce((n, u) => n + hatsOf(u).length, 0);
+  if (k === 'emoji') return takenEmojis().length;
+  return Object.keys(S.effects || {}).reduce((n, u) => n + invOf(u).filter(i => i.k === k).length, 0);
+}
+function roomSize() { return Math.max(1, Object.keys(S.players || {}).length); }
+function wealthFactor() { const v = Object.values(coinBalances()); if (!v.length) return 1; return Math.min(3, Math.max(1, v.reduce((a, b) => a + b, 0) / v.length / START_COINS)); }
+function shopPrice(k) {
+  const it = SHOP[k], sold = (S.shop && S.shop.sold && S.shop.sold[k]) || 0;
+  const raw = it.base * wealthFactor() * (1 + 0.6 * inPlay(k) / roomSize()) * (1 + 0.05 * sold);
+  return Math.max(5, Math.round(raw / 5) * 5);
+}
+function tandaStock(k) {
+  const it = SHOP[k], want = Math.max(1, Math.round(roomSize() * it.per));
+  return it.keep ? want : Math.max(1, want - Math.floor(inPlay(k) / 2));
+}
+function shopStock(k) { return (S.shop && S.shop.items && S.shop.items[k] && S.shop.items[k].stock) || 0; }
+function logItem(e) { return DB.set('itemlog/' + newId(), { ...e, t: DB.now() }); }
+async function dropTanda(cat) {
+  if (S.shop && S.shop.cat === cat.id) return; // already dropped for this step
+  const pick = cat.items && Object.keys(cat.items).filter(k => cat.items[k] && SHOP[k]).length ? Object.keys(cat.items).filter(k => cat.items[k] && SHOP[k]) : Object.keys(SHOP);
+  const o = { cat: cat.id, t: DB.now(), tanda: ((S.shop && S.shop.tanda) || 0) + 1, list: pick };
+  pick.forEach(k => { const add = tandaStock(k); o[`items/${k}/stock`] = shopStock(k) + add; o[`items/${k}/last`] = add; });
+  await DB.update('shop', o);
+}
+// returns null when there is no shield, otherwise { left } (null left = the old unlimited auction shield)
+async function tryShield(target) {
+  const ef = (S.effects && S.effects[target]) || {};
+  if (ef.shield) return { left: null };
+  const sh = invOf(target).find(i => i.k === 'shield'); if (!sh) return null;
+  const left = Math.max(0, (sh.ch || 1) - 1);
+  await DB.set(`effects/${target}/inv/${sh.id}`, left ? { ...sh, id: null, ch: left } : null);
+  return { left };
+}
+async function buyItem(k, choice) {
+  const it = SHOP[k], me = DB.uid;
+  if (it.slot && invOf(me).length >= INV_SLOTS) return toast('Tu inventario está lleno. Usá o tirá algo primero.', 3500);
+  if (k === 'emoji' && (!choice || takenEmojis().includes(choice))) return toast('Ese emoji ya tiene dueño. Elegí otro.');
+  if (k === 'hat' && !choice) return toast('Elegí un sombrero');
+  const price = shopPrice(k);
+  if (coinsOf(me) < price) return toast(`No te alcanza: cuesta ${price} y tenés ${coinsOf(me)}.`, 3500);
+  const r = await DB.txn(`shop/items/${k}/stock`, n => (n || 0) > 0 ? n - 1 : undefined);
+  if (!r || !r.committed) return toast('Se agotó. Esperá la próxima tanda.', 3500);
+  const t = DB.now(), o = {};
+  o['ledger/' + newId()] = { u: me, amt: -price, why: 'Tienda: ' + it.name, t };
+  if (it.slot) o[`effects/${me}/inv/${newId()}`] = { k, t, ...(it.ch ? { ch: it.ch } : {}) };
+  if (k === 'hat') o[`effects/${me}/hats/${newId()}`] = { h: choice, t };
+  if (k === 'emoji') o[`effects/${me}/emoji`] = choice;
+  o['itemlog/' + newId()] = { u: me, k, a: 'buy', p: price, t };
+  await DB.update('', o);
+  DB.txn(`shop/sold/${k}`, n => (n || 0) + 1);
+  if (k === 'hat') announce(`${playerName(me)} ya lleva ${hatsOf(me).length + 1} sombreros en la cabeza`);
+  else if (k !== 'emoji') announce(`Alguien compró un ${it.name}`);
+  toast(`Compraste ${it.name} por ${price}`, 2500);
+}
+async function dropItem(slotId) {
+  const it = invOf(DB.uid).find(i => i.id === slotId); if (!it) return;
+  await DB.remove(`effects/${DB.uid}/inv/${slotId}`); await logItem({ u: DB.uid, k: it.k, a: 'drop' });
+}
+async function useDouble(slotId) {
+  const st = S.stage || {}, cat = curCat();
+  const open = cat && (cat.type === 'classic' || cat.type === 'draw') && !(S.results && S.results[cat.id]) ? cat.id : null;
+  const target = open || nextVoteCatAfter(st.cat || (catsSorted()[0] || {}).id) || ((catsSorted().find(c => (c.type === 'classic' || c.type === 'draw') && !(S.results && S.results[c.id])) || {}).id);
+  if (!target) return toast('Ya no quedan votaciones');
+  await DB.update(`effects/${DB.uid}`, { double: target, [`inv/${slotId}`]: null });
+  await logItem({ u: DB.uid, k: 'double', a: 'use', cat: target });
+  toast(`Tu voto vale doble en "${getCat(target).title}"`, 3500);
+}
+async function useSteal(slotId, target) {
+  const me = DB.uid; const it0 = invOf(me).find(i => i.id === slotId); if (!it0 || !target || target === me) return;
+  const it = SHOP[it0.k];
+  await DB.remove(`effects/${me}/inv/${slotId}`);
+  const sh = await tryShield(target);
+  if (sh) {
+    await logItem({ u: me, k: it0.k, a: 'block', to: target });
+    return announce(`${playerName(me)} le lanzó un ${it.name} a ${playerName(target)}, pero rebotó en su escudo${sh.left == null ? '' : sh.left ? ` (le quedan ${sh.left})` : ' (se rompió)'}`);
+  }
+  const bal = Math.max(0, coinsOf(target));
+  const amt = it.pct ? Math.floor(bal * it.pct / 100) : Math.min(it.amt, bal);
+  if (amt <= 0) { await logItem({ u: me, k: it0.k, a: 'fail', to: target }); return announce(`${playerName(me)} intentó robarle a ${playerName(target)}, pero no tenía ni una moneda`); }
+  const t = DB.now();
+  await DB.update('', { ['ledger/' + newId() + 'a']: { u: target, amt: -amt, why: 'Le robó ' + playerName(me), t }, ['ledger/' + newId() + 'b']: { u: me, amt, why: 'Le robó a ' + playerName(target), t }, ['itemlog/' + newId()]: { u: me, k: it0.k, a: 'use', to: target, amt, t } });
+  announce(it.pct ? `${playerName(me)} le hizo un atraco a ${playerName(target)}. Nadie sabe cuánto se llevó.` : `${playerName(me)} le robó ${amt} monedas a ${playerName(target)}`);
+}
+function itemLogText(l) {
+  const n = SHOP[l.k] ? SHOP[l.k].name : l.k, who = playerName(l.u), to = l.to ? playerName(l.to) : '';
+  switch (l.a) {
+    case 'buy': return `${who} compró ${n} por ${l.p}`;
+    case 'use': return l.to ? `${who} usó ${n} contra ${to}${l.amt != null ? ` (+${l.amt})` : ''}` : `${who} usó ${n}${l.cat && getCat(l.cat) ? ` en "${getCat(l.cat).title}"` : ''}`;
+    case 'block': return `El escudo de ${to} bloqueó el ${n} de ${who}`;
+    case 'fail': return `${who} usó ${n} contra ${to}, pero no tenía monedas`;
+    case 'drop': return `${who} tiró su ${n}`;
+  }
+  return `${who}: ${l.a} ${n}`;
+}
+function itemsInPlaySummary() {
+  const c = k => inPlay(k);
+  const robos = c('steal_s') + c('steal_m') + c('steal_p');
+  return [[c('shield'), 'escudo', 'escudos'], [robos, 'robo guardado', 'robos guardados'], [c('double'), 'voto doble', 'votos dobles'], [c('hat'), 'sombrero', 'sombreros']].filter(([n]) => n).map(([n, one, many]) => `<span class="inplay"><b>${n}</b> ${n === 1 ? one : many}</span>`).join('');
+}
+function rankingHTML(sub) {
+  const rows = Object.entries(coinBalances()).filter(([u]) => S.players && S.players[u]).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  const half = Math.ceil(rows.length / 2);
+  const col = list => list.map(([u, n], i) => `<div class="lbr rkrow"><span class="rk">${i + 1}</span>${avatarHTML(u, 54)}<span class="grow">${esc(playerName(u))}</span><span class="sc2">${coinHTML(n)}</span></div>`).join('');
+  return `<div class="sc sc-rank"><div class="kicker">${esc(sub || 'Pollo Monedas')}</div><div class="sc-title-sm" style="font-size:70px">Ranking de monedas</div>
+    <div class="rank-cols"><div class="lb">${col(rows.slice(0, half))}</div><div class="lb">${col(rows.slice(half)).replace(/<span class="rk">(\d+)<\/span>/g, (m, d) => `<span class="rk">${+d + half}</span>`)}</div></div>
+    <div class="inplay-row"><span class="kicker" style="font-size:20px">En juego ahora</span>${itemsInPlaySummary() || '<span class="inplay">Nada todavía</span>'}</div></div>`;
+}
+function shopDropHTML(cat) {
+  const list = (S.shop && S.shop.list) || Object.keys(SHOP);
+  const all = Object.keys(SHOP).filter(k => list.includes(k) || shopStock(k) > 0);
+  const feed = Object.values(S.itemlog || {}).filter(l => l && l.a === 'buy' && S.shop && l.t >= S.shop.t).sort((a, b) => b.t - a.t).slice(0, 5)
+    .map(l => `<div class="feed-row">${l.k === 'hat' || l.k === 'emoji' ? esc(playerName(l.u)) : 'Alguien'} compró <b>${esc(SHOP[l.k].name)}</b></div>`).join('');
+  return `<div class="sc sc-shop"><div class="kicker">Tanda ${(S.shop && S.shop.tanda) || 1} en la tienda</div><h1 class="cat-title" style="font-size:72px">${esc(cat.title || 'Llegó mercancía')}</h1>${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}
+    <div class="shop-grid">${all.map(k => { const n = shopStock(k); return `<div class="shop-card ${n ? '' : 'out'}"><div class="sico">${SHOP_ICON[k]}</div><div class="sn">${esc(SHOP[k].name)}</div><div class="sd">${esc(SHOP[k].desc)}</div><div class="sp">${coinHTML(shopPrice(k))}<span class="ss">${n ? `quedan ${n}` : 'AGOTADO'}</span></div></div>`; }).join('')}</div>
+    <div class="shop-feed">${feed || '<div class="feed-row">La tienda está abierta en tu teléfono, pestaña Tienda</div>'}</div></div>`;
 }
 
 /* ---------- Billar de avatares ----------
@@ -683,10 +835,11 @@ function drawPoolTable(ctx, W, H, balls, R, o = {}) {
     const ring = o.me === b.u ? '#ffffff' : (o.ready && o.ready[b.u]) ? '#2ec27e' : uidColor(b.u);
     ctx.lineWidth = (o.me === b.u ? 4 : 3) * k; ctx.strokeStyle = ring; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
     if (S.effects && S.effects[b.u] && S.effects[b.u].rubber) { const rc = rubberChickenImg(); if (rc.complete) ctx.drawImage(rc, x - r * 0.9, y + r * 0.35, r * 1.8, r * 1.8); }
-    const hat = S.effects && S.effects[b.u] && S.effects[b.u].hat;
-    const hn = hat && normHat(hat);
-    if (hn && hn.startsWith('svg:')) { const hi = hatImg(hn); if (hi.complete) { ctx.save(); ctx.translate(x, y - r * 1.05); ctx.rotate(-0.2); const hw = r * (hn === 'svg:party' ? 0.85 : 1.5), hh = hw * hi.naturalHeight / (hi.naturalWidth || 1); ctx.drawImage(hi, -hw / 2, -hh / 2, hw, hh); ctx.restore(); } }
-    else if (hat) { ctx.save(); ctx.translate(x, y - r * 0.95); ctx.rotate(-0.2); ctx.font = `${Math.round(r * 1.25)}px 'Noto Color Emoji','Apple Color Emoji','Segoe UI Emoji',sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(hat, 0, 0); ctx.restore(); }
+    hatsOf(b.u).slice(0, 12).forEach((hat, hi_) => {
+      const hn = normHat(hat), up = hi_ * r * 0.62, rot = hi_ % 2 ? 0.15 : -0.2;
+      if (hn.startsWith('svg:')) { const hi = hatImg(hn); if (hi.complete) { ctx.save(); ctx.translate(x, y - r * 1.05 - up); ctx.rotate(rot); const hw = r * (hn === 'svg:party' ? 0.85 : 1.5), hh = hw * hi.naturalHeight / (hi.naturalWidth || 1); ctx.drawImage(hi, -hw / 2, -hh / 2, hw, hh); ctx.restore(); } }
+      else { ctx.save(); ctx.translate(x, y - r * 0.95 - up); ctx.rotate(rot); ctx.font = `${Math.round(r * 1.25)}px 'Noto Color Emoji','Apple Color Emoji','Segoe UI Emoji',sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(hat, 0, 0); ctx.restore(); }
+    });
     if (o.names) { ctx.font = `700 ${Math.max(10, Math.round(12 * k * 1.3))}px ${FB()}`; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillStyle = '#fff'; ctx.shadowColor = '#000'; ctx.shadowBlur = 4; ctx.fillText(playerName(b.u), x, y + r + 3 * k); ctx.shadowBlur = 0; }
   }
 }
@@ -748,6 +901,7 @@ async function goTo(step) {
   if (cat && st.phase === 'poolAim') { await preparePoolRound(cat.id, st.idx); st.endsAt = DB.now() + ((cat && cat.seconds) || 15) * 1000; }
   if (cat && st.phase === 'poolShot') await simulatePoolRound(cat.id, st.idx);
   if (cat && st.phase === 'poolScores') await payPool(cat.id);
+  if (cat && st.phase === 'shopDrop') await dropTanda(cat);
   if (cat && cat.type !== 'guess' && (st.phase === 'closed' || (st.phase === 'reveal' && !S.results[cat.id]))) await computeResults(cat.id);
   if (cat && st.phase === 'guessScores') await computeGuessResults(cat.id);
   await DB.set('stage', st);
@@ -1043,6 +1197,8 @@ function stageContent() {
         ${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}${cat.proposer ? `<div class="byline">Propuesta por <b>${esc(cat.proposer)}</b></div>` : ''}${live}</div>`;
     }
     case 'auctionBid': case 'auctionReveal': return auctionHTML(cat, st);
+    case 'shopDrop': return shopDropHTML(cat);
+    case 'ranking': return rankingHTML(cat.title);
     case 'poolAim': case 'poolShot':
       return `<div class="sc" style="justify-content:flex-start;padding-top:26px"><div class="row" style="width:1360px;justify-content:space-between">
         <div style="text-align:left"><div class="kicker">${esc(cat.title)}</div><div class="sc-title-sm" style="font-size:44px">Ronda ${st.idx} de ${cat.rounds || 3}${st.phase === 'poolAim' ? ': a apuntar' : ''}</div></div>
@@ -1219,7 +1375,8 @@ function stageKey() {
   return JSON.stringify([p, st.cat, st.idx, st.t, V.cats, V.results, V.config,
     ['gallery', 'guessing', 'guessReveal', 'guessScores', 'voting', 'reveal', 'closed'].includes(p) ? V.drawings : 0,
     p === 'hall' ? V.hall : 0, p === 'oracle' || p === 'guessScores' || p === 'guessReveal' ? [V.votes, V.guesses, V.players] : 0,
-    p === 'reveal' ? V.votes : 0, p === 'auctionReveal' ? V.auction : 0, ['poolAim', 'poolShot', 'collab'].includes(p) ? 0 : V.effects, p === 'oracle' ? V.ledger : 0, p === 'poolScores' ? V.pool : 0]);
+    p === 'reveal' ? V.votes : 0, p === 'auctionReveal' ? V.auction : 0, ['poolAim', 'poolShot', 'collab'].includes(p) ? 0 : V.effects, p === 'oracle' ? V.ledger : 0, p === 'poolScores' ? V.pool : 0,
+    p === 'shopDrop' ? [V.shop, V.itemlog, V.effects, V.ledger] : 0, p === 'ranking' ? [V.ledger, V.effects, V.players] : 0]);
 }
 function setBind(root, k, html) {
   root.querySelectorAll(`[data-bind="${k}"]`).forEach(el => { if (el._h !== html) { el._h = html; el.innerHTML = html; } });
@@ -1430,7 +1587,7 @@ const StageView = {
       <canvas class="stage-overlay" id="ov" width="1600" height="900"></canvas>
       <div id="vidLayer"></div>
       <div class="stage-overlay" id="reactLayer"></div>
-      <div class="stage-corner" data-bind="appeals"></div><div class="announce-slot" data-bind="announce"></div></div></div>
+      <div class="stage-corner" data-bind="appeals"></div><div id="rankLayer"></div><div class="announce-slot" data-bind="announce"></div></div></div>
       <button class="btn gold sound-btn" id="soundBtn">Activar sonido</button>
       <div class="stage-toolbar"><button class="btn small" id="fsBtn">Pantalla completa</button></div>`;
     const fit = () => { $('#scaler').style.transform = `scale(${Math.min(innerWidth / 1600, innerHeight / 900)})`; };
@@ -1462,6 +1619,8 @@ const StageView = {
     }
     patchStage($('#scaler'));
     this.syncVideo();
+    const ov = S.overlay && S.overlay.on, rk = ov ? JSON.stringify([V.ledger, V.effects, V.players, S.overlay.t]) : '';
+    const rl = $('#rankLayer'); if (rl._k !== rk) { rl._k = rk; rl.className = ov ? 'rank-ov' : ''; rl.innerHTML = ov ? rankingHTML('Ranking en vivo') : ''; if (ov && !this.rankSfx) SFX.go(); this.rankSfx = ov; }
   },
   syncVideo() {
     const layer = $('#vidLayer'); if (!layer) return;
@@ -1507,7 +1666,7 @@ const StageView = {
       case 'intro': if (cat && cat.type === 'memoriam') SFX.sad(); else SFX.whoosh(); break;
       case 'drawing': case 'collab': case 'voting': SFX.go(); break;
       case 'end': SFX.fanfare(); this.burst(); break;
-      case 'auctionBid': case 'poolAim': SFX.go(); break;
+      case 'auctionBid': case 'poolAim': case 'shopDrop': case 'ranking': SFX.go(); break;
       case 'poolShot': break;
       case 'poolScores': SFX.fanfare(); this.burst(); break;
       case 'auctionReveal': {
@@ -1607,12 +1766,12 @@ const PlayerView = {
     this.doodleMirror = null;
     app.innerHTML = `<div class="p-wrap"><div class="p-head">${logoSVG(40)}<div class="ttl">${esc(S.config.title || 'Pollo Awards')}</div><button class="chip" id="meChip"></button></div>
       ${DEMO ? '<div class="demo-banner">Modo demo: solo funciona en este navegador</div>' : ''}
-      <div class="p-tabs"><button data-tab="live">En vivo</button><button data-tab="hall">Salón de la Fama</button></div>
+      <div class="p-tabs"><button data-tab="live">En vivo</button><button data-tab="shop">Tienda<i class="tab-dot hidden" id="shopDot"></i></button><button data-tab="hall">Salón de la Fama</button></div>
       <div id="ppending"></div><div id="pmain"></div><div class="doodle-box hidden" id="doodleBox"><div class="hint">Dibujá encima de la vista previa y aparece en la pantalla compartida. Se borra solo.</div>
         <div class="doodle-stage"><div id="doodleMirror"></div><canvas id="doodleCv"></canvas></div><div id="doodleTb"></div></div></div>
       <div class="bottom-bar"><div class="inner" id="pbar"></div></div>`;
     $('#meChip').onclick = () => { this.editingProfile = true; this.render(); };
-    $$('.p-tabs button').forEach(b => b.onclick = () => { this.tab = b.dataset.tab; this.key = null; this.render(); });
+    $$('.p-tabs button').forEach(b => b.onclick = () => { this.tab = b.dataset.tab; this.key = null; this.shopUse = null; this.shopPick = null; if (this.tab === 'shop') this.seenTanda = (S.shop && S.shop.t) || 0; this.render(); });
   },
   renderBar() {
     const me = S.players[DB.uid];
@@ -1620,6 +1779,18 @@ const PlayerView = {
     if ($('#meChip')._h !== chip) { $('#meChip')._h = chip; $('#meChip').innerHTML = chip; }
     renderPending();
     $$('.p-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === this.tab));
+    const tt = (S.shop && S.shop.t) || 0;
+    if (this.seenTanda == null) this.seenTanda = tt;
+    if (tt > this.seenTanda && this.tab === 'shop') this.seenTanda = tt;
+    if (tt && tt !== this.toastTanda) { if (this.toastTanda != null && this.tab !== 'shop') toast('Llegó una tanda nueva a la tienda', 3500); this.toastTanda = tt; }
+    $('#shopDot').classList.toggle('hidden', !(tt > this.seenTanda));
+    if (this.logSeen == null) this.logSeen = DB.now();
+    const hits = Object.values(S.itemlog || {}).filter(l => l && l.to === DB.uid && l.t > this.logSeen);
+    if (hits.length) {
+      this.logSeen = Math.max(...hits.map(l => l.t));
+      const l = hits.sort((a, b) => b.t - a.t)[0];
+      toast(l.a === 'block' ? `Tu escudo bloqueó un ${SHOP[l.k].name} de ${playerName(l.u)}` : l.a === 'use' ? `${playerName(l.u)} te robó ${l.amt} monedas` : `${playerName(l.u)} intentó robarte`, 4500);
+    }
     const ph = (S.stage || {}).phase;
     const appeal = ['closed', 'reveal', 'guessReveal', 'guessScores'].includes(ph);
     const doodle = S.config.allowDoodle !== false;
@@ -1663,6 +1834,11 @@ const PlayerView = {
   },
   renderMain() {
     const el = $('#pmain');
+    if (this.tab === 'shop') {
+      if (this.key !== 'shop') { this.key = 'shop'; this.destroyPads(); this.mirror = null; el._shopH = null; }
+      buildShop(el, this);
+      return;
+    }
     if (this.tab === 'hall') {
       const k = 'hall' + V.hall;
       if (this.key !== k) { this.key = k; this.destroyPads(); el.innerHTML = playerHallHTML(); }
@@ -1681,6 +1857,11 @@ const PlayerView = {
     if (cat && p === 'collab') return buildCollab(el, cat, this);
     if (cat && p === 'auctionBid') return buildBid(el, cat, st.idx);
     if (cat && p === 'poolAim') return buildPoolAim(el, cat, st.idx);
+    if (cat && p === 'shopDrop') {
+      el.innerHTML = `<div class="p-title">Tanda nueva en la tienda</div><div class="p-sub">Hay stock limitado. Lo que no se compre se queda para después.</div><button class="btn gold big" style="width:100%;margin-top:12px" id="goShop">Abrir la tienda</button>`;
+      $('#goShop').onclick = () => { this.tab = 'shop'; this.key = null; this.seenTanda = (S.shop && S.shop.t) || 0; this.render(); };
+      return;
+    }
     if (cat && p === 'poolShot') {
       el.innerHTML = `<div class="p-title">Ronda ${st.idx}</div><div class="p-sub">Los tiros salieron. Mirá la pantalla o seguilo aquí.</div>
         <canvas class="pool-cv pool-phone" width="1000" height="500" data-me="${esc(DB.uid)}"></canvas><div data-bind="poolme"></div>`;
@@ -1691,7 +1872,7 @@ const PlayerView = {
       intro: 'Nueva categoría', nominee: 'Conociendo a los nominados', summary: 'Ya casi se vota...',
       closed: 'Votación cerrada. <b>Mirá la pantalla.</b>', reveal: 'Revelando resultados', gallery: 'La galería',
       guessReveal: '¿Le atinaste?', guessScores: 'Resultados de la ronda', collabDone: 'Obra terminada',
-      memoriam: 'Un momento de silencio', poolScores: 'Resultados del billar', auctionReveal: 'Abriendo las ofertas', intro: 'Nueva categoría', slide: '', oracle: 'Premios especiales', hall: 'Salón de la Fama', end: 'Fin de la ceremonia'
+      memoriam: 'Un momento de silencio', poolScores: 'Resultados del billar', ranking: '¿Cómo vas? Tu saldo lo ves solo vos, en tu chip de arriba.', auctionReveal: 'Abriendo las ofertas', intro: 'Nueva categoría', slide: '', oracle: 'Premios especiales', hall: 'Salón de la Fama', end: 'Fin de la ceremonia'
     };
     el.innerHTML = `<div class="hint">${hints[p] || ''}</div><div id="pmirror"></div><div id="pextra"></div>`;
     this.mirror = makeMirror($('#pmirror'));
@@ -1812,6 +1993,54 @@ function patchBid(el, cat, idx) {
   const st = S.stage || {}; const closed = st.endsAt && DB.now() > st.endsAt;
   setBind(el, 'bidstatus', mine ? `<div class="status-ok">Tu oferta secreta: ${mine.a} monedas${closed ? '' : '. Podés cambiarla.'}</div>` : (closed ? '<div class="status-ok" style="border-color:var(--comb);color:#ffd0c4;background:#ff5a3622">Se acabó el tiempo</div>' : ''));
 }
+// The shop tab: inventory with 2 slots on top, then what is for sale
+function buildShop(el, view) {
+  const me = DB.uid, inv = invOf(me), coins = coinsOf(me);
+  const others = Object.keys(S.players || {}).filter(u => u !== me).sort((a, b) => playerName(a).localeCompare(playerName(b)));
+  const slots = range(INV_SLOTS).map(i => {
+    const it = inv[i];
+    if (!it) return '<div class="slot empty"><span>Espacio vacío</span></div>';
+    const d = SHOP[it.k], using = view.shopUse === it.id;
+    const action = isSteal(it.k) ? `<button class="btn small red" data-use="${it.id}">Usar</button>` : it.k === 'double' ? `<button class="btn small gold" data-dbl="${it.id}">Usar</button>` : '<span class="muted" style="font-size:12px">Activo</span>';
+    return `<div class="slot k-${isSteal(it.k) ? 'steal' : it.k}"><div class="sico">${SHOP_ICON[it.k]}</div><div class="grow"><b>${esc(d.name)}</b>${it.ch ? `<div class="muted" style="font-size:12px">${it.ch} carga${it.ch === 1 ? '' : 's'}</div>` : ''}</div>${action}<button class="mini-btn" data-drop="${it.id}">Tirar</button>
+      ${using ? `<div class="use-box"><select id="useT"><option value="">Elegí a tu víctima</option>${others.map(u => `<option value="${u}">${esc(playerName(u))}</option>`).join('')}</select><button class="btn red" id="useGo">${esc(d.name)}</button><button class="mini-btn" id="useX">Cancelar</button></div>` : ''}</div>`;
+  }).join('');
+  const sale = Object.keys(SHOP).filter(k => shopStock(k) > 0 || (S.shop && (S.shop.list || []).includes(k)));
+  const extra = k => {
+    if (view.shopPick !== k) return '';
+    if (k === 'hat') return `<div class="pick-row">${HATS.map(h => `<button class="pick" data-pk="${esc(h)}">${normHat(h).startsWith('svg:') ? `<img src="${hatURL(normHat(h))}" style="width:34px" alt="">` : esc(h)}</button>`).join('')}</div>`;
+    if (k === 'emoji') { const free = SPECIAL_EMOJIS.filter(e => !takenEmojis().includes(e)); return `<div class="pick-row">${free.map(e => `<button class="pick" data-pk="${esc(e)}">${esc(e)}</button>`).join('') || '<span class="muted">Ya no quedan emojis libres</span>'}</div>`; }
+    return '';
+  };
+  const cards = sale.map(k => {
+    const n = shopStock(k), pr = shopPrice(k), d = SHOP[k];
+    const blocked = !n ? 'Agotado' : pr > coins ? 'No te alcanza' : d.slot && inv.length >= INV_SLOTS ? 'Inventario lleno' : '';
+    return `<div class="shop-item ${n ? '' : 'out'}"><div class="sico">${SHOP_ICON[k]}</div><div class="grow"><b>${esc(d.name)}</b><div class="muted" style="font-size:12.5px">${esc(d.desc)}</div><div class="si-meta">${coinHTML(pr, 's')}<span>${n ? `quedan ${n}` : 'agotado'}</span>${d.slot ? '<span>usa 1 espacio</span>' : ''}</div></div>
+      <button class="btn small ${blocked ? '' : 'gold'}" data-buy="${k}" ${blocked ? 'disabled' : ''}>${blocked || 'Comprar'}</button>${extra(k)}</div>`;
+  }).join('');
+  const ef = (S.effects && S.effects[me]) || {};
+  const html = `<div class="shop-head"><div>${avatarHTML(me, 54)}</div><div class="grow"><div class="p-title" style="margin:0">Tienda</div><div class="muted">Tenés ${coinHTML(coins, 's')} (solo vos lo ves)</div></div></div>
+    <div class="section-label">Tu inventario (${inv.length}/${INV_SLOTS})</div><div class="slots">${slots}</div>
+    ${ef.double && getCat(ef.double) && !(S.results && S.results[ef.double]) ? `<div class="status-ok">Voto doble activo en "${esc(getCat(ef.double).title)}"</div>` : ''}
+    <div class="section-label">A la venta${S.shop && S.shop.tanda ? ` (tanda ${S.shop.tanda})` : ''}</div>
+    ${sale.length ? `<div class="shop-list">${cards}</div>` : '<div class="hint">La tienda abre con la primera tanda. Atento a la pantalla.</div>'}
+    <p class="muted" style="font-size:12.5px;margin-top:12px">Los precios suben mientras más objetos de ese tipo haya en juego y más monedas tenga la gente.</p>`;
+  if (el._shopH === html) return; // nothing visible changed: keep the DOM so taps never land on a node being replaced
+  el._shopH = html; el.innerHTML = html;
+  const sel = $('#useT', el); if (sel) { sel.value = view.useT || ''; sel.onchange = () => { view.useT = sel.value; }; }
+  let busy = false;
+  el.onclick = async e => {
+    const b = e.target.closest('button'); if (!b || busy) return;
+    const run = async f => { busy = true; b.disabled = true; try { await f(); } finally { busy = false; el._shopH = null; scheduleRender(); } };
+    if (b.dataset.buy) { const k = b.dataset.buy; if (k === 'hat' || k === 'emoji') { view.shopPick = view.shopPick === k ? null : k; el._shopH = null; return scheduleRender(); } return run(() => buyItem(k)); }
+    if (b.dataset.pk) { const k = view.shopPick; view.shopPick = null; return run(() => buyItem(k, b.dataset.pk)); }
+    if (b.dataset.drop) { if (!confirm('¿Tirar este objeto? No te devuelven nada.')) return; return run(() => dropItem(b.dataset.drop)); }
+    if (b.dataset.dbl) return run(() => useDouble(b.dataset.dbl));
+    if (b.dataset.use) { view.shopUse = b.dataset.use; el._shopH = null; return scheduleRender(); }
+    if (b.id === 'useX') { view.shopUse = null; el._shopH = null; return scheduleRender(); }
+    if (b.id === 'useGo') { const t = $('#useT').value; view.useT = ''; if (!t) return toast('Elegí a alguien'); const id = view.shopUse; view.shopUse = null; return run(() => useSteal(id, t)); }
+  };
+}
 // A prize that needs a choice from the winner (robbery, vandalism) stays pinned on their phone until done
 let pendingKey = null;
 function renderPending() {
@@ -1833,7 +2062,7 @@ function renderPending() {
     $$('[data-pick]', box).forEach(b => b.onclick = async () => {
       const v = b.closest('[data-pick]').dataset.pick;
       if (!isHat && takenEmojis().includes(v)) return toast('Alguien te lo ganó. Elegí otro.');
-      await DB.update(`effects/${DB.uid}`, { [pend.type]: v, [`pending/${pend.type}`]: null });
+      await DB.update(`effects/${DB.uid}`, isHat ? { [`hats/${newId()}`]: { h: v, t: DB.now() }, [`pending/${pend.type}`]: null } : { [pend.type]: v, [`pending/${pend.type}`]: null });
       await announce(isHat ? `${playerName(DB.uid)} estrena ${HAT_NAMES[v] || 'sombrero: ' + v}` : `${playerName(DB.uid)} ahora tiene su emoji exclusivo: ${v}`);
       toast(isHat ? 'Sombrero puesto' : 'Emoji exclusivo activado');
     });
@@ -2089,6 +2318,7 @@ const HostView = {
       + (st.cat && st.phase === 'collab' ? '<button class="btn small" data-q="clearc">Limpiar pizarra</button>' : '')
       + (currentVideo() ? '<button class="btn small" data-q="v-play">Reproducir</button><button class="btn small" data-q="v-pause">Pausar</button><button class="btn small" data-q="v-restart">Desde el inicio</button>' : '')
       + `<button class="btn small" data-q="doodle">${S.config.allowDoodle === false ? 'Permitir garabatos' : 'Bloquear garabatos'}</button><button class="btn small" data-q="clearink">Borrar garabatos</button>`
+      + `<button class="btn small ${S.overlay && S.overlay.on ? 'gold' : ''}" data-q="rank">${S.overlay && S.overlay.on ? 'Quitar ranking' : 'Ranking en pantalla'}</button>`
       + `<button class="btn small ${S.config.cam && S.config.cam.on ? 'gold' : ''}" data-q="cam">${S.config.cam && S.config.cam.on ? 'Apagar mi cámara' : 'Prender mi cámara'}</button>`;
     q.onclick = async e => {
       const b = e.target.closest('button'); if (!b) return; const s = S.stage || {};
@@ -2099,6 +2329,7 @@ const HostView = {
       if (b.dataset.q === 'doodle') { await DB.update('config', { allowDoodle: S.config.allowDoodle === false }); }
       if (b.dataset.q === 'clearink') DB.remove('ink');
       if (b.dataset.q === 'cam') DB.update('config/cam', { on: !(S.config.cam && S.config.cam.on) });
+      if (b.dataset.q === 'rank') DB.set('overlay', S.overlay && S.overlay.on ? null : { on: true, t: DB.now() });
       if (b.dataset.q && b.dataset.q.startsWith('v-')) DB.update('stage', { vcmd: { c: b.dataset.q.slice(2), t: DB.now() } });
     };
   },
@@ -2114,7 +2345,7 @@ const HostView = {
     if (st.endsAt) html += '<div class="stat">Tiempo <b data-bind="timer"></b></div>';
     if (S.appeals) html += `<div class="stat">Apelaciones <b>${S.appeals}</b></div>`;
     if (s._h !== html) { s._h = html; s.innerHTML = html; }
-    const qk = JSON.stringify([st.phase, st.cat, st.idx, S.config.allowDoodle, S.config.cam && S.config.cam.on, !!currentVideo()]);
+    const qk = JSON.stringify([st.phase, st.cat, st.idx, S.config.allowDoodle, S.config.cam && S.config.cam.on, !!currentVideo(), !!(S.overlay && S.overlay.on)]);
     if ($('#hquick')._k !== qk) { $('#hquick')._k = qk; this.renderQuick(); }
   }
 };
@@ -2243,6 +2474,8 @@ function buildCatEditor() {
     ${live ? `<label class="field"><span>${cat.type === 'collab' ? 'Tema de la pizarra' : 'Qué hay que dibujar'}</span><input type="text" data-f="prompt"></label>
       <label class="field" style="max-width:200px"><span>Segundos</span><input type="number" min="15" max="900" data-f="seconds"></label>` : ''}
     ${cat.type === 'pool' ? '<div class="row"><label class="field" style="max-width:200px"><span>Rondas</span><input type="number" min="1" max="10" data-f="rounds"></label><label class="field" style="max-width:220px"><span>Segundos para apuntar</span><input type="number" min="5" max="120" data-f="seconds"></label></div>' : ''}
+    ${cat.type === 'shopdrop' ? `<div class="section-label">Qué trae esta tanda</div><p class="muted" style="font-size:13px;margin:0 0 8px">El stock y el precio se calculan solos según cuánta gente hay, cuántos de cada objeto ya están en juego y qué tan ricos andan todos. Si no marcás nada, trae de todo.</p>
+      <div class="row" style="flex-wrap:wrap;gap:8px">${Object.keys(SHOP).map(k => `<label class="row ichk"><input type="checkbox" data-item="${k}" ${cat.items && cat.items[k] ? 'checked' : ''}> ${esc(SHOP[k].name)}</label>`).join('')}</div>` : ''}
     ${cat.type === 'auction' ? '<label class="field" style="max-width:220px"><span>Segundos para ofertar</span><input type="number" min="5" max="300" data-f="seconds"></label>' : ''}
     ${cat.type === 'slide' ? '<label class="field"><span>Video de YouTube (opcional)</span><input type="text" data-f="video" placeholder="https://www.youtube.com/watch?v=..."></label><div class="section-label">Imagen (opcional)</div><div id="slideImg"></div>' : ''}
     ${hasNoms ? `<div class="row" style="margin-top:16px"><div class="section-label grow" style="margin:0">${cat.type === 'memoriam' ? 'En memoria de' : cat.type === 'auction' ? 'Artículos a subastar' : 'Nominados'}</div>
@@ -2253,6 +2486,7 @@ function buildCatEditor() {
     const save = debounce(() => DB.update('cats/' + cat.id, { [f]: inp.type !== 'number' ? inp.value : f === 'rounds' ? Math.min(10, Math.max(1, +inp.value || 3)) : Math.max(['auction', 'pool'].includes(cat.type) ? 5 : 15, +inp.value || (cat.type === 'auction' ? 20 : cat.type === 'pool' ? 15 : 90)) }), 350);
     inp.addEventListener('input', () => { save(); if (f === 'title') setTimeout(renderCatList, 500); });
   });
+  $$('[data-item]', el).forEach(c => c.onchange = () => DB.update(`cats/${cat.id}/items`, { [c.dataset.item]: c.checked || null }));
   $('#delCat').onclick = async () => { if (!confirm(`¿Eliminar "${cat.title}"?`)) return; await DB.remove('cats/' + cat.id); await sleep(60); HostView.edSel = (catsSorted()[0] || {}).id || null; renderCatList(); buildCatEditor(); };
   if (cat.type === 'slide') $('#slideImg').appendChild(imgDrop(cat.img, v => DB.update('cats/' + cat.id, { img: v }), 'Clic, arrastrar o pegar imagen', { max: 1280, q: 0.8 }));
   if (hasNoms) {
@@ -2497,7 +2731,11 @@ async function seedShow() {
 function renderPlayersTab(el) {
   const uids = Object.keys(S.players || {}).sort((a, b) => playerName(a).localeCompare(playerName(b)));
   const html = `<div class="card"><div class="now-label" style="margin-bottom:8px">${uids.length} perfiles, ${onlineUids().length} conectados</div>${uids.map(u => `<div class="pl-row"><span class="dot ${isOnline(u) ? 'on' : ''}"></span>${avatarHTML(u, 40)}<b class="grow">${esc(playerName(u))}</b>
-    <span class="muted">Quiniela ${oracleScores()[u] || 0} / Detective ${detectiveScores()[u] || 0}</span>${coinHTML(coinsOf(u), 's')}<button class="mini-btn" data-kick="${u}">Quitar</button></div>`).join('') || '<p class="muted">Nadie ha entrado todavía.</p>'}</div>`;
+    <span class="inv-mini">${invOf(u).map(i => `<span class="ichip k-${isSteal(i.k) ? 'steal' : i.k}" title="${esc(SHOP[i.k].name)}">${esc(SHOP[i.k].name)}${i.ch ? ` ${i.ch}` : ''}</span>`).join('')}${hatsOf(u).length ? `<span class="ichip">${hatsOf(u).length} sombr.</span>` : ''}</span>
+    <span class="muted">Quiniela ${oracleScores()[u] || 0} / Detective ${detectiveScores()[u] || 0}</span>${coinHTML(coinsOf(u), 's')}<button class="mini-btn" data-kick="${u}">Quitar</button></div>`).join('') || '<p class="muted">Nadie ha entrado todavía.</p>'}</div>
+    <div class="card" style="margin-top:14px"><div class="now-label" style="margin-bottom:8px">Tienda y objetos</div>
+      <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:10px">${Object.keys(SHOP).map(k => `<span class="ichip">${esc(SHOP[k].name)}: ${shopStock(k)} en tienda, ${inPlay(k)} en juego, ${shopPrice(k)} c/u</span>`).join('')}</div>
+      <div class="itemlog">${Object.values(S.itemlog || {}).filter(Boolean).sort((a, b) => b.t - a.t).slice(0, 60).map(l => `<div><span class="muted">${new Date(l.t).toLocaleTimeString('es-CR', { hour: '2-digit', minute: '2-digit' })}</span> ${esc(itemLogText(l))}</div>`).join('') || '<p class="muted">Todavía nadie ha comprado nada.</p>'}</div></div>`;
   if (el._h !== html) { el._h = html; el.innerHTML = html; $$('[data-kick]', el).forEach(b => b.onclick = () => { if (confirm(`¿Quitar a ${playerName(b.dataset.kick)}? Puede volver a entrar.`)) DB.remove('players/' + b.dataset.kick); }); }
 }
 function buildSettings(el) {
@@ -2601,7 +2839,7 @@ function buildSettings(el) {
   if ($('#seedH')) $('#seedH').onclick = async () => { await seedHall(); toast('Historial cargado'); };
   $('#resetShow').onclick = async () => {
     if (!confirm('¿Reiniciar el show? Se borran votos, dibujos y resultados.')) return;
-    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, bids: null, auction: null, ledger: null, effects: null, announce: null, pool: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
+    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, bids: null, auction: null, ledger: null, effects: null, announce: null, pool: null, shop: null, itemlog: null, overlay: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
     toast('Show reiniciado');
   };
   $('#wipe').onclick = async () => {
@@ -2640,6 +2878,9 @@ async function main() {
   sub('bids', 'bids', {});
   sub('announce', 'announce', null, { after: () => setTimeout(scheduleRender, 7100) });
   sub('pool', 'pool', {});
+  sub('shop', 'shop', {});
+  sub('itemlog', 'itemlog', {});
+  sub('overlay', 'overlay', null);
   requestAnimationFrame(poolTick);
   setInterval(() => { updateTimers(); }, 250);
   setInterval(() => { if (S.players[DB.uid] && VIEW === 'play') DB.update('players/' + DB.uid, { seen: DB.now() }); scheduleRender(); }, 20000);

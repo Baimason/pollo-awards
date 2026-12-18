@@ -364,7 +364,7 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .pool-aim { cursor: crosshair; }
 
 .avw { position: relative; display: inline-flex; flex: none; }
-.avw .hat { position: absolute; left: 50%; top: 0; transform: translate(-50%, -58%) rotate(-14deg); line-height: 1; pointer-events: none; font-family: 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif; filter: drop-shadow(0 2px 2px #0008); }
+.avw .hat { position: absolute; left: 50%; top: 0; transform: translate(-50%, -58%) rotate(var(--tilt, -14deg)); line-height: 1; pointer-events: none; font-family: 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif; filter: drop-shadow(0 2px 2px #0008); }
 .pick-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
 .pick-grid .react.emo { max-width: none; font-size: 34px; padding: 10px 0; }
 .react.emo.exclusive { border-color: var(--gold); background: #f5c51833; box-shadow: 0 0 12px #f5c51866; }
@@ -401,7 +401,7 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .dragging { opacity: .92; box-shadow: 0 14px 40px #000c; border-color: var(--gold) !important; }
 .sort-ph { border: 2px dashed var(--gold); border-radius: 12px; margin-bottom: 6px; background: #f5c51810; }
 .nom-ed .grip { align-self: start; margin-top: 30px; }
-.avw .hat-img { transform: translate(-50%, -62%) rotate(-12deg); height: auto; font-size: 0; }
+.avw .hat-img { transform: translate(-50%, -62%) rotate(var(--tilt, -12deg)); height: auto; font-size: 0; }
 
 #vidLayer { position: absolute; left: 0; top: 0; width: 1600px; height: 900px; pointer-events: none; z-index: 12; }
 #vidLayer iframe { position: absolute; border: 0; border-radius: 18px; background: #000; pointer-events: auto; }
@@ -461,3 +461,52 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .sc-grid.portrait .vcard .gname.long { font-size: .86em; }
 .sc-grid.portrait .vcard .gc { flex: none; margin-top: 4px; }
 .voters .vchip.on { box-shadow: none; }
+
+/* ---------- tienda, inventario, ranking ---------- */
+.p-tabs button { position: relative; }
+.tab-dot { position: absolute; top: 6px; right: 8px; width: 9px; height: 9px; border-radius: 50%; background: #ff5a36; box-shadow: 0 0 0 2px #120c1e; }
+.shop-head { display: flex; gap: 12px; align-items: center; margin: 6px 0 4px; padding-top: 14px; }
+.slots { display: grid; gap: 8px; }
+.slot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 14px; background: #1c1430; border: 1px solid #ffffff1a; border-left: 5px solid var(--sk, #6b5a8e); }
+.slot.empty { justify-content: center; color: var(--muted); border-style: dashed; border-left-width: 1px; min-height: 52px; }
+.sico { flex: none; width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; font-weight: 900; font-size: 13px; letter-spacing: .02em; color: #140d20; background: var(--sk, var(--gold)); }
+.k-shield { --sk: #4cc9f0; } .k-steal { --sk: #ff5a36; } .k-double { --sk: #f5c518; } .k-hat { --sk: #c79bff; } .k-emoji { --sk: #4ee28a; }
+.use-box { flex-basis: 100%; display: flex; gap: 8px; align-items: center; }
+.use-box select { flex: 1; }
+.shop-list { display: grid; gap: 8px; }
+.shop-item { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 14px; background: #1c1430; border: 1px solid #ffffff1a; }
+.shop-item .sico { background: var(--gold); }
+.shop-item.out { opacity: .45; }
+.shop-item .btn[disabled] { opacity: .6; font-size: 12px; }
+.si-meta { display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.pick-row { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+.pick { width: 48px; height: 48px; border-radius: 12px; border: 1px solid #ffffff2a; background: #120c1e; font-size: 26px; display: grid; place-items: center; cursor: pointer; font-family: 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif; }
+.inv-mini { display: flex; gap: 4px; flex-wrap: wrap; }
+.ichip { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 6px; background: #ffffff12; border: 1px solid #ffffff1f; white-space: nowrap; }
+.ichip.k-shield, .ichip.k-steal, .ichip.k-double { background: var(--sk); color: #140d20; border-color: transparent; }
+.ichk { gap: 6px; font-size: 14px; background: #ffffff0d; padding: 6px 10px; border-radius: 8px; }
+.itemlog { max-height: 340px; overflow: auto; font-size: 13.5px; display: grid; gap: 4px; }
+/* stage: shop drop and ranking */
+.sc-shop { justify-content: flex-start; padding-top: 40px; }
+.shop-grid { display: grid; grid-template-columns: repeat(4, 330px); gap: 16px; margin-top: 26px; }
+.shop-card { background: rgba(14, 9, 24, .86); border: 1px solid #ffffff22; border-radius: 20px; padding: 16px 18px; text-align: left; display: flex; flex-direction: column; gap: 6px; }
+.shop-card .sico { width: 52px; height: 52px; font-size: 17px; background: var(--gold); }
+.shop-card .sn { font-family: var(--display); font-size: 30px; color: #fff; }
+.shop-card .sd { font-size: 17px; color: #cfc6e4; flex: 1; }
+.shop-card .sp { display: flex; justify-content: space-between; align-items: center; }
+.shop-card .ss { font-weight: 800; font-size: 18px; color: var(--gold); }
+.shop-card.out { opacity: .4; filter: grayscale(1); }
+.shop-feed { margin-top: 22px; display: grid; gap: 6px; font-size: 24px; }
+.feed-row { background: rgba(8, 5, 14, .7); padding: 6px 18px; border-radius: 12px; }
+.sc-rank { justify-content: flex-start; padding-top: 40px; }
+.rank-cols { display: grid; grid-template-columns: 640px 640px; gap: 26px; margin-top: 30px; }
+.rank-cols .lb { width: auto; }
+.rkrow { padding-top: 14px; }
+.inplay-row { display: flex; gap: 14px; align-items: center; margin-top: 26px; flex-wrap: wrap; justify-content: center; }
+.inplay { background: rgba(8, 5, 14, .78); border: 1px solid #ffffff22; padding: 8px 16px; border-radius: 12px; font-size: 22px; }
+.inplay b { color: var(--gold); }
+#rankLayer.rank-ov { position: absolute; inset: 0; z-index: 30; background: radial-gradient(circle at 50% 30%, #2a1747, #0b0714 75%); display: flex; animation: rankIn .35s ease-out; }
+#rankLayer.rank-ov .sc { width: 100%; }
+@keyframes rankIn { from { opacity: 0; transform: scale(1.04); } to { opacity: 1; transform: none; } }
+
+.announce-slot { z-index: 40; }
