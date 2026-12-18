@@ -777,6 +777,7 @@ function itemLogText(l) {
     case 'block': return `El escudo de ${to} bloqueó el ${n} de ${who}`;
     case 'fail': return `${who} usó ${n} contra ${to}, pero no tenía monedas`;
     case 'drop': return `${who} tiró su ${n}`;
+    case 'toss': return l.k === 'hat' ? `${who} tiró ${l.amt} sombrero${l.amt === 1 ? '' : 's'} a la montaña` : `${who} tiró su ${n} a la montaña`;
     case 'nick': return `${who} le puso de apodo "${l.txt}" a ${realName(l.to)}`;
     case 'bet': return `${who} apostó ${l.amt} a ${l.pick}${l.cat && getCat(l.cat) ? ` en "${getCat(l.cat).title}"` : ''}`;
     case 'duel': return `${who} le ganó un duelo a ${to} (+${l.amt})`;
@@ -825,58 +826,135 @@ const Rain = {
 };
 function rainTotals() { const o = {}; Object.values(S.rain || {}).forEach(r => { if (r && r.u) o[r.u] = (o[r.u] || 0) + (r.n || 0); }); return o; }
 function laneOf(uid) { let h = 0; for (const ch of String(uid)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return 120 + (h % 1360); }
+// Everything that falls (coins, hats, items) becomes an object stacked in a column. Doodle strokes at the closing
+// screen act as a broom: they pop the objects they touch off the top of each column and send them flying.
+const RAIN_ITEM_COLOR = { shield: '#4cc9f0', steal_s: '#ff5a36', steal_m: '#ff5a36', steal_p: '#ff5a36', double: '#f5c518' };
 const RainFx = {
-  cv: null, ctx: null, seen: null, coins: [], pile: null, col: 16, raf: 0, bake: null, last: 0,
+  W: 1600, H: 900, col: 16, cap: 2600, maxH: 430,
+  cv: null, ctx: null, seen: null, fly: [], stacks: null, height: null, raf: 0, last: 0, sprites: {}, strokes: {},
   ensure() {
     if (this.cv && document.body.contains(this.cv)) return true;
     const host = $('#rainLayer'); if (!host) return false;
-    host.innerHTML = '<canvas width="1600" height="900"></canvas>';
+    host.innerHTML = `<canvas width="${this.W}" height="${this.H}"></canvas>`;
     this.cv = host.firstChild; this.ctx = this.cv.getContext('2d');
-    this.bake = document.createElement('canvas'); this.bake.width = 1600; this.bake.height = 900;
-    this.pile = new Float32Array(Math.ceil(1600 / this.col) + 1); this.coins = []; this.seen = null;
+    const n = Math.ceil(this.W / this.col) + 1;
+    this.stacks = Array.from({ length: n }, () => []); this.height = new Float32Array(n); this.fly = []; this.seen = null; this.strokes = {};
     return true;
   },
   stop() { cancelAnimationFrame(this.raf); this.raf = 0; const h = $('#rainLayer'); if (h) h.innerHTML = ''; this.cv = null; this.seen = null; },
+  settledCount() { return this.stacks.reduce((n, st) => n + st.length, 0); },
   sync() {
     if ((S.stage || {}).phase !== 'end') { if (this.cv) this.stop(); return; }
     if (!this.ensure()) return;
     const all = Object.entries(S.rain || {}).filter(([, r]) => r && r.u).sort((a, b) => a[1].t - b[1].t);
-    if (!this.seen) { this.seen = new Set(); all.forEach(([id, r]) => { this.seen.add(id); for (let i = 0; i < Math.min(r.n, 400); i++) this.land(this.spawn(r.u, true)); }); }
-    all.forEach(([id, r]) => { if (this.seen.has(id)) return; this.seen.add(id); const n = Math.min(r.n, 300); for (let i = 0; i < n; i++) this.coins.push(this.spawn(r.u, false, i)); });
+    const objs = (r, instant) => {
+      const out = [];
+      for (let i = 0; i < Math.min(r.n || 0, 400); i++) out.push(this.make('coin', r.u, null, instant, i));
+      (r.hats || []).forEach((h, i) => out.push(this.make('hat', r.u, h, instant, i + 2)));
+      (r.items || []).forEach((k, i) => out.push(this.make('item', r.u, k, instant, i + 2)));
+      if (out[0] && !instant) out[0].label = true;
+      return out;
+    };
+    if (!this.seen) { this.seen = new Set(); all.forEach(([id, r]) => { this.seen.add(id); objs(r, true).forEach(o => this.land(o, true)); }); }
+    all.forEach(([id, r]) => { if (this.seen.has(id)) return; this.seen.add(id); this.fly.push(...objs(r, false)); });
     if (!this.raf) this.loop();
   },
-  spawn(u, instant, i = 0) {
+  make(kind, u, data, instant, i) {
     const x = laneOf(u) + (Math.random() - 0.5) * 160;
-    return { u, x, y: instant ? 0 : -30 - i * 26 - Math.random() * 20, vx: (Math.random() - 0.5) * 120, vy: 40 + Math.random() * 120, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 10, r: 13 + Math.random() * 3, label: i === 0 && !instant };
+    const size = kind === 'coin' ? 13 + Math.random() * 3 : kind === 'hat' ? 30 : 24;
+    return { kind, u, data, x, y: instant ? 0 : -30 - i * 26 - Math.random() * 20, vx: (Math.random() - 0.5) * 120, vy: 40 + Math.random() * 120, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 10, r: size, h: kind === 'coin' ? 7 : kind === 'hat' ? 26 : 22 };
   },
-  pileAt(x) { const c = Math.max(0, Math.min(this.pile.length - 1, Math.round(x / this.col))); return 900 - this.pile[c]; },
-  land(c) {
-    const ci = Math.max(0, Math.min(this.pile.length - 1, Math.round(c.x / this.col)));
-    // slide down to a lower neighbour so the coins form mounds instead of needles
-    let at = ci; for (let k = 0; k < 6; k++) { const l = Math.max(0, at - 1), r = Math.min(this.pile.length - 1, at + 1); const lo = this.pile[l] < this.pile[r] ? l : r; if (this.pile[lo] < this.pile[at] - 10) at = lo; else break; }
-    if (this.pile[at] > 380) return;
-    const y = 900 - this.pile[at] - c.r * 0.45; this.pile[at] += 7;
-    this.drawCoin(this.bake.getContext('2d'), at * this.col + (Math.random() - 0.5) * 6, y, c.r, c.rot, true);
-    if (performance.now() - this.last > 45) { this.last = performance.now(); SFX.clink && SFX.clink(c.x); }
+  colOf(x) { return Math.max(0, Math.min(this.stacks.length - 1, Math.round(x / this.col))); },
+  topAt(x) { return this.H - this.height[this.colOf(x)]; },
+  // big objects also raise the neighbouring columns a bit
+  spread(o) { if (o.kind === 'coin') return [[0, 1]]; const w = Math.max(1, Math.round(o.r / this.col)); const out = []; for (let d = -w; d <= w; d++) out.push([d, d ? 0.6 : 1]); return out; },
+  land(o, quiet) {
+    let at = this.colOf(o.x);
+    for (let k = 0; k < 6; k++) { const l = Math.max(0, at - 1), r = Math.min(this.stacks.length - 1, at + 1); const lo = this.height[l] < this.height[r] ? l : r; if (this.height[lo] < this.height[at] - 10) at = lo; else break; }
+    if (this.height[at] > this.maxH || this.settledCount() >= this.cap) return;
+    o.x = at * this.col + (Math.random() - 0.5) * 6; o.y = this.H - this.height[at] - o.h * 0.5; o.rot = o.kind === 'coin' ? (o.rot % 0.6) - 0.3 : (Math.random() - 0.5) * 0.5;
+    o.cols = this.spread(o).map(([d, f]) => [Math.max(0, Math.min(this.stacks.length - 1, at + d)), o.h * f]);
+    o.cols.forEach(([c, h]) => { this.height[c] += h; });
+    o.col = at; this.stacks[at].push(o);
+    if (!quiet && performance.now() - this.last > 45) { this.last = performance.now(); SFX.clink && SFX.clink(o.x); }
   },
-  drawCoin(g, x, y, r, rot, flat) {
-    g.save(); g.translate(x, y); g.rotate(flat ? (rot % 0.6) - 0.3 : 0); g.scale(1, flat ? 0.45 : Math.max(0.15, Math.abs(Math.cos(rot))));
-    g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.fillStyle = '#b8860b'; g.fill();
-    g.beginPath(); g.arc(0, 0, r * 0.84, 0, Math.PI * 2); g.fillStyle = '#f5c518'; g.fill();
-    g.fillStyle = '#b8860b'; g.font = `900 ${Math.round(r * 1.1)}px ${FD()}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('P', 0, 1);
-    g.restore();
+  unland(o) { o.cols.forEach(([c, h]) => { this.height[c] = Math.max(0, this.height[c] - h); }); o.cols = null; },
+  // a broom segment from (ax,ay) to (bx,by) in stage pixels
+  sweep(ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy); if (len < 1) return 0;
+    const ux = dx / len, uy = dy / len, R = 34; let hit = 0;
+    for (let d = 0; d <= len; d += 8) {
+      const px = ax + ux * d, py = ay + uy * d;
+      const c0 = this.colOf(px - R), c1 = this.colOf(px + R);
+      for (let c = c0; c <= c1; c++) {
+        const st = this.stacks[c]; let n = 0;
+        while (st.length && n < 6) {
+          const o = st[st.length - 1];
+          if (py < o.y - 14) break; // the finger is above the pile here: nothing to push
+          st.pop(); this.unland(o); n++; hit++;
+          const power = Math.min(2600, 420 + len * 14);
+          o.vx = ux * power * (0.6 + Math.random() * 0.6) + (Math.random() - 0.5) * 300;
+          o.vy = -Math.abs(uy * power * 0.5) - 350 - Math.random() * 650;
+          o.vr = (Math.random() - 0.5) * 30; o.y -= 6; this.fly.push(o);
+        }
+      }
+    }
+    if (hit && performance.now() - this.last > 60) { this.last = performance.now(); SFX.clink && SFX.clink(bx); SFX.clink && SFX.clink(bx + 40); }
+    return hit;
+  },
+  readBrooms() {
+    if (S.config.allowDoodle === false) return;
+    const live = new Set();
+    for (const [id, st] of Object.entries(S.ink || {})) {
+      if (!st || !st.p) continue; live.add(id);
+      const p = st.p, from = this.strokes[id] || 0;
+      for (let i = Math.max(2, from); i + 1 < p.length; i += 2) this.sweep(p[i - 2] / 1000 * this.W, p[i - 1] / 1000 * this.H, p[i] / 1000 * this.W, p[i + 1] / 1000 * this.H);
+      this.strokes[id] = p.length;
+    }
+    for (const id of Object.keys(this.strokes)) if (!live.has(id)) delete this.strokes[id];
+  },
+  sprite(kind, data) {
+    const key = kind + ':' + (data || ''); if (this.sprites[key]) return this.sprites[key];
+    const c = document.createElement('canvas'), g = c.getContext('2d');
+    if (kind === 'coin') {
+      c.width = c.height = 40; g.translate(20, 20);
+      g.beginPath(); g.arc(0, 0, 16, 0, Math.PI * 2); g.fillStyle = '#b8860b'; g.fill();
+      g.beginPath(); g.arc(0, 0, 13.4, 0, Math.PI * 2); g.fillStyle = '#f5c518'; g.fill();
+      g.fillStyle = '#b8860b'; g.font = `900 18px ${FD()}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('P', 0, 1);
+    } else if (kind === 'item') {
+      c.width = c.height = 56; const col = RAIN_ITEM_COLOR[data] || '#c79bff';
+      g.fillStyle = '#000a'; g.fillRect(4, 6, 48, 48); g.fillStyle = col; g.beginPath(); g.roundRect ? g.roundRect(2, 2, 48, 48, 10) : g.rect(2, 2, 48, 48); g.fill();
+      g.fillStyle = '#140d20'; g.font = `900 17px ${FB()}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(SHOP_ICON[data] || '?', 26, 27);
+    } else {
+      const h = normHat(data);
+      if (h.startsWith('svg:')) { const im = hatImg(h); if (!im.complete) return null; c.width = 76; c.height = Math.round(76 * im.naturalHeight / (im.naturalWidth || 1)); g.drawImage(im, 0, 0, c.width, c.height); }
+      else { c.width = c.height = 64; g.font = `52px 'Noto Color Emoji','Apple Color Emoji','Segoe UI Emoji',sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(h, 32, 36); }
+    }
+    return (this.sprites[key] = c);
+  },
+  draw(g, o, flying) {
+    const sp = this.sprite(o.kind, o.data); if (!sp) return;
+    g.save(); g.translate(o.x, o.y); g.rotate(o.kind === 'coin' && !flying ? o.rot : o.rot);
+    if (o.kind === 'coin') { const s = o.r / 16; g.scale(s, s * (flying ? Math.max(0.15, Math.abs(Math.cos(o.rot * 2))) : 0.45)); }
+    else { const s = (o.r * 2) / Math.max(sp.width, sp.height); g.scale(s, s); }
+    g.drawImage(sp, -sp.width / 2, -sp.height / 2); g.restore();
   },
   loop() {
     let t0 = performance.now();
     const step = () => {
       if (!this.cv) return;
       const now = performance.now(), dt = Math.min(0.05, (now - t0) / 1000); t0 = now;
-      const g = this.ctx; g.clearRect(0, 0, 1600, 900); g.drawImage(this.bake, 0, 0);
-      this.coins = this.coins.filter(c => {
-        c.vy += 1500 * dt; c.x += c.vx * dt; c.y += c.vy * dt; c.rot += c.vr * dt;
-        if (c.x < 10 || c.x > 1590) c.vx = -c.vx;
-        if (c.y >= this.pileAt(c.x) - c.r * 0.45) { this.land(c); return false; }
-        if (c.y > -40) { this.drawCoin(g, c.x, c.y, c.r, c.rot, false); if (c.label && c.y < 260) { g.save(); g.font = `800 26px ${FB()}`; g.textAlign = 'center'; g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 5; g.strokeText(playerName(c.u), c.x, c.y - 26); g.fillText(playerName(c.u), c.x, c.y - 26); g.restore(); } }
+      this.readBrooms();
+      const g = this.ctx; g.clearRect(0, 0, this.W, this.H);
+      for (const st of this.stacks) for (const o of st) this.draw(g, o, false);
+      this.fly = this.fly.filter(o => {
+        o.vy += 1500 * dt; o.vx *= 0.995; o.x += o.vx * dt; o.y += o.vy * dt; o.rot += o.vr * dt;
+        if (o.x < 12) { o.x = 12; o.vx = Math.abs(o.vx) * 0.6; } else if (o.x > this.W - 12) { o.x = this.W - 12; o.vx = -Math.abs(o.vx) * 0.6; }
+        if (o.vy > 0 && o.y >= this.topAt(o.x) - o.h * 0.5) { this.land(o); return false; }
+        if (o.y > -60) {
+          this.draw(g, o, true);
+          if (o.label && o.y < 260) { g.save(); g.font = `800 26px ${FB()}`; g.textAlign = 'center'; g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 5; g.strokeText(playerName(o.u), o.x, o.y - 30); g.fillText(playerName(o.u), o.x, o.y - 30); g.restore(); }
+        }
         return true;
       });
       this.raf = requestAnimationFrame(step);
@@ -884,6 +962,26 @@ const RainFx = {
     this.raf = requestAnimationFrame(step);
   }
 };
+// Hats and inventory items can be thrown into the pile too
+function hatEntries(uid) {
+  const ef = (S.effects && S.effects[uid]) || {};
+  const list = ef.hat ? [{ legacy: true, h: ef.hat }] : [];
+  Object.entries(ef.hats || {}).sort((a, b) => ((a[1] && a[1].t) || 0) - ((b[1] && b[1].t) || 0) || (a[0] < b[0] ? -1 : 1)).forEach(([id, v]) => { if (v && v.h) list.push({ id, h: v.h }); });
+  return list;
+}
+async function tossHats(n) {
+  const me = DB.uid, list = hatEntries(me); if (!list.length) return toast('Ya no tenés sombreros');
+  const go = list.slice(-Math.min(n, list.length)).reverse(), o = {}, t = DB.now(), id = newId();
+  go.forEach(e => { if (e.legacy) o[`effects/${me}/hat`] = null; else o[`effects/${me}/hats/${e.id}`] = null; });
+  o['rain/' + id] = { u: me, n: 0, hats: go.map(e => e.h), t };
+  o['itemlog/' + newId()] = { u: me, k: 'hat', a: 'toss', amt: go.length, t };
+  await DB.update('', o);
+}
+async function tossItem(slotId) {
+  const me = DB.uid, it = invOf(me).find(i => i.id === slotId); if (!it) return;
+  const t = DB.now();
+  await DB.update('', { [`effects/${me}/inv/${slotId}`]: null, ['rain/' + newId()]: { u: me, n: 0, items: [it.k], t }, ['itemlog/' + newId()]: { u: me, k: it.k, a: 'toss', t } });
+}
 function generousHTML() {
   const top = Object.entries(rainTotals()).sort((a, b) => b[1] - a[1]).slice(0, 3);
   if (!top.length) return '<div class="gen-box"><div class="kicker" style="font-size:18px">Tirá tus monedas desde el teléfono</div></div>';
@@ -1928,7 +2026,8 @@ const StageView = {
     const cv = $('#ov'); if (!cv) return; const ctx = cv.getContext('2d'); const now = DB.now();
     ctx.clearRect(0, 0, 1600, 900);
     if (S.config.allowDoodle !== false) {
-      for (const s of Object.values(S.ink || {})) { const a = strokeAlpha(s, now); if (a > 0) { ctx.save(); ctx.shadowColor = '#000a'; ctx.shadowBlur = 6; drawStroke(ctx, s, 1600, 900, a); ctx.restore(); } }
+      const broom = (S.stage || {}).phase === 'end';
+      for (const s of Object.values(S.ink || {})) { const a = strokeAlpha(s, now) * (broom ? 0.12 : 1); if (a > 0) { ctx.save(); ctx.shadowColor = '#000a'; ctx.shadowBlur = 6; drawStroke(ctx, s, 1600, 900, a); ctx.restore(); } }
     }
     const collab = $('#stageRoot .collab-stage');
     if (collab && this.collabDirty) { this.collabDirty = false; drawStaticCollab($('#stageRoot')); }
@@ -2077,7 +2176,10 @@ const PlayerView = {
       el.innerHTML = `<div class="p-title">Lluvia de monedas</div><div class="p-sub">Cada toque tira una de tus monedas a la pantalla. Que se vea quién es el más generoso.</div>
         <button class="rain-btn" id="rainTap"><span>Tirar moneda</span></button>
         <div class="row" style="gap:8px;margin-top:10px"><button class="btn grow" data-rn="10">Tirar 10</button><button class="btn grow" data-rn="all">Tirarlas todas</button></div>
-        <div class="muted" style="margin-top:12px;text-align:center" data-bind="rainme"></div>`;
+        <div class="muted" style="margin-top:12px;text-align:center" data-bind="rainme"></div>
+        <div data-bind="tossbox"></div>
+        <div class="hint" style="margin-top:14px">Tocá <b>Garabatear</b> abajo y barré la montaña con el dedo: lo que toques sale volando.</div>`;
+      el.onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.th) tossHats(b.dataset.th === 'all' ? 999 : 1); if (b.dataset.ti) tossItem(b.dataset.ti); };
       $('#rainTap').onpointerdown = e => { e.preventDefault(); Rain.tap(1); const b = e.currentTarget; b.classList.remove('hit'); void b.offsetWidth; b.classList.add('hit'); };
       $$('[data-rn]', el).forEach(b => b.onclick = () => Rain.tap(b.dataset.rn === 'all' ? Math.max(0, coinsOf(DB.uid) - Rain.pending) : 10));
       return;
@@ -2119,6 +2221,12 @@ const PlayerView = {
   },
   patchLive(el) {
     if (this.mirror) this.mirror.update();
+    if ((S.stage || {}).phase === 'end') {
+      const hs = hatsOf(DB.uid).length, inv = invOf(DB.uid);
+      setBind(el, 'tossbox', hs || inv.length ? `<div class="section-label">Tirá también tus cosas</div>
+        ${hs ? `<div class="row" style="gap:8px;align-items:center"><span class="grow">Tu torre: <b>${hs}</b> sombrero${hs === 1 ? '' : 's'}</span><button class="btn small" data-th="1">Tirar el de arriba</button><button class="btn small" data-th="all">Tirar todos</button></div>` : ''}
+        ${inv.map(i => `<div class="row" style="gap:8px;align-items:center;margin-top:8px"><span class="sico k-${isSteal(i.k) ? 'steal' : i.k}" style="width:34px;height:34px;font-size:11px;background:var(--sk)">${SHOP_ICON[i.k]}</span><span class="grow">${esc(SHOP[i.k].name)}</span><button class="btn small" data-ti="${i.id}">Tirar</button></div>`).join('')}` : '');
+    }
     if ((S.stage || {}).phase === 'end') setBind(el, 'rainme', `Te quedan ${Math.max(0, coinsOf(DB.uid) - Rain.pending)} monedas. Tiraste ${rainTotals()[DB.uid] || 0}.`);
     const st = S.stage || {}; const cat = curCat(); if (!cat) return;
     if (st.phase === 'voting') patchVoting(el, cat);
