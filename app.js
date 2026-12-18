@@ -14,6 +14,10 @@ const range = n => Array.from({ length: Math.max(0, n) }, (_, i) => i);
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const params = new URLSearchParams(location.search);
 const VIEW = ['stage', 'host'].includes(params.get('view')) ? params.get('view') : 'play';
+// ?evento=nombre keeps a whole separate event (its own categories, players, coins, hall) next to the main one
+function eventSlug(v) { return String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40); }
+const EVENT = eventSlug(params.get('evento'));
+function eventLabel() { return EVENT ? EVENT.replace(/-/g, ' ') : ''; }
 const CFG = window.POLLO_CONFIG || {};
 const DEMO = params.has('demo') || !(CFG.firebase && CFG.firebase.apiKey);
 const app = document.getElementById('app');
@@ -71,7 +75,7 @@ function logoInner(size) {
   <path d="M73 33l15 6-15 6z" fill="#ff8c1a"/><circle cx="61" cy="34" r="4.2" fill="#1a1200"/>
   <rect x="44" y="65" width="12" height="13" fill="#d9a90e"/><rect x="31" y="78" width="38" height="10" rx="3" fill="#f5c518"/></svg>`;
 }
-function joinURL() { const c = S && S.config && S.config.joinUrl; if (c && c.trim()) return c.trim(); return location.origin + location.pathname + (DEMO ? '?demo=1' : ''); }
+function joinURL() { const c = S && S.config && S.config.joinUrl; if (c && c.trim()) return c.trim(); const q = [EVENT ? 'evento=' + EVENT : '', DEMO ? 'demo=1' : ''].filter(Boolean).join('&'); return location.origin + location.pathname + (q ? '?' + q : ''); }
 function displayURL() { return joinURL().replace(/^https?:\/\//, '').replace(/\/(index\.html)?$/, ''); }
 /* ---------- fonts ----------
    Curated Google Fonts. Each entry lists only weights the family really has (asking for a missing weight breaks the request). */
@@ -120,7 +124,7 @@ function applyStageBg(root) {
   if (!sc) return; const css = stageBgCSS();
   if (sc._bg !== css) { sc._bg = css; sc.style.background = css; }
 }
-function viewURL(v) { const u = new URL(location.href); u.search = ''; if (v) u.searchParams.set('view', v); if (DEMO) u.searchParams.set('demo', '1'); return u.toString(); }
+function viewURL(v, ev = EVENT) { const u = new URL(location.href); u.search = ''; u.hash = ''; if (ev) u.searchParams.set('evento', ev); if (v) u.searchParams.set('view', v); if (DEMO) u.searchParams.set('demo', '1'); return u.toString(); }
 
 /* ---------- data layer ---------- */
 const DB = {
@@ -143,10 +147,11 @@ async function firebaseBackend() {
   firebase.initializeApp(CFG.firebase);
   const cred = await firebase.auth().signInAnonymously();
   DB.uid = cred.user.uid;
-  const root = firebase.database().ref(CFG.showId || 'pollo-awards');
+  const ROOT = EVENT ? 'ev-' + EVENT : (CFG.showId || 'pollo-awards');
+  const root = firebase.database().ref(ROOT);
   firebase.database().ref('.info/serverTimeOffset').on('value', s => { DB.offset = s.val() || 0; });
   const ref = p => (p ? root.child(p) : root);
-  firebase.database().ref(`${CFG.showId || 'pollo-awards'}/cursors/${DB.uid}`).onDisconnect().remove();
+  firebase.database().ref(`${ROOT}/cursors/${DB.uid}`).onDisconnect().remove();
   return {
     on(p, cb) { const r = ref(p); const f = s => { try { cb(s.val()); } catch (e) { console.error(e); } }; r.on('value', f); return () => r.off('value', f); },
     async get(p) { return (await ref(p).get()).val(); },
@@ -157,14 +162,14 @@ async function firebaseBackend() {
 }
 
 function demoBackend() {
-  const KEY = 'pollo_demo_db';
+  const KEY = 'pollo_demo_db' + (EVENT ? '_' + EVENT : '');
   let uid = sessionStorage.getItem('pollo_uid');
   if (!uid) { uid = 'u' + newId(); sessionStorage.setItem('pollo_uid', uid); }
   DB.uid = uid;
   let tree = {};
   const load = () => { try { tree = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch { tree = {}; } };
   load();
-  const bc = new BroadcastChannel('pollo_demo');
+  const bc = new BroadcastChannel('pollo_demo' + (EVENT ? '_' + EVENT : ''));
   const listeners = new Set();
   const split = p => String(p || '').split('/').filter(Boolean);
   const getAt = p => { let n = tree; for (const k of split(p)) { if (n == null || typeof n !== 'object') return null; n = n[k]; } return n === undefined ? null : n; };
@@ -2499,7 +2504,7 @@ const HostView = {
   tab: 'show', built: false, mirror: null, showKey: null, edSel: null,
   render() {
     if (!S.config.pin) return;
-    if (sessionStorage.getItem('pollo_host') !== String(S.config.pin)) return this.renderGate();
+    if (sessionStorage.getItem('pollo_host' + (EVENT ? '_' + EVENT : '')) !== String(S.config.pin)) return this.renderGate();
     if (!this.built) this.buildShell();
     this.renderTab(false);
   },
@@ -2510,12 +2515,12 @@ const HostView = {
       <label class="field"><span>PIN</span><input type="password" id="pin" inputmode="numeric" autocomplete="off"></label>
       <button class="btn gold big" style="width:100%" id="pinGo">Entrar</button>
       ${S.config.pin === '1234' ? '<p class="muted">El PIN por defecto es 1234. Cambialo en Ajustes.</p>' : ''}</div></div>`;
-    const go = () => { if ($('#pin').value === String(S.config.pin)) { sessionStorage.setItem('pollo_host', String(S.config.pin)); this.render(); } else toast('PIN incorrecto'); };
+    const go = () => { if ($('#pin').value === String(S.config.pin)) { sessionStorage.setItem('pollo_host' + (EVENT ? '_' + EVENT : ''), String(S.config.pin)); this.render(); } else toast('PIN incorrecto'); };
     $('#pinGo').onclick = go; $('#pin').addEventListener('keydown', e => { if (e.key === 'Enter') go(); }); $('#pin').focus();
   },
   buildShell() {
     this.built = true;
-    app.innerHTML = `<div class="h-wrap"><div class="h-head">${logoSVG(46)}<h1>${esc(S.config.title || 'Pollo Awards')}</h1><div class="grow"></div>
+    app.innerHTML = `<div class="h-wrap"><div class="h-head">${logoSVG(46)}<h1>${esc(S.config.title || 'Pollo Awards')}</h1><span class="ev-badge ${EVENT ? 'side' : ''}">${EVENT ? 'Evento: ' + esc(eventLabel()) : 'Evento principal'}</span><div class="grow"></div>
       <a class="btn small" href="${viewURL('stage')}" target="_blank">Abrir pantalla para compartir</a><a class="btn small ghost" href="${viewURL('')}" target="_blank">Abrir vista de jugador</a></div>
       ${DEMO ? '<div class="demo-banner">MODO DEMO: los datos viven solo en este navegador. Para el evento real configurá Firebase en config.js (ver README).</div>' : ''}
       <div class="h-tabs" style="margin-bottom:14px"><button data-t="show">Show</button><button data-t="cats">Categorías</button><button data-t="hall">Salón de la Fama</button><button data-t="players">Jugadores</button><button data-t="settings">Ajustes</button></div>
@@ -3036,6 +3041,10 @@ function buildSettings(el) {
     <p>Jugadores: <b>${esc(joinURL())}</b></p><p>Pantalla para compartir en Meet: <b>${esc(viewURL('stage'))}</b></p>
     <p class="muted">Tip: en Meet compartí la <b>pestaña</b> de la pantalla (no la ventana) y marcá "Compartir también el audio de la pestaña" para que suenen el redoble y la fanfarria. Tocá "Activar sonido" una vez.</p></div>
     <div class="card"><div class="now-label">Datos</div>
+    <div class="section-label">Eventos</div>
+    <p class="muted" style="font-size:13px;margin:0 0 8px">Cada evento tiene sus propias categorías, jugadores, monedas, tienda y Salón de la Fama. Estás en: <b>${EVENT ? esc(eventLabel()) : 'el evento principal'}</b>.</p>
+    <div class="row" style="gap:8px;align-items:flex-end"><label class="field grow"><span>Abrir o crear otro evento</span><input type="text" id="evName" placeholder="Por ejemplo: navidad 2027"></label><button class="btn small gold" id="evGo" style="margin-bottom:10px">Abrir su host</button>${EVENT ? `<a class="btn small" style="margin-bottom:10px" href="${viewURL('host', '')}">Volver al principal</a>` : ''}</div>
+    <div class="muted" style="font-size:12.5px" id="evPrev"></div>
     <div class="row" style="margin-top:10px"><button class="btn" id="exp">Exportar respaldo</button><button class="btn" id="imp">Importar respaldo</button></div>
     <div class="row" style="margin-top:10px"><button class="btn" id="optImg">Optimizar imágenes</button><button class="btn" id="restoreAv">Restaurar avatares vandalizados</button><button class="btn" id="seedS">Agregar categorías de ejemplo</button>${!(S.hall[2023] || S.hall[2024]) ? '<button class="btn" id="seedH">Cargar historial 2023 y 2024</button>' : ''}</div>
     <div class="row" style="margin-top:22px"><button class="btn red" id="resetShow">Reiniciar show</button></div><p class="muted" style="font-size:14px">Borra votos, quinielas, dibujos, resultados y garabatos, y vuelve a la sala de espera. Mantiene categorías, jugadores y Salón de la Fama.</p>
@@ -3045,7 +3054,7 @@ function buildSettings(el) {
     inp.addEventListener('input', debounce(async () => {
       const v = f === 'year' ? (+inp.value || new Date().getFullYear()) : inp.value;
       if (f === 'pin' && !String(v).trim()) return;
-      await DB.update('config', { [f]: v }); if (f === 'pin') sessionStorage.setItem('pollo_host', String(v));
+      await DB.update('config', { [f]: v }); if (f === 'pin') sessionStorage.setItem('pollo_host' + (EVENT ? '_' + EVENT : ''), String(v));
     }, 500));
   });
   $('#allowDoodle').onchange = e => DB.update('config', { allowDoodle: e.target.checked });
@@ -3084,7 +3093,10 @@ function buildSettings(el) {
   $('#bgReset').onclick = () => bgDrop.clear();
   const dimSave = debounce(v => DB.update('config', { bgDim: v }), 250);
   $('#bgDim').oninput = e => { $('#dimVal').textContent = e.target.value; dimSave(+e.target.value); };
-  $('#exp').onclick = async () => { const all = (await DB.get('')) || {}; delete all.ink; delete all.cursors; delete all.reactions; download(`pollo-awards-${S.config.year || ''}.json`, JSON.stringify(all, null, 1)); };
+  { const prev = () => { const sl = eventSlug($('#evName').value); $('#evPrev').innerHTML = sl ? `Link de jugadores: <b>${esc(viewURL('', sl))}</b>` : ''; };
+    $('#evName').oninput = prev;
+    $('#evGo').onclick = () => { const sl = eventSlug($('#evName').value); if (!sl) return toast('Escribí un nombre para el evento'); if (sl === EVENT) return toast('Ya estás en ese evento'); window.open(viewURL('host', sl), '_blank'); }; }
+  $('#exp').onclick = async () => { const all = (await DB.get('')) || {}; delete all.ink; delete all.cursors; delete all.reactions; download(`pollo-awards-${EVENT || 'principal'}-${S.config.year || ''}.json`, JSON.stringify(all, null, 1)); };
   $('#imp').onclick = () => {
     const i = document.createElement('input'); i.type = 'file'; i.accept = 'application/json';
     i.onchange = async () => { try { const data = JSON.parse(await i.files[0].text()); if (!confirm('Esto reemplaza TODO lo que hay ahora. ¿Seguro?')) return; await DB.set('', data); toast('Respaldo importado'); } catch (e) { toast('Ese archivo no es un respaldo válido'); } };
@@ -3152,10 +3164,11 @@ async function main() {
   setInterval(() => { if (VIEW === 'play' && myDuel()) scheduleRender(); }, 5000);
 }
 async function onReady() {
+  if (EVENT) document.title = `${S.config.title || eventLabel()} | Pollo Awards`;
   if (VIEW === 'host' && !S.config.seeded) {
-    await DB.update('config', { title: S.config.title || 'Pollo Awards', year: S.config.year || new Date().getFullYear(), pin: S.config.pin || '1234', allowDoodle: true, seeded: true });
+    await DB.update('config', { title: S.config.title || (EVENT ? eventLabel().replace(/\b\w/g, c => c.toUpperCase()) : 'Pollo Awards'), year: S.config.year || new Date().getFullYear(), pin: S.config.pin || '1234', allowDoodle: true, seeded: true });
     if (!Object.keys(S.cats).length) await seedShow();
-    if (!Object.keys(S.hall).length) await seedHall();
+    if (!EVENT && !Object.keys(S.hall).length) await seedHall();
     if (!S.stage || !S.stage.t) await DB.set('stage', { phase: 'lobby', cat: null, idx: 0, t: DB.now() });
   }
   if (VIEW === 'play' && S.players[DB.uid]) DB.update('players/' + DB.uid, { seen: DB.now() });

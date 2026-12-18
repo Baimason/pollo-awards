@@ -76,3 +76,13 @@ La primera vez que abrís el panel del host se cargan solas las categorías de e
 
 1. La seguridad es de confianza: cualquiera con el link puede leer y escribir (con sesión anónima). El PIN solo evita que alguien entre al panel por accidente. Para una broma interna alcanza.
 2. Archivos: `index.html`, `styles.css`, `app.js` (toda la lógica), `config.js` (Firebase), `seed.js` (historial y ejemplos), `database.rules.json`.
+
+## Varios eventos
+
+Agregá `?evento=nombre` al link para tener un evento completamente aparte: sus propias categorías, jugadores, monedas, tienda y Salón de la Fama. Sin el parámetro se usa el evento principal de siempre.
+
+* Host del evento: `?evento=navidad&view=host`
+* Pantalla: `?evento=navidad&view=stage`
+* Jugadores: `?evento=navidad`
+
+Desde Ajustes, en la sección Eventos, podés abrir o crear otro escribiendo su nombre. Cada evento nuevo arranca con PIN 1234 y con categorías de ejemplo. En Firebase cada evento queda guardado en su propio nodo `ev-nombre`, al lado del principal.

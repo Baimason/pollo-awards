@@ -533,3 +533,5 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .rain-btn { display: grid; place-items: center; width: 230px; height: 230px; margin: 22px auto 0; border-radius: 50%; border: 10px solid #b8860b; background: radial-gradient(circle at 35% 30%, #ffe680, #f5c518 55%, #c99a06); color: #5a3d00; font-family: var(--display); font-size: 28px; box-shadow: 0 12px 0 #8a6300, 0 18px 40px #000a; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
 .rain-btn.hit { animation: coinHit .18s ease-out; }
 @keyframes coinHit { 0% { transform: translateY(8px) scale(.94); box-shadow: 0 4px 0 #8a6300, 0 8px 20px #000a; } 100% { transform: none; } }
+.ev-badge { font-size: 12px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; padding: 4px 10px; border-radius: 8px; background: #ffffff12; color: var(--muted); border: 1px solid #ffffff22; white-space: nowrap; }
+.ev-badge.side { background: #4cc9f0; color: #0d1420; border-color: transparent; }
