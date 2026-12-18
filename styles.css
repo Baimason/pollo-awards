@@ -535,3 +535,6 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 @keyframes coinHit { 0% { transform: translateY(8px) scale(.94); box-shadow: 0 4px 0 #8a6300, 0 8px 20px #000a; } 100% { transform: none; } }
 .ev-badge { font-size: 12px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; padding: 4px 10px; border-radius: 8px; background: #ffffff12; color: var(--muted); border: 1px solid #ffffff22; white-space: nowrap; }
 .ev-badge.side { background: #4cc9f0; color: #0d1420; border-color: transparent; }
+/* vandalism fades out by itself */
+.avw .vandal { position: absolute; left: 0; top: 0; border-radius: 50%; pointer-events: none; animation-name: vandalFade; animation-timing-function: linear; animation-fill-mode: both; }
+@keyframes vandalFade { 0%, 15% { opacity: 1; } 100% { opacity: 0; } }

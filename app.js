@@ -36,11 +36,16 @@ function avatarHTML(uid, size = 48, extraClass = '') {
     ? `<img class="av ${extraClass}" title="${title}" style="width:${size}px;height:${size}px" src="${p.avatar}" alt="">`
     : `<span class="av av-txt ${extraClass}" title="${title}" style="width:${size}px;height:${size}px;background:${uidColor(uid)};font-size:${Math.round(size * 0.4)}px">${esc(initials(p && p.name))}</span>`;
   const ef = (S.effects && S.effects[uid]) || {};
-  const hats = hatsOf(uid), flip = isFlipped(uid);
-  if (!hats.length && !ef.rubber && !flip) return base;
+  const hats = hatsOf(uid), flip = isFlipped(uid), van = vandalsOf(uid);
+  if (!hats.length && !ef.rubber && !flip && !van.length) return base;
   const hp = Math.round(size * 0.62);
-  return `<span class="avw${flip ? ' flipped' : ''}">${base}${ef.rubber ? `<img class="rubber" src="${rubberChickenURL()}" style="width:${hp}px" alt="">` : ''}${hats.slice(0, size >= 80 ? 30 : size >= 44 ? 10 : 5).map((h, i) => hatHTML(h, hp, i)).join('')}</span>`;
+  // vandalism is a transparent layer that fades out on its own (a CSS animation with a negative delay picks up where it is)
+  const vl = van.map(v => `<img class="vandal" src="${v.img}" style="width:${size}px;height:${size}px;animation-duration:${VANDAL_MS / 1000}s;animation-delay:-${((DB.now() - v.t) / 1000).toFixed(1)}s" alt="">`).join('');
+  return `<span class="avw${flip ? ' flipped' : ''}">${base}${vl}${ef.rubber ? `<img class="rubber" src="${rubberChickenURL()}" style="width:${hp}px" alt="">` : ''}${hats.slice(0, size >= 80 ? 30 : size >= 44 ? 10 : 5).map((h, i) => hatHTML(h, hp, i)).join('')}</span>`;
 }
+const VANDAL_MS = 12 * 60 * 1000;
+function vandalsOf(uid) { const v = S.players && S.players[uid] && S.players[uid].vandal; if (!v) return []; const now = DB.now(); return Object.values(v).filter(x => x && x.img && now - x.t < VANDAL_MS).sort((a, b) => a.t - b.t).slice(-4); }
+function vandalAlpha(v) { return Math.max(0, 1 - (DB.now() - v.t) / VANDAL_MS); }
 async function fileToDataURL(file, max = 640, q = 0.78, png = false) {
   const url = URL.createObjectURL(file);
   try {
@@ -1112,6 +1117,8 @@ function avatarImage(u) {
   if (!src) { AV_IMG[u] = { src0: src, img: null }; return null; }
   const img = new Image(); img.src = src; AV_IMG[u] = { src0: src, img }; return img;
 }
+const VAN_IMG = {};
+function vandalImage(src) { if (!VAN_IMG[src]) { const im = new Image(); im.src = src; VAN_IMG[src] = im; } return VAN_IMG[src]; }
 function drawPoolTable(ctx, W, H, balls, R, o = {}) {
   const k = W / POOL.W;
   ctx.clearRect(0, 0, W, H);
@@ -1134,6 +1141,7 @@ function drawPoolTable(ctx, W, H, balls, R, o = {}) {
     ctx.fillStyle = uidColor(b.u); ctx.fill(); ctx.clip();
     if (img && img.complete && img.naturalWidth) ctx.drawImage(img, x - r, y - r, 2 * r, 2 * r);
     else { ctx.fillStyle = '#120c1e'; ctx.font = `800 ${Math.round(r * .9)}px ${FB()}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(initials(playerName(b.u)), x, y + r * .05); }
+    for (const v of vandalsOf(b.u)) { const vi = vandalImage(v.img); if (vi.complete && vi.naturalWidth) { ctx.save(); ctx.globalAlpha = vandalAlpha(v); ctx.drawImage(vi, x - r, y - r, 2 * r, 2 * r); ctx.restore(); } }
     ctx.restore();
     const ring = o.me === b.u ? '#ffffff' : (o.ready && o.ready[b.u]) ? '#2ec27e' : uidColor(b.u);
     ctx.lineWidth = (o.me === b.u ? 4 : 3) * k; ctx.strokeStyle = ring; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
@@ -2441,7 +2449,7 @@ function renderPending() {
     };
   }
   if (pend.type === 'vandal') {
-    box.innerHTML = `<div class="card pend"><div class="p-title">Vandalizá un avatar</div><div class="p-sub">Elegí a alguien y dibujale encima. Así va a quedar el resto de la noche.</div>
+    box.innerHTML = `<div class="card pend"><div class="p-title">Vandalizá un avatar</div><div class="p-sub">Elegí a alguien y dibujale encima. Se le va a ir borrando solo en unos 12 minutos.</div>
       <select id="vanT"><option value="">Elegí a tu víctima</option>${opts}</select>
       <div class="pad-wrap" style="width:240px;margin:12px auto 0"><canvas style="aspect-ratio:1"></canvas></div><div id="vanTb"></div>
       <button class="btn red big" style="width:100%;margin-top:10px" id="vanGo">Guardar el vandalismo</button></div>`;
@@ -2462,10 +2470,9 @@ function renderPending() {
     $('#vanGo').onclick = async () => {
       const t = $('#vanT').value; if (!t) return toast('Elegí a alguien');
       if (!pad.local.length) return toast('Dibujale algo primero');
-      const p = S.players[t] || {};
-      const upd = { avatar: pad.toDataURL(200, 200, 'image/jpeg', 0.85) };
-      if (p.avatarOrig === undefined) upd.avatarOrig = p.avatar || 'none';
-      await DB.update('players/' + t, upd);
+      const bg = pad.bgImg, fill = pad.o.bg; pad.bgImg = null; pad.o.bg = null;
+      const layer = pad.toDataURL(200, 200, 'image/png'); pad.bgImg = bg; pad.o.bg = fill;
+      await DB.set(`players/${t}/vandal/${newId()}`, { img: layer, by: DB.uid, t: DB.now() });
       await DB.remove(`effects/${DB.uid}/pending/vandal`);
       await announce(`${playerName(DB.uid)} vandalizó el avatar de ${playerName(t)}`);
       toast('Vandalismo guardado');
@@ -3213,7 +3220,7 @@ function buildSettings(el) {
   $('#seedS').onclick = async () => { await seedShow(); toast('Categorías de ejemplo agregadas'); };
   $('#restoreAv').onclick = async () => {
     const o = {}; let n = 0;
-    for (const [u, pl] of Object.entries(S.players || {})) if (pl && pl.avatarOrig !== undefined) { o[`${u}/avatar`] = pl.avatarOrig === 'none' ? '' : pl.avatarOrig; o[`${u}/avatarOrig`] = null; n++; }
+    for (const [u, pl] of Object.entries(S.players || {})) { if (pl && pl.avatarOrig !== undefined) { o[`${u}/avatar`] = pl.avatarOrig === 'none' ? '' : pl.avatarOrig; o[`${u}/avatarOrig`] = null; n++; } if (pl && pl.vandal) { o[`${u}/vandal`] = null; n++; } }
     if (n) await DB.update('players', o); toast(n ? `${n} avatares restaurados` : 'No hay avatares vandalizados');
   };
   $('#optImg').onclick = async () => { const r = await optimizeImages(); toast(`Listo: ${r.moved} imágenes movidas, ${r.removed} sin usar borradas`, 4000); };
