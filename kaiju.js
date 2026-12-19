@@ -13,7 +13,8 @@
      ktap    spectator taps to pick coins (each spectator)
      kmash   button mashing counts in the final clash (everyone)
      kstat   coins collected by each player (authority) */
-const KAIJU_EMOJI = ['🐉', '🦕', '🦑', '🦍', '🦖'];
+const KAIJU_EMOJI = ['🐉', '🦕', '🦑', '🦍', '🦖', '🐓'];
+const CHICKEN = '🐓'; // drawn by hand so it can lose its head (a nod to Headless Chicken)
 const KJ = { W: 1600, H: 900, HORIZON: 330, FLOOR: 870, SIZE: 360, REACH: 250, INTRO: 6000, FIGHT: 120000, COUNT: 3500, MASH: 10000, RES: 11000, CAP: 0.7 };
 const KAIJU_TAB = Math.random().toString(36).slice(2, 10);
 const KAIJU_FONT = "'Noto Color Emoji','Apple Color Emoji','Segoe UI Emoji',sans-serif";
@@ -60,6 +61,7 @@ const Kaiju = {
     if (typeof MG !== 'undefined' && MG.meta()) { toast('Hay un minijuego en curso'); return false; }
     const top = this.canStart(); if (!top) { toast('Hacen falta al menos 3 personas y 2 con monedas'); return false; }
     const bal = coinBalances(), pool = KAIJU_EMOJI.slice().sort(() => Math.random() - 0.5);
+    if (Math.random() < 0.45 && pool.indexOf(CHICKEN) > 1) { const i = pool.indexOf(CHICKEN); pool[i] = pool[0]; pool[0] = CHICKEN; if (Math.random() < 0.5) [pool[0], pool[1]] = [pool[1], pool[0]]; }
     const ca = Math.floor((bal[top[0]] || 0) * KJ.CAP), cb = Math.floor((bal[top[1]] || 0) * KJ.CAP);
     const m = { id: newId(), t0: DB.now(), by: by || '', a: { u: top[0], e: pool[0] }, b: { u: top[1], e: pool[1] }, cap: { a: ca, b: cb }, denom: Math.max(1, Math.ceil((ca + cb) / 500)), seed: Math.floor(Math.random() * 1e6) };
     const r = await DB.txn('kaiju', cur => (cur && cur.id && !cur.over && DB.now() - cur.t0 < 10 * 60 * 1000) ? undefined : m);
@@ -175,6 +177,12 @@ const Kaiju = {
         if (k.y < KJ.HORIZON + 170) for (const bd of st.buildings) if (bd.hp > 0 && k.x + 110 > bd.x && k.x - 110 < bd.x + bd.w) { bd.hp -= dt * 1.4; if (bd.hp <= 0) this.collapse(bd); }
       }
       if (ph === 'fight') this.collide(st.a, st.b, tnow);
+      if (ph === 'fight') for (const k of F) {
+        if (m[k.side].e !== CHICKEN) continue;
+        if (!k.headless && (k.left <= m.cap[k.side] * 0.5 || tnow - m.t0 - KJ.INTRO > 60000)) this.loseHead(st, k);
+        // running around like a headless chicken
+        if (k.headless) { k.vx += (Math.random() - 0.5) * 900 * dt; k.vy += (Math.random() - 0.5) * 500 * dt; if (Math.random() < dt * 0.4) SFX.cluck && SFX.cluck(k.x); }
+      }
     } else {
       // for the beam clash each kaiju steps back to its own side of the screen
       for (const k of F) {
@@ -212,6 +220,15 @@ const Kaiju = {
     // the shockwave of every hit shakes the skyline behind them
     for (const bd of st.buildings) if (bd.hp > 0 && Math.abs(bd.x + bd.w / 2 - hx) < 220 + rel / 3) { bd.hp -= 0.3 + force * 0.5; if (bd.hp <= 0) this.collapse(bd); }
     SFX.kaijuHit && SFX.kaijuHit(hx, rel);
+  },
+  loseHead(st, k) {
+    k.headless = true; const S0 = KJ.SIZE * 1.3;
+    st.props = st.props || [];
+    st.props.push({ x: k.x + (k.face === -1 ? 1 : -1) * 0.24 * S0, y: k.y - S0 * 0.75, vx: (Math.random() - 0.5) * 500, vy: -900, rot: 0, vr: (Math.random() - 0.5) * 14, floor: k.y + 40 + Math.random() * 60 });
+    for (let i = 0; i < 14; i++) st.debris.push({ x: k.x, y: k.y - S0 * 0.7, vx: (Math.random() - 0.5) * 700, vy: -200 - Math.random() * 500, rot: 0, vr: (Math.random() - 0.5) * 6, poly: [[-6, -16], [6, -16], [3, 16], [-3, 16]], life: 2, feather: true });
+    st.popTxt = { x: k.x, y: k.y - S0 * 0.8, t: 1.2 };
+    SFX.cluck && SFX.cluck(k.x, true);
+    if (st.auth) announce(`¡A la gallina de ${playerName(st.m[k.side].u)} se le voló la cabeza! Sigue peleando igual`);
   },
   drop(k, n) {
     const st = this.st, den = st.m.denom || 1;
@@ -251,6 +268,8 @@ const Kaiju = {
     });
     st.debris = st.debris.filter(d => { d.vy += 1400 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.rot += d.vr * dt; d.life -= dt; return d.life > 0 && d.y < KJ.H + 80; });
     for (const bd of st.buildings) if (bd.fall > 0 && bd.fall < 1) bd.fall = Math.min(1, bd.fall + dt * 0.9);
+    for (const pr of st.props || []) { if (pr.rest) continue; pr.vy += 1700 * dt; pr.x += pr.vx * dt; pr.y += pr.vy * dt; pr.rot += pr.vr * dt; if (pr.y > pr.floor) { pr.y = pr.floor; if (Math.abs(pr.vy) > 250) { pr.vy = -pr.vy * 0.4; pr.vx *= 0.6; pr.vr *= 0.5; } else pr.rest = true; } }
+    if (st.popTxt) { st.popTxt.t -= dt; if (st.popTxt.t <= 0) st.popTxt = null; }
     st.shake = Math.max(0, st.shake - dt * 1.8);
   },
   processTaps(tnow) {
@@ -265,7 +284,7 @@ const Kaiju = {
     }
   },
   publishPos(ph) {
-    const st = this.st, f = k => [Math.round(k.x), Math.round(k.y), k.face, Math.round(k.flash * 10) / 10, Math.round(k.squash * 10) / 10];
+    const st = this.st, f = k => [Math.round(k.x), Math.round(k.y), k.face, Math.round(k.flash * 10) / 10, Math.round(k.squash * 10) / 10, k.headless ? 1 : 0];
     DB.set('kpos', { a: f(st.a), b: f(st.b), dmg: Math.round(st.damage * 100) / 100, bd: st.buildings.map(b => b.hp > 0 ? 1 : 0).join(''), fly: st.flying.slice(0, 40).map(c => [Math.round(c.gx), Math.round(c.gy - c.z)]) });
   },
   async flush() {
@@ -323,10 +342,16 @@ const Kaiju = {
     if (w) { const l = w === 'a' ? 'b' : 'a'; const k = st[l]; for (let i = 0; i < 40; i++) this.debrisAt(k.x, k.y - 180, 1.4); st.shake = 1; SFX.kaijuBoom && SFX.kaijuBoom(); announce(`${playerName(m[w].u)} reventó a ${playerName(m[l].u)} en la Batalla de Kaijus`); }
     setTimeout(() => { if (this.meta() && this.meta().id === m.id) DB.update('', { 'kaiju/over': true, kpos: null, kctl: null, ktap: null, kmash: null }); }, KJ.RES - 500);
   },
+  physicsMirror(dt) {
+    const st = this.st;
+    st.debris = st.debris.filter(d => { d.vy += 1400 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.rot += d.vr * dt; d.life -= dt; return d.life > 0; });
+    for (const pr of st.props || []) { if (pr.rest) continue; pr.vy += 1700 * dt; pr.x += pr.vx * dt; pr.y += pr.vy * dt; pr.rot += pr.vr * dt; if (pr.y > pr.floor) { pr.y = pr.floor; if (Math.abs(pr.vy) > 250) { pr.vy = -pr.vy * 0.4; pr.vx *= 0.6; } else pr.rest = true; } }
+    if (st.popTxt) { st.popTxt.t -= dt; if (st.popTxt.t <= 0) st.popTxt = null; }
+  },
   // a stage tab that is not the authority draws what the authority publishes
   mirrorFromDB() {
     const st = this.st, p = S.kpos; if (!p) return;
-    for (const s of ['a', 'b']) if (p[s]) { const k = st[s]; k.x += (p[s][0] - k.x) * 0.3; k.y += (p[s][1] - k.y) * 0.3; k.face = p[s][2]; k.flash = p[s][3]; k.squash = p[s][4]; }
+    for (const s of ['a', 'b']) if (p[s]) { const k = st[s]; k.x += (p[s][0] - k.x) * 0.3; k.y += (p[s][1] - k.y) * 0.3; k.face = p[s][2]; k.flash = p[s][3]; k.squash = p[s][4]; if (p[s][5] && !k.headless) this.loseHead(st, k); }
     st.damage = p.dmg || 0;
     (p.bd || '').split('').forEach((v, i) => { const bd = st.buildings[i]; if (bd && v === '0' && bd.hp > 0) { bd.hp = 0; bd.fall = 0.001; } });
     st.coins = Object.entries(S.kcoins || {}).map(([id, v]) => ({ id, x: v[0], y: v[1], o: v[2] ? 'b' : 'a', rot: 0 }));
@@ -334,28 +359,63 @@ const Kaiju = {
     for (const bd of st.buildings) if (bd.fall > 0 && bd.fall < 1) bd.fall = Math.min(1, bd.fall + 0.02);
   },
   /* ----- drawing (stage) ----- */
-  sprite(e, px) {
-    const key = e + px; this._sp = this._sp || {}; if (this._sp[key]) return this._sp[key];
+  sprite(e, px, headless) {
+    const key = e + px + (headless ? 'h' : ''); this._sp = this._sp || {}; if (this._sp[key]) return this._sp[key];
     const c = document.createElement('canvas'); c.width = c.height = Math.round(px * 1.3); const g = c.getContext('2d');
+    if (e === CHICKEN) { g.translate(c.width / 2, c.height / 2); this.drawChicken(g, px, headless); return (this._sp[key] = c); }
     g.font = `${px}px ${KAIJU_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(e, c.width / 2, c.height / 2 + px * 0.05);
     return (this._sp[key] = c);
   },
+  // a cartoon chicken facing right, centered on (0,0) inside a box of size S; feet near the bottom
+  drawChicken(g, S, headless) {
+    const L = (w, c) => { g.lineWidth = w; g.strokeStyle = c; };
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    // legs
+    L(S * 0.035, '#f29e1f');
+    for (const lx of [-0.06, 0.06]) { g.beginPath(); g.moveTo(lx * S, 0.2 * S); g.lineTo(lx * S, 0.42 * S); g.stroke(); for (const tx of [-0.06, 0, 0.07]) { g.beginPath(); g.moveTo(lx * S, 0.42 * S); g.lineTo((lx + tx) * S, 0.46 * S); g.stroke(); } }
+    // tail feathers
+    const tail = ['#e9e2d0', '#f6f1e4', '#ddd4bd'];
+    tail.forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.ellipse(-0.3 * S, (-0.08 - i * 0.06) * S, 0.07 * S, 0.17 * S, -0.7 - i * 0.25, 0, Math.PI * 2); g.fill(); L(S * 0.008, '#0003'); g.stroke(); });
+    // body
+    g.fillStyle = '#fbf7ee'; g.beginPath(); g.ellipse(-0.04 * S, 0.06 * S, 0.3 * S, 0.22 * S, 0, 0, Math.PI * 2); g.fill(); L(S * 0.012, '#0002'); g.stroke();
+    // wing
+    g.fillStyle = '#ece4d2'; g.beginPath(); g.ellipse(-0.06 * S, 0.06 * S, 0.15 * S, 0.1 * S, -0.25, 0, Math.PI * 2); g.fill(); L(S * 0.008, '#0002'); g.stroke();
+    // neck
+    g.fillStyle = '#fbf7ee'; g.beginPath(); g.moveTo(0.08 * S, -0.06 * S); g.quadraticCurveTo(0.12 * S, -0.22 * S, 0.17 * S, -0.27 * S); g.lineTo(0.29 * S, -0.24 * S); g.quadraticCurveTo(0.27 * S, -0.08 * S, 0.24 * S, 0.0); g.closePath(); g.fill();
+    if (headless) {
+      // a clean cartoon stump with a few loose feathers
+      g.fillStyle = '#d9cdb5'; g.beginPath(); g.ellipse(0.23 * S, -0.26 * S, 0.065 * S, 0.028 * S, -0.25, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#ffffff'; for (const [fx, fy, a] of [[0.17, -0.33, -0.6], [0.24, -0.36, 0], [0.31, -0.32, 0.6]]) { g.beginPath(); g.ellipse(fx * S, fy * S, 0.014 * S, 0.04 * S, a, 0, Math.PI * 2); g.fill(); }
+      return;
+    }
+    this.drawChickenHead(g, S, 0.24 * S, -0.33 * S);
+  },
+  drawChickenHead(g, S, x, y) {
+    g.save(); g.translate(x, y);
+    g.fillStyle = '#e63946'; for (const [cx, cy, r] of [[-0.05, -0.1, 0.035], [0, -0.115, 0.04], [0.05, -0.1, 0.035]]) { g.beginPath(); g.arc(cx * S, cy * S, r * S, 0, Math.PI * 2); g.fill(); }
+    g.fillStyle = '#fbf7ee'; g.beginPath(); g.arc(0, 0, 0.1 * S, 0, Math.PI * 2); g.fill(); g.lineWidth = S * 0.01; g.strokeStyle = '#0002'; g.stroke();
+    g.fillStyle = '#f29e1f'; g.beginPath(); g.moveTo(0.08 * S, -0.02 * S); g.lineTo(0.17 * S, 0.01 * S); g.lineTo(0.08 * S, 0.04 * S); g.closePath(); g.fill();
+    g.fillStyle = '#e63946'; g.beginPath(); g.ellipse(0.07 * S, 0.08 * S, 0.025 * S, 0.04 * S, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#1b1b1f'; g.beginPath(); g.arc(0.03 * S, -0.025 * S, 0.022 * S, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(0.037 * S, -0.032 * S, 0.008 * S, 0, Math.PI * 2); g.fill();
+    g.restore();
+  },
   drawKaiju(g, k, e, name, scale = 1, phase) {
-    const sp = this.sprite(e, KJ.SIZE), sz = KJ.SIZE * 1.3 * scale, t = performance.now() / 1000;
+    const sp = this.sprite(e, KJ.SIZE, k.headless), sz = KJ.SIZE * 1.3 * scale, t = performance.now() / 1000;
     const bob = Math.sin(t * 5 + (k.side === 'a' ? 0 : 2)) * 6 * scale, sq = k.squash || 0;
     g.save(); g.translate(k.x * scale / scale, k.y);
     g.fillStyle = '#0008'; g.beginPath(); g.ellipse(0, 0, 150 * scale, 34 * scale, 0, 0, Math.PI * 2); g.fill();
     g.translate(0, -sz * 0.42 + bob); g.rotate(Math.sin(t * 3 + (k.side === 'a' ? 1 : 0)) * 0.06);
     g.scale(-k.face * (1 + sq * 0.15), 1 - sq * 0.12);
     g.drawImage(sp, -sz / 2, -sz / 2, sz, sz);
-    if (k.flash > 0) { g.globalCompositeOperation = 'source-atop'; g.globalAlpha = Math.min(1, k.flash); g.drawImage(this.whiteSprite(e), -sz / 2, -sz / 2, sz, sz); }
+    if (k.flash > 0) { g.globalCompositeOperation = 'source-atop'; g.globalAlpha = Math.min(1, k.flash); g.drawImage(this.whiteSprite(e, k.headless), -sz / 2, -sz / 2, sz, sz); }
     g.restore();
     g.save(); g.font = `800 ${Math.round(30 * scale)}px ${FB()}`; g.textAlign = 'center'; g.lineWidth = 6; g.strokeStyle = '#000'; g.fillStyle = k.side === 'a' ? '#ffdf6b' : '#7fe3ff';
     g.strokeText(name, k.x, k.y + 52 * scale); g.fillText(name, k.x, k.y + 52 * scale); g.restore();
   },
-  whiteSprite(e) {
-    const key = 'w' + e; this._sp = this._sp || {}; if (this._sp[key]) return this._sp[key];
-    const base = this.sprite(e, KJ.SIZE), c = document.createElement('canvas'); c.width = base.width; c.height = base.height; const g = c.getContext('2d');
+  whiteSprite(e, headless) {
+    const key = 'w' + e + (headless ? 'h' : ''); this._sp = this._sp || {}; if (this._sp[key]) return this._sp[key];
+    const base = this.sprite(e, KJ.SIZE, headless), c = document.createElement('canvas'); c.width = base.width; c.height = base.height; const g = c.getContext('2d');
     g.drawImage(base, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
     return (this._sp[key] = c);
   },
@@ -391,8 +451,11 @@ const Kaiju = {
     const ks = [st.a, st.b].sort((x, y) => x.y - y.y);
     for (const k of ks) this.drawKaiju(g, k, m[k.side].e, playerName(m[k.side].u), 1, ph);
     this.drawCoins(g, [], fly);
+    if (!st.auth) this.physicsMirror(dt);
+    for (const pr of st.props || []) { g.save(); g.translate(pr.x, pr.y); g.rotate(pr.rot); this.drawChickenHead(g, KJ.SIZE * 1.3, 0, 0); g.restore(); }
+    if (st.popTxt) { g.save(); g.globalAlpha = Math.min(1, st.popTxt.t * 2); g.font = `900 90px ${FD()}`; g.textAlign = 'center'; g.lineWidth = 9; g.strokeStyle = '#000'; g.fillStyle = '#fff'; const yy = st.popTxt.y - (1.2 - st.popTxt.t) * 60; g.strokeText('¡PLOP!', st.popTxt.x, yy); g.fillText('¡PLOP!', st.popTxt.x, yy); g.restore(); }
     // debris
-    for (const d of st.debris) { g.save(); g.translate(d.x, d.y); g.rotate(d.rot); g.beginPath(); d.poly.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fillStyle = '#8b2a2a'; g.fill(); g.strokeStyle = '#e8f4f4'; g.lineWidth = 3; g.stroke(); g.restore(); }
+    for (const d of st.debris) { g.save(); g.translate(d.x, d.y); g.rotate(d.rot); g.beginPath(); d.poly.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); g.fillStyle = d.feather ? '#ffffff' : '#8b2a2a'; g.fill(); g.strokeStyle = d.feather ? '#0003' : '#e8f4f4'; g.lineWidth = 3; g.stroke(); g.restore(); }
     // screen cracks
     g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 2.2;
     for (const cr of st.cracks) for (const seg of cr) { g.beginPath(); seg.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); }
@@ -511,7 +574,7 @@ const Kaiju = {
     g.fillStyle = '#1a1030'; g.fillRect(0, 0, KJ.W, KJ.HORIZON);
     g.fillStyle = '#3c2a1e'; g.fillRect(0, KJ.HORIZON, KJ.W, KJ.H - KJ.HORIZON);
     const pos = S.kpos || {};
-    const smooth = (cur, p) => !p ? cur : !cur ? { x: p[0], y: p[1], face: p[2], flash: p[3], squash: p[4] } : { x: cur.x + (p[0] - cur.x) * 0.25, y: cur.y + (p[1] - cur.y) * 0.25, face: p[2], flash: p[3], squash: p[4] };
+    const smooth = (cur, p) => !p ? cur : !cur ? { x: p[0], y: p[1], face: p[2], flash: p[3], squash: p[4], headless: p[5] } : { x: cur.x + (p[0] - cur.x) * 0.25, y: cur.y + (p[1] - cur.y) * 0.25, face: p[2], flash: p[3], squash: p[4], headless: p[5] };
     P.pa = smooth(P.pa, pos.a); P.pb = smooth(P.pb, pos.b);
     const sp = RainFx.sprite('coin');
     for (const v of Object.values(S.kcoins || {})) { g.save(); g.translate(v[0], v[1]); g.scale(1.6, 0.8); g.drawImage(sp, -20, -20); g.restore(); }
@@ -520,7 +583,7 @@ const Kaiju = {
     if (!P.side && ph === 'fight' && P.tap && performance.now() - P.tap.at < 400) { const R = 70 * (1 + 0.9 * this.poverty(DB.uid)); g.strokeStyle = '#ffdf6b'; g.lineWidth = 5; g.beginPath(); g.ellipse(P.tap.x, P.tap.y, R, R / 1.3, 0, 0, Math.PI * 2); g.stroke(); }
     const ks = [['a', P.pa], ['b', P.pb]].filter(([, k]) => k).sort((x, y) => x[1].y - y[1].y);
     for (const [s, k] of ks) {
-      const spr = this.sprite(m[s].e, 200), sz = 380;
+      const spr = this.sprite(m[s].e, 200, k.headless), sz = 380;
       g.save(); g.translate(k.x, k.y); g.fillStyle = '#0008'; g.beginPath(); g.ellipse(0, 0, 150, 34, 0, 0, Math.PI * 2); g.fill();
       g.translate(0, -sz * 0.42); g.scale(-k.face * (1 + (k.squash || 0) * 0.15), 1 - (k.squash || 0) * 0.12); g.drawImage(spr, -sz / 2, -sz / 2, sz, sz); g.restore();
       g.save(); g.font = `800 48px ${FB()}`; g.textAlign = 'center'; g.lineWidth = 8; g.strokeStyle = '#000'; g.fillStyle = s === 'a' ? '#ffdf6b' : '#7fe3ff';
@@ -546,6 +609,11 @@ Object.assign(SFX, {
   kaijuHit(x = 800, rel = 300) { if (!this.on || !this.ctx) return; const t = this.ctx.currentTime, out = this._out(x / 800 - 1), a = Math.min(1, rel / 900); this._burst(t, 0.25, 0.5 + a * 0.4, out, 'lowpass', 380); this._ping(70, t, 0.35, 0.6, out); this._ping(140, t, 0.15, 0.3, out, 'square'); },
   kaijuDash(x = 800) { if (!this.on || !this.ctx) return; const t = this.ctx.currentTime, out = this._out(x / 800 - 1); this._burst(t, 0.35, 0.25, out, 'bandpass', 900, 1.2); },
   kaijuCrumble(x = 800) { if (!this.on || !this.ctx) return; const t = this.ctx.currentTime, out = this._out(x / 800 - 1); for (let i = 0; i < 6; i++) this._burst(t + i * 0.07, 0.18, 0.18, out, 'lowpass', 300 + i * 80); },
+  cluck(x = 800, big) {
+    if (!this.on || !this.ctx) return; const t = this.ctx.currentTime, out = this._out(x / 800 - 1);
+    for (let i = 0; i < (big ? 4 : 2); i++) { const c = this.ctx, o = c.createOscillator(), g = c.createGain(), t0 = t + i * 0.09; o.type = 'square'; o.frequency.setValueAtTime(big ? 900 : 700, t0); o.frequency.exponentialRampToValueAtTime(380, t0 + 0.07); g.gain.setValueAtTime(0.12, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.08); o.connect(g).connect(out); o.start(t0); o.stop(t0 + 0.1); }
+    if (big) this._burst(t, 0.12, 0.4, out, 'bandpass', 1200, 2);
+  },
   kaijuBoom() { if (!this.on || !this.ctx) return; const t = this.ctx.currentTime, out = this._out(0); this._burst(t, 1.4, 0.8, out, 'lowpass', 260); this._ping(48, t, 1.2, 0.7, out); this._burst(t + 0.05, 0.6, 0.3, out, 'highpass', 2500); }
 });
 // timers on the phone and the stage HUD tick even when no data changes

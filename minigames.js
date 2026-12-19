@@ -206,6 +206,7 @@ const MG = {
       if (f.k === 'txt') { g.font = `900 ${f.s || 40}px ${FD()}`; g.textAlign = 'center'; g.lineWidth = 6; g.strokeStyle = '#000'; g.fillStyle = f.c || '#fff'; g.strokeText(f.txt, f.x, f.y - (1 - f.t) * 40); g.fillText(f.txt, f.x, f.y - (1 - f.t) * 40); }
       if (f.k === 'conf') { g.translate(f.x, f.y); g.rotate(f.t * 10); g.fillStyle = f.c; g.fillRect(-6, -3, 12, 6); }
       if (f.k === 'bat') { g.translate(f.x, f.y); g.rotate(-1.2 + (1 - f.t / 0.35) * 2.2); g.fillStyle = '#8a5a2b'; g.fillRect(-8, -150, 16, 150); g.fillStyle = '#5a3a1b'; g.fillRect(-11, -40, 22, 40); }
+      if (f.k === 'head') { g.translate(f.x, f.y); g.rotate(f.t * 6); Kaiju.drawChickenHead(g, KJ.SIZE * 1.3, 0, 0); }
       if (f.k === 'ring') { g.strokeStyle = f.c || '#ff5a36'; g.lineWidth = 8; g.beginPath(); g.ellipse(f.x, f.y, f.r * (1.4 - f.t), f.r * (1.4 - f.t) / 2.6, 0, 0, Math.PI * 2); g.stroke(); }
       g.restore();
     }
@@ -422,11 +423,12 @@ const MG = {
     const items = [];
     for (const [u, p] of Object.entries(st.ps)) items.push({ y: p.y, d: () => this.avatarDisc(g, u, p.x, p.y - 30, 30, { grey: tnow < p.stun || p.stun === Infinity, label: playerName(u) }) });
     items.push({ y: b.y, d: () => {
-      const sz = 520, sp = Kaiju.sprite(m.e, KJ.SIZE);
+      const hl = m.e === CHICKEN && b.hp < m.hp / 2, sz = 520, sp = Kaiju.sprite(m.e, KJ.SIZE, hl);
+      if (hl && !st.headPopped) { st.headPopped = true; st.fx.push({ k: 'head', x: b.x + 60, y: b.y - 400, vx: 300, vy: -800, t: 3 }); st.fx.push({ k: 'txt', txt: '¡PLOP!', x: b.x, y: b.y - 260, t: 1.2, s: 80 }); SFX.cluck && SFX.cluck(b.x, true); }
       g.save(); g.translate(b.x, b.y); g.fillStyle = '#0009'; g.beginPath(); g.ellipse(0, 0, 200, 46, 0, 0, Math.PI * 2); g.fill();
       if (b.tele || (S.mgpos && S.mgpos.b && S.mgpos.b[5])) { g.strokeStyle = '#ff5a36'; g.lineWidth = 6; g.setLineDash([18, 12]); g.beginPath(); g.ellipse(0, 0, 300, 115, 0, 0, Math.PI * 2); g.stroke(); g.setLineDash([]); }
       g.translate(0, -sz * 0.42 + Math.sin(performance.now() / 200) * 6); g.scale(-b.face, 1); g.drawImage(sp, -sz / 2, -sz / 2, sz, sz);
-      if (b.flash > 0) { g.globalCompositeOperation = 'source-atop'; g.globalAlpha = b.flash; g.drawImage(Kaiju.whiteSprite(m.e), -sz / 2, -sz / 2, sz, sz); }
+      if (b.flash > 0) { g.globalCompositeOperation = 'source-atop'; g.globalAlpha = b.flash; g.drawImage(Kaiju.whiteSprite(m.e, hl), -sz / 2, -sz / 2, sz, sz); }
       g.restore();
     } });
     items.sort((a, c) => a.y - c.y).forEach(it => it.d());
@@ -677,7 +679,7 @@ const MG = {
       coins();
       const items = [];
       for (const [u, p] of Object.entries(q.ps || {})) items.push({ y: p[1], d: () => this.avatarDisc(g, u, p[0], p[1] - 30, u === DB.uid ? 44 : 30, { grey: p[2], ring: u === DB.uid ? '#ffdf6b' : null, label: u === DB.uid ? 'VOS' : '' }) });
-      if (q.b) items.push({ y: q.b[1], d: () => { const sz = 520, spr = Kaiju.sprite(m.e, 200); g.save(); g.translate(q.b[0], q.b[1]); if (q.b[5]) { g.strokeStyle = '#ff5a36'; g.lineWidth = 10; g.setLineDash([24, 14]); g.beginPath(); g.ellipse(0, 0, 300, 115, 0, 0, Math.PI * 2); g.stroke(); g.setLineDash([]); } g.translate(0, -sz * 0.42); g.scale(-q.b[2], 1); g.drawImage(spr, -sz / 2, -sz / 2, sz, sz); g.restore(); } });
+      if (q.b) items.push({ y: q.b[1], d: () => { const sz = 520, spr = Kaiju.sprite(m.e, 200, m.e === CHICKEN && q.b[4] < m.hp / 2); g.save(); g.translate(q.b[0], q.b[1]); if (q.b[5]) { g.strokeStyle = '#ff5a36'; g.lineWidth = 10; g.setLineDash([24, 14]); g.beginPath(); g.ellipse(0, 0, 300, 115, 0, 0, Math.PI * 2); g.stroke(); g.setLineDash([]); } g.translate(0, -sz * 0.42); g.scale(-q.b[2], 1); g.drawImage(spr, -sz / 2, -sz / 2, sz, sz); g.restore(); } });
       items.sort((a, c) => a.y - c.y).forEach(it => it.d());
       if (P.target && ph === 'main') { g.strokeStyle = '#fff'; g.lineWidth = 6; g.beginPath(); g.arc(P.target[0], P.target[1], 26, 0, Math.PI * 2); g.stroke(); }
       if (q.b) { g.fillStyle = '#0009'; g.fillRect(400, 20, 800, 40); g.fillStyle = '#ff5a36'; g.fillRect(404, 24, 792 * Math.max(0, q.b[4] / m.hp), 32); }
@@ -731,7 +733,7 @@ const MG = {
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 800, 450); g.scale(0.5, 0.5);
     g.fillStyle = '#1a1030'; g.fillRect(0, 0, MGK.W, 380); g.fillStyle = '#3c2a1e'; g.fillRect(0, 380, MGK.W, 520);
     for (const [u, p] of Object.entries(q.ps || {})) this.avatarDisc(g, u, p[0], p[1] - 30, 30, { grey: p[2] });
-    if (q.b) { const sz = 480, spr = Kaiju.sprite(m.e, 200); g.save(); g.translate(q.b[0], q.b[1]); g.translate(0, -sz * 0.42); g.scale(-q.b[2], 1); g.drawImage(spr, -sz / 2, -sz / 2, sz, sz); g.restore(); }
+    if (q.b) { const sz = 480, spr = Kaiju.sprite(m.e, 200, m.e === CHICKEN && q.b[4] < m.hp / 2); g.save(); g.translate(q.b[0], q.b[1]); g.translate(0, -sz * 0.42); g.scale(-q.b[2], 1); g.drawImage(spr, -sz / 2, -sz / 2, sz, sz); g.restore(); }
     if (H.target) { g.strokeStyle = '#ff5a36'; g.lineWidth = 8; g.beginPath(); g.arc(H.target[0], H.target[1], 30, 0, Math.PI * 2); g.stroke(); }
   }
 };
