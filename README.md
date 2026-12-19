@@ -86,3 +86,9 @@ Agregá `?evento=nombre` al link para tener un evento completamente aparte: sus 
 * Jugadores: `?evento=navidad`
 
 Desde Ajustes, en la sección Eventos, podés abrir o crear otro escribiendo su nombre. Cada evento nuevo arranca con PIN 1234 y con categorías de ejemplo. En Firebase cada evento queda guardado en su propio nodo `ev-nombre`, al lado del principal.
+
+## Batalla de Kaijus
+
+Los dos jugadores con más monedas pelean con kaijus gigantes durante 2 minutos. Cada golpe les saca monedas (hasta el 70% de lo que tenían), y los demás las recogen tocándolas en la arena desde su teléfono. Mientras menos monedas tenga alguien, más grande es su radio para agarrarlas. Al final viene un choque de rayos de 10 segundos: todos machacan el botón de su favorito y gana el que junte más toques. El ganador recupera sus monedas que quedaron en el suelo más un 20% de las del perdedor, el resto se reparte entre los demás con más peso para los más pobres, y los fans del ganador reciben +50% de lo que recogieron.
+
+Se activa con el paso "Batalla de Kaijus" del flujo, con el botón del host o con la colecta de la tienda (se llena con lo que tenga el cuarto lugar). Solo una pestaña de pantalla calcula la pelea; si hay otra abierta, solo la muestra.

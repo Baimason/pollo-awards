@@ -254,7 +254,7 @@ let renderQueued = false;
 function scheduleRender() {
   if (!ready || renderQueued) return;
   renderQueued = true;
-  setTimeout(() => { renderQueued = false; try { refreshFonts(); VIEWS[VIEW].render(); refreshLogos(); } catch (e) { console.error(e); } }, 16);
+  setTimeout(() => { renderQueued = false; try { refreshFonts(); VIEWS[VIEW].render(); refreshLogos(); if (typeof Kaiju !== 'undefined') Kaiju.sync(); } catch (e) { console.error(e); } }, 16);
 }
 
 /* ---------- domain helpers ---------- */
@@ -268,10 +268,11 @@ const TYPE_LABEL = {
   auction: 'Subasta de Pollo Monedas',
   pool: 'En vivo: billar de avatares',
   shopdrop: 'Tanda de tienda',
+  kaiju: 'Batalla de Kaijus',
   ranking: 'Ranking de monedas'
 };
-const TYPE_SHORT = { pool: 'Billar', auction: 'Subasta', classic: 'Votación', draw: 'Dibujo', guess: 'Adiviná', collab: 'Pizarra', memoriam: 'Memoriam', slide: 'Diapositiva', shopdrop: 'Tienda', ranking: 'Ranking' };
-const KIND_OF = { classic: 'award', draw: 'game', guess: 'game', collab: 'game', pool: 'game', auction: 'shop', shopdrop: 'shop', ranking: 'shop', slide: 'slide', memoriam: 'memo' };
+const TYPE_SHORT = { pool: 'Billar', auction: 'Subasta', classic: 'Votación', draw: 'Dibujo', guess: 'Adiviná', collab: 'Pizarra', memoriam: 'Memoriam', slide: 'Diapositiva', shopdrop: 'Tienda', ranking: 'Ranking', kaiju: 'Kaijus' };
+const KIND_OF = { classic: 'award', draw: 'game', guess: 'game', collab: 'game', pool: 'game', auction: 'shop', shopdrop: 'shop', ranking: 'shop', kaiju: 'game', slide: 'slide', memoriam: 'memo' };
 const KIND_INFO = {
   award: { label: 'Premio', plural: 'premios', icon: '<path d="M7 3h10v5a5 5 0 0 1-10 0V3z"/><path d="M7 5H4v1a3 3 0 0 0 3 3M17 5h3v1a3 3 0 0 1-3 3"/><path d="M12 13v4M8 21h8M9 17h6v4H9z"/>' },
   game: { label: 'Actividad', plural: 'actividades', icon: '<rect x="2.5" y="7" width="19" height="11" rx="5.5"/><path d="M7.5 10.5v4M5.5 12.5h4"/><circle cx="15.5" cy="11.5" r=".9" fill="currentColor"/><circle cx="18" cy="13.8" r=".9" fill="currentColor"/>' },
@@ -314,6 +315,7 @@ function catSteps(cat) {
     case 'pool': return [s('intro'), ...range(Math.max(1, cat.rounds || 3)).flatMap(i => [s('poolAim', i + 1), s('poolShot', i + 1)]), s('poolScores')];
     case 'shopdrop': return [s('shopDrop')];
     case 'ranking': return [s('ranking')];
+    case 'kaiju': return [s('kaiju')];
     default: return [s('slide')];
   }
 }
@@ -350,6 +352,7 @@ function stepLabel(st) {
     case 'poolScores': return 'Resultados del billar';
     case 'shopDrop': return 'Soltar la tanda en la tienda';
     case 'ranking': return 'Mostrar el ranking de monedas';
+    case 'kaiju': return 'Soltar la Batalla de Kaijus';
     case 'auctionReveal': { const n = nomineesOf(cat)[st.idx]; return `Revelar ganador: ${n ? n.name : ''}`; }
   }
   return st.phase;
@@ -578,11 +581,12 @@ const SHOP = {
   emoji: { name: 'Emoji exclusivo', desc: 'Un emoji de reacción que nadie más puede usar.', base: 40, per: 0.12 },
   sab_hat: { name: 'Sombrero ridículo', desc: 'Le ponés a alguien un sombrero ridículo encima de su torre. No se lo puede quitar.', base: 15, per: 0.6, sab: true },
   sab_flip: { name: 'De cabeza', desc: 'Le volteás el avatar a alguien durante 8 minutos.', base: 20, per: 0.4, sab: true },
+  kaiju: { name: 'Colecta: Batalla de Kaijus', desc: 'Pozo entre todos. Cuando se llena, los dos más ricos pelean con kaijus y sueltan monedas.', base: 0, per: 1, pool: true },
   sab_nick: { name: 'Apodo', desc: 'Le cambiás el nombre a alguien durante 8 minutos. Sale así en todas partes.', base: 25, per: 0.3, sab: true }
 };
 const SILLY_HATS = ['🪣', '🍉', '🐔', '🍝', '🧻', '🥫', '🪴', '🦆'];
 const SAB_MS = 8 * 60 * 1000;
-const SHOP_ICON = { shield: 'ESC', steal_s: 'R15', steal_m: 'R40', steal_p: '25%', double: 'x2', hat: 'SOM', emoji: 'EMO', sab_hat: 'RID', sab_flip: 'INV', sab_nick: 'APO' };
+const SHOP_ICON = { shield: 'ESC', steal_s: 'R15', steal_m: 'R40', steal_p: '25%', double: 'x2', hat: 'SOM', emoji: 'EMO', sab_hat: 'RID', sab_flip: 'INV', sab_nick: 'APO', kaiju: 'KJ' };
 const isSteal = k => k === 'steal_s' || k === 'steal_m' || k === 'steal_p';
 function invOf(uid) { const inv = (S.effects && S.effects[uid] && S.effects[uid].inv) || {}; return Object.entries(inv).filter(([, v]) => v && v.k).map(([id, v]) => ({ id, ...v })).sort((a, b) => (a.t || 0) - (b.t || 0)); }
 function inPlay(k) {
@@ -596,6 +600,7 @@ function inPlay(k) {
 function roomSize() { return Math.max(1, Object.keys(S.players || {}).length); }
 function wealthFactor() { const v = Object.values(coinBalances()); if (!v.length) return 1; return Math.min(3, Math.max(1, v.reduce((a, b) => a + b, 0) / v.length / START_COINS)); }
 function shopPrice(k) {
+  if (k === 'kaiju') return typeof Kaiju !== 'undefined' ? Kaiju.goal() : 60;
   const it = SHOP[k], sold = (S.shop && S.shop.sold && S.shop.sold[k]) || 0;
   const raw = it.base * wealthFactor() * (1 + 0.6 * inPlay(k) / roomSize()) * (1 + 0.05 * sold);
   return Math.max(5, Math.round(raw / 5) * 5);
@@ -786,6 +791,8 @@ function itemLogText(l) {
     case 'nick': return `${who} le puso de apodo "${l.txt}" a ${realName(l.to)}`;
     case 'bet': return `${who} apostó ${l.amt} a ${l.pick}${l.cat && getCat(l.cat) ? ` en "${getCat(l.cat).title}"` : ''}`;
     case 'duel': return `${who} le ganó un duelo a ${to} (+${l.amt})`;
+    case 'pool': return `${who} puso ${l.amt} en la colecta de Kaijus`;
+    case 'kaiju': return `Batalla de Kaijus: ganó ${who} contra ${to} (${l.amt} monedas soltadas)`;
   }
   return `${who}: ${l.a} ${n}`;
 }
@@ -808,7 +815,8 @@ function shopDropHTML(cat) {
   const feed = Object.values(S.itemlog || {}).filter(l => l && l.a === 'buy' && S.shop && l.t >= S.shop.t).sort((a, b) => b.t - a.t).slice(0, 5)
     .map(l => `<div class="feed-row">${l.k === 'hat' || l.k === 'emoji' ? esc(playerName(l.u)) : 'Alguien'} compró <b>${esc(SHOP[l.k].name)}</b></div>`).join('');
   return `<div class="sc sc-shop"><div class="kicker">Tanda ${(S.shop && S.shop.tanda) || 1} en la tienda</div><h1 class="cat-title" style="font-size:72px">${esc(cat.title || 'Llegó mercancía')}</h1>${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}
-    <div class="shop-grid">${all.map(k => { const n = shopStock(k); return `<div class="shop-card ${n ? '' : 'out'}"><div class="sico">${SHOP_ICON[k]}</div><div class="sn">${esc(SHOP[k].name)}</div><div class="sd">${esc(SHOP[k].desc)}</div><div class="sp">${coinHTML(shopPrice(k))}<span class="ss">${n ? `quedan ${n}` : 'AGOTADO'}</span></div></div>`; }).join('')}</div>
+    <div class="shop-grid">${all.map(k => { const n = shopStock(k); if (k === 'kaiju') { const pot = (S.kaijuPot && S.kaijuPot.sum) || 0; return `<div class="shop-card kj"><div class="sico" style="background:#ff5a36">KJ</div><div class="sn">Colecta: Batalla de Kaijus</div><div class="sd">${esc(SHOP[k].desc)}</div><div class="sp">${coinHTML(pot)}<span class="ss">de ${shopPrice(k)}</span></div></div>`; }
+    return `<div class="shop-card ${n ? '' : 'out'}"><div class="sico">${SHOP_ICON[k]}</div><div class="sn">${esc(SHOP[k].name)}</div><div class="sd">${esc(SHOP[k].desc)}</div><div class="sp">${coinHTML(shopPrice(k))}<span class="ss">${n ? `quedan ${n}` : 'AGOTADO'}</span></div></div>`; }).join('')}</div>
     <div class="shop-feed">${feed || '<div class="feed-row">La tienda está abierta en tu teléfono, pestaña Tienda</div>'}</div></div>`;
 }
 
@@ -1216,6 +1224,7 @@ async function goTo(step) {
   if (cat && st.phase === 'poolShot') await simulatePoolRound(cat.id, st.idx);
   if (cat && st.phase === 'poolScores') await payPool(cat.id);
   if (cat && st.phase === 'shopDrop') await dropTanda(cat);
+  if (cat && st.phase === 'kaiju' && typeof Kaiju !== 'undefined' && !Kaiju.meta()) await Kaiju.start('host');
   if (cat && cat.type !== 'guess' && (st.phase === 'closed' || (st.phase === 'reveal' && !S.results[cat.id]))) await computeResults(cat.id);
   if (cat && st.phase === 'guessScores') await computeGuessResults(cat.id);
   await DB.set('stage', st);
@@ -1518,6 +1527,7 @@ function stageContent() {
     case 'auctionBid': case 'auctionReveal': return auctionHTML(cat, st);
     case 'shopDrop': return shopDropHTML(cat);
     case 'ranking': return rankingHTML(cat.title);
+    case 'kaiju': return `<div class="sc"><div class="kicker">Evento</div><h1 class="cat-title">${esc(cat.title || 'Batalla de Kaijus')}</h1><p class="cat-sub">Los dos más ricos se van a los golpes. Los demás, a recoger monedas.</p></div>`;
     case 'poolAim': case 'poolShot':
       return `<div class="sc" style="justify-content:flex-start;padding-top:26px"><div class="row" style="width:1360px;justify-content:space-between">
         <div style="text-align:left"><div class="kicker">${esc(cat.title)}</div><div class="sc-title-sm" style="font-size:44px">Ronda ${st.idx} de ${cat.rounds || 3}${st.phase === 'poolAim' ? ': a apuntar' : ''}</div></div>
@@ -1907,7 +1917,7 @@ const StageView = {
       <canvas class="stage-overlay" id="ov" width="1600" height="900"></canvas>
       <div id="vidLayer"></div>
       <div class="stage-overlay" id="reactLayer"></div>
-      <div class="stage-corner" data-bind="appeals"></div><div id="rainLayer"></div><div data-bind="generous"></div><div id="rankLayer"></div><div class="announce-slot" data-bind="announce"></div></div></div>
+      <div class="stage-corner" data-bind="appeals"></div><div id="rainLayer"></div><div id="kaijuLayer"></div><div data-bind="generous"></div><div id="rankLayer"></div><div class="announce-slot" data-bind="announce"></div></div></div>
       <button class="btn gold sound-btn" id="soundBtn">Activar sonido</button>
       <div class="stage-toolbar"><button class="btn small" id="fsBtn">Pantalla completa</button></div>`;
     const fit = () => { $('#scaler').style.transform = `scale(${Math.min(innerWidth / 1600, innerHeight / 900)})`; };
@@ -2355,7 +2365,8 @@ function buildShop(el, view) {
     if (k === 'emoji') { const free = SPECIAL_EMOJIS.filter(e => !takenEmojis().includes(e)); return `<div class="pick-row">${free.map(e => `<button class="pick" data-pk="${esc(e)}">${esc(e)}</button>`).join('') || '<span class="muted">Ya no quedan emojis libres</span>'}</div>`; }
     return '';
   };
-  const cards = sale.map(k => {
+  const kjCard = sale.includes('kaiju') && typeof Kaiju !== 'undefined' ? Kaiju.shopCard() : '';
+  const cards = kjCard + sale.filter(k => k !== 'kaiju').map(k => {
     const n = shopStock(k), pr = shopPrice(k), d = SHOP[k];
     const blocked = !n ? 'Agotado' : pr > coins ? 'No te alcanza' : d.slot && inv.length >= INV_SLOTS ? 'Inventario lleno' : '';
     return `<div class="shop-item ${n ? '' : 'out'}"><div class="sico">${SHOP_ICON[k]}</div><div class="grow"><b>${esc(d.name)}</b><div class="muted" style="font-size:12.5px">${esc(d.desc)}</div><div class="si-meta">${coinHTML(pr, 's')}<span>${n ? `quedan ${n}` : 'agotado'}</span>${d.slot ? '<span>usa 1 espacio</span>' : ''}</div></div>
@@ -2380,6 +2391,7 @@ function buildShop(el, view) {
   el.onclick = async e => {
     const b = e.target.closest('button'); if (!b || busy) return;
     const run = async f => { busy = true; b.disabled = true; try { await f(); } finally { busy = false; el._shopH = null; scheduleRender(); } };
+    if (b.dataset.kpot) return run(() => Kaiju.contribute(+b.dataset.kpot));
     if (b.id === 'duelGo') { const to = $('#duelT').value, a = $('#duelAmt').value; view.duelT = ''; return run(() => challenge(to, a)); }
     if (b.dataset.sh) { view.sabHat = b.dataset.sh; el._shopH = null; return scheduleRender(); }
     if (b.id === 'sabGo') { const to = $('#sabT').value; if (!to) return toast('Elegí a alguien'); const k = view.shopPick, txt = ($('#sabTxt') || {}).value || ''; view.shopPick = null; view.sabT = ''; view.sabTxt = ''; return run(() => buyItem(k, { to, txt, h: view.sabHat })); }
@@ -2695,6 +2707,7 @@ const HostView = {
     q.innerHTML = (timed ? '<button class="btn small" data-q="plus">+30 s</button><button class="btn small" data-q="stop">Terminar tiempo</button>' : '')
       + (st.cat && st.phase === 'voting' ? '<button class="btn small" data-q="resetv">Reiniciar votos de esta categoría</button>' : '')
       + (st.cat && st.phase === 'collab' ? '<button class="btn small" data-q="clearc">Limpiar pizarra</button>' : '')
+      + (typeof Kaiju !== 'undefined' && Kaiju.meta() ? '<button class="btn small gold" data-q="kj-final">Kaijus: ir al choque final</button><button class="btn small" data-q="kj-cancel">Cancelar la batalla</button>' : '<button class="btn small" data-q="kj-start">Batalla de Kaijus</button>')
       + (st.cat && st.phase === 'poolShot' ? '<button class="btn small gold" data-q="rp-slow">Repetir en cámara lenta</button><button class="btn small" data-q="rp-norm">Repetir a velocidad normal</button>' : '')
       + (currentVideo() ? '<button class="btn small" data-q="v-play">Reproducir</button><button class="btn small" data-q="v-pause">Pausar</button><button class="btn small" data-q="v-restart">Desde el inicio</button>' : '')
       + `<button class="btn small" data-q="doodle">${S.config.allowDoodle === false ? 'Permitir garabatos' : 'Bloquear garabatos'}</button><button class="btn small" data-q="clearink">Borrar garabatos</button>`
@@ -2710,6 +2723,9 @@ const HostView = {
       if (b.dataset.q === 'clearink') DB.remove('ink');
       if (b.dataset.q === 'cam') DB.update('config/cam', { on: !(S.config.cam && S.config.cam.on) });
       if (b.dataset.q === 'rp-slow' || b.dataset.q === 'rp-norm') DB.set(`pool/${s.cat}/replay`, { r: s.idx, sp: b.dataset.q === 'rp-slow' ? 0.3 : 1, t: DB.now() });
+      if (b.dataset.q === 'kj-start') Kaiju.start('host');
+      if (b.dataset.q === 'kj-final') Kaiju.toFinal();
+      if (b.dataset.q === 'kj-cancel' && confirm('¿Cancelar la batalla? Las monedas que estén en el suelo vuelven a sus dueños.')) Kaiju.cancel();
       if (b.dataset.q === 'rank') DB.set('overlay', S.overlay && S.overlay.on ? null : { on: true, t: DB.now() });
       if (b.dataset.q && b.dataset.q.startsWith('v-')) DB.update('stage', { vcmd: { c: b.dataset.q.slice(2), t: DB.now() } });
     };
@@ -2726,7 +2742,7 @@ const HostView = {
     if (st.endsAt) html += '<div class="stat">Tiempo <b data-bind="timer"></b></div>';
     if (S.appeals) html += `<div class="stat">Apelaciones <b>${S.appeals}</b></div>`;
     if (s._h !== html) { s._h = html; s.innerHTML = html; }
-    const qk = JSON.stringify([st.phase, st.cat, st.idx, S.config.allowDoodle, S.config.cam && S.config.cam.on, !!currentVideo(), !!(S.overlay && S.overlay.on)]);
+    const qk = JSON.stringify([st.phase, st.cat, st.idx, S.config.allowDoodle, S.config.cam && S.config.cam.on, !!currentVideo(), !!(S.overlay && S.overlay.on), !!(S.kaiju && S.kaiju.id && !S.kaiju.over)]);
     if ($('#hquick')._k !== qk) { $('#hquick')._k = qk; this.renderQuick(); }
   }
 };
@@ -3227,7 +3243,7 @@ function buildSettings(el) {
   if ($('#seedH')) $('#seedH').onclick = async () => { await seedHall(); toast('Historial cargado'); };
   $('#resetShow').onclick = async () => {
     if (!confirm('¿Reiniciar el show? Se borran votos, dibujos y resultados.')) return;
-    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, bids: null, auction: null, ledger: null, effects: null, announce: null, pool: null, shop: null, itemlog: null, overlay: null, bets: null, betres: null, duels: null, rain: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
+    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, bids: null, auction: null, ledger: null, effects: null, announce: null, pool: null, shop: null, itemlog: null, overlay: null, bets: null, betres: null, duels: null, rain: null, kaiju: null, kpos: null, kcoins: null, kctl: null, ktap: null, kmash: null, kstat: null, kaijuPot: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
     toast('Show reiniciado');
   };
   $('#wipe').onclick = async () => {
@@ -3273,6 +3289,14 @@ async function main() {
   sub('betres', 'betres', {});
   sub('duels', 'duels', {});
   sub('rain', 'rain', {});
+  sub('kaiju', 'kaiju', null);
+  sub('kpos', 'kpos', null);
+  sub('kcoins', 'kcoins', {});
+  sub('kctl', 'kctl', {});
+  sub('ktap', 'ktap', {});
+  sub('kmash', 'kmash', {});
+  sub('kstat', 'kstat', {});
+  sub('kaijuPot', 'kaijuPot', null);
   requestAnimationFrame(poolTick);
   setInterval(() => { updateTimers(); }, 250);
   setInterval(() => { if (S.players[DB.uid] && VIEW === 'play') DB.update('players/' + DB.uid, { seen: DB.now() }); scheduleRender(); }, 20000);
