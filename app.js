@@ -3255,7 +3255,7 @@ function buildSettings(el) {
   if ($('#seedH')) $('#seedH').onclick = async () => { await seedHall(); toast('Historial cargado'); };
   $('#resetShow').onclick = async () => {
     if (!confirm('¿Reiniciar el show? Se borran votos, dibujos y resultados.')) return;
-    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, bids: null, auction: null, ledger: null, effects: null, announce: null, pool: null, shop: null, itemlog: null, overlay: null, bets: null, betres: null, duels: null, rain: null, kaiju: null, kpos: null, kcoins: null, kctl: null, ktap: null, kmash: null, kstat: null, kaijuPot: null, mg: null, mgpos: null, mgin: null, mgcoins: null, mgstat: null, mgbet: null, mgmash: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
+    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, bids: null, auction: null, ledger: null, effects: null, announce: null, pool: null, shop: null, itemlog: null, overlay: null, bets: null, betres: null, duels: null, rain: null, kaiju: null, kpos: null, kcoins: null, kctl: null, ktap: null, kmash: null, kstat: null, kair: null, kaijuPot: null, mg: null, mgpos: null, mgin: null, mgcoins: null, mgstat: null, mgbet: null, mgmash: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
     toast('Show reiniciado');
   };
   $('#wipe').onclick = async () => {
@@ -3307,6 +3307,7 @@ async function main() {
   sub('kctl', 'kctl', {});
   sub('ktap', 'ktap', {});
   sub('kmash', 'kmash', {});
+  sub('kair', 'kair', {});
   sub('kstat', 'kstat', {});
   sub('kaijuPot', 'kaijuPot', null);
   sub('mg', 'mg', null);

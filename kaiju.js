@@ -16,7 +16,7 @@
 const KAIJU_EMOJI = ['🐉', '🦕', '🦑', '🦍', '🦖', '🐓'];
 const KAIJU_CARS = ['🚗', '🚕', '🚙', '🚌', '🚚', '🚓', '🚑', '🛻', '🏎️', '🚒'];
 const CHICKEN = '🐓'; // drawn by hand so it can lose its head (a nod to Headless Chicken)
-const KJ = { W: 1600, H: 900, HORIZON: 330, FLOOR: 870, SIZE: 360, REACH: 250, INTRO: 6000, FIGHT: 120000, COUNT: 3500, MASH: 10000, RES: 11000, CAP: 0.7 };
+const KJ = { W: 1600, H: 900, HORIZON: 330, FLOOR: 870, SIZE: 360, REACH: 250, INTRO: 6000, FIGHT: 300000, COUNT: 3500, MASH: 10000, RES: 11000, CAP: 0.7 };
 const KAIJU_TAB = Math.random().toString(36).slice(2, 10);
 const KAIJU_FONT = "'Noto Color Emoji','Apple Color Emoji','Segoe UI Emoji',sans-serif";
 
@@ -67,7 +67,7 @@ const Kaiju = {
     const m = { id: newId(), t0: DB.now(), by: by || '', a: { u: top[0], e: pool[0] }, b: { u: top[1], e: pool[1] }, cap: { a: ca, b: cb }, denom: Math.max(1, Math.ceil((ca + cb) / 500)), seed: Math.floor(Math.random() * 1e6) };
     const r = await DB.txn('kaiju', cur => (cur && cur.id && !cur.over && DB.now() - cur.t0 < 10 * 60 * 1000) ? undefined : m);
     if (!r || !r.committed) { toast('Ya hay una batalla en curso'); return false; }
-    await DB.update('', { kpos: null, kcoins: null, kctl: null, ktap: null, kmash: null, kstat: null });
+    await DB.update('', { kpos: null, kcoins: null, kctl: null, ktap: null, kmash: null, kstat: null, kair: null });
     announce(`Batalla de Kaijus: ${playerName(top[0])} contra ${playerName(top[1])}`);
     return true;
   },
@@ -122,6 +122,7 @@ const Kaiju = {
     const f = (side, x0) => ({ side, x: x0, y: 640, vx: 0, vy: 0, face: side === 'a' ? -1 : 1, flash: 0, hitCd: 0, dashCd: 0, lastDash: 0, wander: { x: x0, y: 640, t: 0 }, squash: 0, left: m.cap[side] });
     this.st = { id: m.id, m, cv, ctx: cv.getContext('2d'), a: f('a', 380), b: f('b', 1220), coins: [], flying: [], debris: [], cracks: [], buildings, damage: 0, shake: 0,
       pend: { drop: { a: 0, b: 0 }, got: {}, coinsAdd: {}, coinsDel: {} }, stats: {}, cars: [], nextCar: 0, booms: [], boomSeen: {}, lastFlush: 0, lastPos: 0, lastHb: 0, tapsSeen: {}, auth: false, settled: false, raf: 0, last: performance.now(), roar: false, phaseSeen: '' };
+    if (this.xInit) this.xInit(this.st, m);
     this.claim();
     const loop = () => { if (!this.st) return; try { this.stageFrame(); } catch (e) { console.error(e); } if (this.st) this.st.raf = requestAnimationFrame(loop); };
     this.st.raf = requestAnimationFrame(loop);
@@ -164,12 +165,14 @@ const Kaiju = {
         else { if (tnow > k.wander.t) { k.wander = { x: other.x + (Math.random() - 0.5) * 500, y: KJ.HORIZON + 120 + Math.random() * 380, t: tnow + 1500 + Math.random() * 2000 }; } tx = k.wander.x; ty = k.wander.y; }
         if (ph === 'intro') { tx = k.x; ty = k.y; }
         const dx = tx - k.x, dy = ty - k.y, d = Math.hypot(dx, dy);
-        if (d > 12) { const acc = 260; k.vx += dx / d * acc * dt; k.vy += dy / d * acc * dt * 0.8; }
+        const slip = this.inPuddle && this.inPuddle(k);
+        if (d > 12) { const acc = slip ? 120 : 260; k.vx += dx / d * acc * dt; k.vy += dy / d * acc * dt * 0.8; }
         // dash: a short clumsy lunge towards the rival
         if (ph === 'fight' && c && c.dash && c.dash > k.lastDash) { k.lastDash = c.dash; if (tnow > k.dashCd) { k.dashCd = tnow + 2500; const ox = other.x - k.x, oy = other.y - k.y, od = Math.hypot(ox, oy) || 1; k.vx += ox / od * 700; k.vy += oy / od * 350; k.squash = 1; SFX.kaijuDash && SFX.kaijuDash(k.x); } }
         const sp = Math.hypot(k.vx, k.vy), max = tnow < k.dashCd - 2000 ? 760 : 170;
         if (sp > max) { k.vx *= max / sp; k.vy *= max / sp; }
-        k.vx *= Math.pow(0.25, dt); k.vy *= Math.pow(0.25, dt);
+        const fr = Math.pow(slip ? 0.8 : 0.25, dt); k.vx *= fr; k.vy *= fr;
+        if (slip && sp > 90) k.squash = Math.max(k.squash, 0.35);
         k.x += k.vx * dt; k.y += k.vy * dt;
         k.x = Math.max(150, Math.min(KJ.W - 150, k.x)); k.y = Math.max(KJ.HORIZON + 90, Math.min(KJ.FLOOR - 10, k.y));
         k.face = other.x > k.x ? -1 : 1;
@@ -179,13 +182,15 @@ const Kaiju = {
       }
       if (ph === 'fight') this.collide(st.a, st.b, tnow);
       if (ph === 'fight') this.traffic(dt, tnow);
+      if (this.xStep) this.xStep(dt, tnow, ph);
       if (ph === 'fight') for (const k of F) {
         if (m[k.side].e !== CHICKEN) continue;
-        if (!k.headless && (k.left <= m.cap[k.side] * 0.5 || tnow - m.t0 - KJ.INTRO > 60000)) this.loseHead(st, k);
+        if (!k.headless && (k.left <= m.cap[k.side] * 0.5 || tnow - m.t0 - KJ.INTRO > 120000)) this.loseHead(st, k);
         // running around like a headless chicken
         if (k.headless) { k.vx += (Math.random() - 0.5) * 900 * dt; k.vy += (Math.random() - 0.5) * 500 * dt; if (Math.random() < dt * 0.4) SFX.cluck && SFX.cluck(k.x); }
       }
     } else {
+      if (this.xStep) this.xStep(dt, tnow, ph);
       // for the beam clash each kaiju steps back to its own side of the screen
       for (const k of F) {
         const hx = k.side === 'a' ? 330 : KJ.W - 330, hy = 700;
@@ -213,7 +218,7 @@ const Kaiju = {
     a.vx -= nx * kick; a.vy -= ny * kick * 0.4; b.vx += nx * kick; b.vy += ny * kick * 0.4;
     def.flash = 1; att.flash = 0.4; def.squash = 1; st.shake = Math.min(1, st.shake + 0.35 + rel / 1600);
     // each hit takes at most ~6% of what that kaiju can lose, so the coins last the whole fight
-    const per = k => Math.max(1, Math.round(st.m.cap[k.side] * 0.06 / (st.m.denom || 1)));
+    const per = k => Math.max(1, Math.round(st.m.cap[k.side] * 0.04 / (st.m.denom || 1)));
     const force = Math.min(1, rel / 700);
     this.drop(def, Math.max(2, Math.round(per(def) * (0.35 + 0.65 * force)))); this.drop(att, Math.max(1, Math.round(per(att) * 0.2 * (0.35 + 0.65 * force))));
     const hx = (a.x + b.x) / 2, hy = (a.y + b.y) / 2 - 170;
@@ -221,6 +226,7 @@ const Kaiju = {
     st.damage = Math.min(1, st.damage + 0.025 + rel / 12000);
     // the shockwave of every hit shakes the skyline behind them
     for (const bd of st.buildings) if (bd.hp > 0 && Math.abs(bd.x + bd.w / 2 - hx) < 220 + rel / 3) { bd.hp -= 0.3 + force * 0.5; if (bd.hp <= 0) this.collapse(bd); }
+    if (this.xShock) this.xShock((a.x + b.x) / 2, (a.y + b.y) / 2, 160 + rel / 4);
     SFX.kaijuHit && SFX.kaijuHit(hx, rel);
   },
   /* little vehicles cross the street; spectators blow them up by tapping, kaijus flatten them */
@@ -229,7 +235,7 @@ const Kaiju = {
     if (tnow > st.nextCar && st.cars.length < 7) {
       st.nextCar = tnow + 1600 + Math.random() * 2200;
       const dir = Math.random() < 0.5 ? 1 : -1, e = KAIJU_CARS[Math.floor(Math.random() * KAIJU_CARS.length)];
-      st.cars.push({ id: newId(), e, dir, x: dir > 0 ? -60 : KJ.W + 60, y: KJ.HORIZON + 110 + Math.random() * (KJ.FLOOR - KJ.HORIZON - 130), v: (e === '🏎️' ? 330 : e === '🚌' || e === '🚚' ? 120 : 170) + Math.random() * 70, flat: 0 });
+      st.cars.push({ id: newId(), e, dir, x: dir > 0 ? -60 : KJ.W + 60, y: KX.LANES[Math.floor(Math.random() * 3)] + (Math.random() - 0.5) * 24, v: (e === '🏎️' ? 330 : e === '🚌' || e === '🚚' ? 120 : 170) + Math.random() * 70, flat: 0 });
     }
     for (const c of st.cars) {
       if (c.flat) { c.flat -= dt; continue; }
@@ -238,25 +244,7 @@ const Kaiju = {
     }
     st.cars = st.cars.filter(c => (c.flat === 0 || c.flat > 0) && c.x > -120 && c.x < KJ.W + 120 && !(c.flat < 0));
   },
-  explodeCar(c, u) {
-    const st = this.st, big = c.e === '🚒', R = big ? 330 : 230, tnow = DB.now();
-    st.cars = st.cars.filter(x => x !== c);
-    const b = { id: newId(), x: c.x, y: c.y, r: R, t: 0.7 }; st.booms.push(b);
-    for (let i = 0; i < (big ? 18 : 10); i++) this.debrisAt(c.x, c.y - 20, 0.7);
-    st.shake = Math.min(1, st.shake + (big ? 0.5 : 0.3)); SFX.kaijuHit && SFX.kaijuHit(c.x, big ? 900 : 500);
-    this.stat(u, 'cars');
-    // a blast next to a kaiju hurts it: it drops coins for everyone
-    let hit = 0;
-    for (const k of [st.a, st.b]) if (Math.hypot(k.x - c.x, (k.y - c.y) * 1.5) < R + 120) {
-      const per = Math.max(1, Math.round(st.m.cap[k.side] * (big ? 0.05 : 0.03) / (st.m.denom || 1)));
-      this.drop(k, per); k.flash = 1; k.squash = 0.8; hit++;
-      st.damage = Math.min(1, st.damage + 0.01);
-    }
-    if (hit) st.fxTxt = { x: c.x, y: c.y - 120, t: 1, txt: big ? '¡BOOM GIGANTE!' : '¡BOOM!' };
-    // a blast also shakes nearby buildings
-    for (const bd of st.buildings) if (bd.hp > 0 && c.y < KJ.HORIZON + 200 && Math.abs(bd.x + bd.w / 2 - c.x) < R) { bd.hp -= 0.6; if (bd.hp <= 0) this.collapse(bd); }
-  },
-  stat(u, k) { this.st.carStats = this.st.carStats || {}; this.st.carStats[u] = (this.st.carStats[u] || 0) + 1; },
+  stat(u) { if (!u) return; this.st.carStats = this.st.carStats || {}; this.st.carStats[u] = (this.st.carStats[u] || 0) + 1; },
   // every kick shakes a couple of coins out of the head, paid from what its owner can still lose
   headCoins(h, tnow) {
     const st = this.st; h.cd = tnow + 650; const k = st[h.side], den = st.m.denom || 1;
@@ -272,6 +260,7 @@ const Kaiju = {
     for (let i = 0; i < 14; i++) st.debris.push({ x: k.x, y: k.y - S0 * 0.7, vx: (Math.random() - 0.5) * 700, vy: -200 - Math.random() * 500, rot: 0, vr: (Math.random() - 0.5) * 6, poly: [[-6, -16], [6, -16], [3, 16], [-3, 16]], life: 2, feather: true });
     st.popTxt = { x: k.x, y: k.y - S0 * 0.8, t: 1.2 };
     SFX.cluck && SFX.cluck(k.x, true);
+    if (st.auth && this.chickRain && st.chicks) this.chickRain(st);
     if (st.auth) announce(`¡A la gallina de ${playerName(st.m[k.side].u)} se le voló la cabeza! Sigue peleando igual`);
   },
   drop(k, n) {
@@ -306,7 +295,7 @@ const Kaiju = {
       if (c.z <= 0) {
         if (c.bounce < 1 && c.vz < -250) { c.z = 0; c.vz = -c.vz * 0.35; c.vgx *= 0.5; c.vgy *= 0.5; c.bounce++; SFX.clink && SFX.clink(c.gx); return true; }
         const rest = { id: c.id, o: c.o, x: Math.round(c.gx), y: Math.round(c.gy), rot: c.rot };
-        st.coins.push(rest); st.pend.coinsAdd[c.id] = [rest.x, rest.y, c.o === 'a' ? 0 : 1]; return false;
+        st.coins.push(rest); st.pend.coinsAdd[c.id] = [rest.x, rest.y, c.o === 'a' ? 0 : c.o === 'b' ? 1 : 2]; return false;
       }
       return true;
     });
@@ -314,6 +303,7 @@ const Kaiju = {
     for (const bd of st.buildings) if (bd.fall > 0 && bd.fall < 1) bd.fall = Math.min(1, bd.fall + dt * 0.9);
     const tnow = DB.now();
     for (const h of st.props || []) {
+      if (h.ufo) continue;
       this.headStep(h, dt);
       // kaijus walking over the head kick it around
       for (const k of [st.a, st.b]) { const sp = Math.hypot(k.vx, k.vy); if (h.z < 60 && sp > 60 && tnow > h.cd && Math.hypot(h.gx - k.x, (h.gy - k.y) * 1.5) < 150) { this.headKick(h, k.x, k.y, 300 + sp * 1.4); this.headCoins(h, tnow); } }
@@ -328,9 +318,8 @@ const Kaiju = {
       if (!t || this.side(m, u) || st.tapsSeen[u] === t.t) continue;
       st.tapsSeen[u] = t.t;
       const tnow = DB.now(); let kicked = false;
-      const car = (st.cars || []).filter(c => !c.flat).find(c => Math.hypot(t.x - c.x, (t.y - (c.y - 30)) * 1.2) < 75);
-      if (car) { this.explodeCar(car, u); continue; }
-      for (const h of st.props || []) if (tnow > h.cd && Math.hypot(t.x - h.gx, t.y - (h.gy - h.z - 47)) < 95) { this.headKick(h, t.x, t.y + 40, 700); this.headCoins(h, tnow); kicked = true; break; }
+      if (this.xTap(u, t, tnow)) continue;
+      for (const h of st.props || []) if (!h.ufo && tnow > h.cd && Math.hypot(t.x - h.gx, t.y - (h.gy - h.z - 47)) < 95) { this.headKick(h, t.x, t.y + 40, 700); this.headCoins(h, tnow); kicked = true; break; }
       if (kicked) continue;
       const R = 70 * (1 + 0.9 * this.poverty(u));
       let got = 0;
@@ -340,7 +329,7 @@ const Kaiju = {
   },
   publishPos(ph) {
     const st = this.st, f = k => [Math.round(k.x), Math.round(k.y), k.face, Math.round(k.flash * 10) / 10, Math.round(k.squash * 10) / 10, k.headless ? 1 : 0];
-    DB.set('kpos', { a: f(st.a), b: f(st.b), dmg: Math.round(st.damage * 100) / 100, bd: st.buildings.map(b => b.hp > 0 ? 1 : 0).join(''), fly: st.flying.slice(0, 40).map(c => [Math.round(c.gx), Math.round(c.gy - c.z)]), cars: (st.cars || []).map(c => [Math.round(c.x), Math.round(c.y), KAIJU_CARS.indexOf(c.e), c.dir, c.flat > 0 ? 1 : 0]), booms: st.booms.map(b => [Math.round(b.x), Math.round(b.y), b.r, b.id]), heads: (st.props || []).map(h => [Math.round(h.gx), Math.round(h.gy), Math.round(h.z), Math.round(h.rot * 100) / 100]) });
+    DB.set('kpos', { a: f(st.a), b: f(st.b), dmg: Math.round(st.damage * 100) / 100, bd: st.buildings.map(b => b.hp > 0 ? 1 : 0).join(''), fly: st.flying.slice(0, 40).map(c => [Math.round(c.gx), Math.round(c.gy - c.z)]), cars: (st.cars || []).map(c => [Math.round(c.x), Math.round(c.y), KAIJU_CARS.indexOf(c.e), c.dir, c.flat > 0 ? 1 : 0]), booms: st.booms.map(b => [Math.round(b.x), Math.round(b.y), b.r, b.id]), heads: (st.props || []).map(h => [Math.round(h.gx), Math.round(h.gy), Math.round(h.z), Math.round(h.rot * 100) / 100]), x: this.xView ? this.xView() : null });
   },
   async flush() {
     const st = this.st, p = st.pend, m = st.m, t = DB.now(), o = {};
@@ -361,7 +350,7 @@ const Kaiju = {
     const m = this.meta(); if (!m) return;
     const r = await DB.txn('kaiju/settled', v => v ? undefined : true); if (!r || !r.committed) return;
     const mash = this.mashTotals(), bal = coinBalances(), den = m.denom || 1, t = DB.now(), o = {};
-    const left = { a: 0, b: 0 }; for (const c of st.coins) left[c.o] += den;
+    const left = { a: 0, b: 0 }; for (const c of st.coins) if (c.o === 'a' || c.o === 'b') left[c.o] += den;
     let w = null; const res = { mashA: mash.a, mashB: mash.b, refund: 0, toWinner: 0, pueblo: {}, bonus: {}, got: { ...st.stats } };
     if (m.cancel) {
       for (const s of ['a', 'b']) if (left[s]) o['ledger/' + newId() + s] = { u: m[s].u, amt: left[s], why: 'Batalla de Kaijus cancelada: devolución', t };
@@ -410,10 +399,11 @@ const Kaiju = {
     for (const s of ['a', 'b']) if (p[s]) { const k = st[s]; k.x += (p[s][0] - k.x) * 0.3; k.y += (p[s][1] - k.y) * 0.3; k.face = p[s][2]; k.flash = p[s][3]; k.squash = p[s][4]; if (p[s][5] && !k.headless) this.loseHead(st, k); }
     st.damage = p.dmg || 0;
     (p.bd || '').split('').forEach((v, i) => { const bd = st.buildings[i]; if (bd && v === '0' && bd.hp > 0) { bd.hp = 0; bd.fall = 0.001; } });
-    st.coins = Object.entries(S.kcoins || {}).map(([id, v]) => ({ id, x: v[0], y: v[1], o: v[2] ? 'b' : 'a', rot: 0 }));
+    st.coins = Object.entries(S.kcoins || {}).map(([id, v]) => ({ id, x: v[0], y: v[1], o: v[2] === 0 ? 'a' : v[2] === 1 ? 'b' : 'u', rot: 0 }));
     st.flyMirror = p.fly || [];
     st.mirrorHeads = p.heads || [];
     st.mirrorCars = p.cars || [];
+    if (this.xMirror) this.xMirror(p);
     for (const b of p.booms || []) if (!st.boomSeen[b[3]]) { st.boomSeen[b[3]] = 1; st.booms.push({ x: b[0], y: b[1], r: b[2], t: 0.7 }); st.shake = Math.min(1, st.shake + 0.3); for (let i = 0; i < 8; i++) this.debrisAt(b[0], b[1] - 20, 0.7); }
     for (const bd of st.buildings) if (bd.fall > 0 && bd.fall < 1) bd.fall = Math.min(1, bd.fall + 0.02);
   },
@@ -496,8 +486,9 @@ const Kaiju = {
   },
   drawCity(g, st) {
     for (const bd of st.buildings) {
+      if (bd.gone) continue;
       const sink = bd.fall > 0 ? bd.fall * bd.h : 0, h = bd.h - sink; if (h <= 2) continue;
-      g.save(); if (bd.fall > 0) { g.translate(bd.x + bd.w / 2, KJ.HORIZON); g.rotate(bd.fall * (bd.win % 2 ? 0.5 : -0.5)); g.translate(-(bd.x + bd.w / 2), -KJ.HORIZON); }
+      g.save(); if (bd.lift) g.translate(0, -bd.lift * Math.max(0, KJ.HORIZON - bd.h - 190)); if (bd.fall > 0) { g.translate(bd.x + bd.w / 2, KJ.HORIZON); g.rotate(bd.fall * (bd.win % 2 ? 0.5 : -0.5)); g.translate(-(bd.x + bd.w / 2), -KJ.HORIZON); }
       g.fillStyle = `hsl(${bd.hue} 30% ${bd.fall > 0 ? 18 : 24}%)`; g.fillRect(bd.x, KJ.HORIZON - h, bd.w, h);
       g.fillStyle = bd.fall > 0 ? '#ff8a3c55' : '#ffe48a88';
       for (let yy = KJ.HORIZON - h + 12; yy < KJ.HORIZON - 14; yy += 22) for (let xx = bd.x + 10; xx < bd.x + bd.w - 12; xx += 18) if (((xx * 7 + yy * 13 + bd.win) % 5) > 1) g.fillRect(xx, yy, 8, 11);
@@ -530,13 +521,7 @@ const Kaiju = {
     g.fillStyle = gr; g.fillRect(-30, KJ.HORIZON, KJ.W + 60, KJ.H - KJ.HORIZON + 30);
     // coins and kaijus sorted by depth
     const fly = st.auth ? st.flying.map(c => [c.gx, c.gy - c.z, c.rot, c.rot]) : (st.flyMirror || []);
-    this.drawCoins(g, st.coins, []);
-    const cars = st.auth ? st.cars.map(c => [c.x, c.y, KAIJU_CARS.indexOf(c.e), c.dir, c.flat > 0 ? 1 : 0]) : (st.mirrorCars || []);
-    const items = cars.map(c => ({ y: c[1], d: () => this.drawCar(g, c, 1) }));
-    for (const k of [st.a, st.b]) items.push({ y: k.y, d: () => this.drawKaiju(g, k, m[k.side].e, playerName(m[k.side].u), 1, ph) });
-    items.sort((x, y) => x.y - y.y).forEach(it => it.d());
-    for (const b of st.booms) { const a = b.t / 0.7, rr = b.r * (1.15 - a * 0.6); const gg = g.createRadialGradient(b.x, b.y - 30, 4, b.x, b.y - 30, rr); gg.addColorStop(0, `rgba(255,255,220,${a})`); gg.addColorStop(0.35, `rgba(255,170,40,${a * 0.9})`); gg.addColorStop(1, 'rgba(255,60,20,0)'); g.fillStyle = gg; g.beginPath(); g.arc(b.x, b.y - 30, rr, 0, Math.PI * 2); g.fill(); }
-    if (st.fxTxt) { g.save(); g.globalAlpha = Math.min(1, st.fxTxt.t * 2); g.font = `900 64px ${FD()}`; g.textAlign = 'center'; g.lineWidth = 8; g.strokeStyle = '#000'; g.fillStyle = '#ffb02e'; g.strokeText(st.fxTxt.txt, st.fxTxt.x, st.fxTxt.y); g.fillText(st.fxTxt.txt, st.fxTxt.x, st.fxTxt.y); g.restore(); }
+    this.xDraw(g, st, m, ph, dt);
     this.drawCoins(g, [], fly);
     if (!st.auth) this.physicsMirror(dt);
     const heads = st.auth ? (st.props || []).map(h => [h.gx, h.gy, h.z, h.rot]) : (st.mirrorHeads || []);
@@ -550,6 +535,7 @@ const Kaiju = {
     // final clash beam
     if (ph === 'count' || ph === 'mash' || ph === 'res') this.drawBeam(g, st, ph, tnow, T);
     g.restore();
+    if (ph === 'fight') this.xTicker(g, tnow);
     this.hud(ph, tnow, T);
   },
   drawBeam(g, st, ph, tnow, T) {
@@ -586,7 +572,7 @@ const Kaiju = {
         const pueblo = Object.values(r.pueblo || {}).reduce((a, b) => a + b, 0), fans = Object.keys(r.bonus || {}).length;
         html = `<div class="kj-title">Ganó ${esc(wn)}</div><div class="kj-sub">${r.mashA} contra ${r.mashB} toques</div>
           <div class="kj-res">${got.length ? `<div><div class="kicker" style="font-size:18px">Los que más recogieron</div>${got.map(([u, n]) => `<div class="gen-row">${avatarHTML(u, 36)}<span class="grow">${esc(playerName(u))}</span>${coinHTML(n, 's')}</div>`).join('')}</div>` : ''}
-          <div><div class="kicker" style="font-size:18px">Reparto</div><div class="gen-row">${esc(wn)} recupera ${r.refund + r.toWinner}</div>${pueblo ? `<div class="gen-row">El pueblo se reparte ${pueblo}</div>` : ''}${fans ? `<div class="gen-row">${fans} fans del ganador con bono</div>` : ''}${(() => { const c = Object.entries(r.cars || {}).sort((a, b) => b[1] - a[1])[0]; return c ? `<div class="gen-row">Más destructivo: ${esc(playerName(c[0]))} (${c[1]} carros)</div>` : ''; })()}</div></div>`;
+          <div><div class="kicker" style="font-size:18px">Reparto</div><div class="gen-row">${esc(wn)} recupera ${r.refund + r.toWinner}</div>${pueblo ? `<div class="gen-row">El pueblo se reparte ${pueblo}</div>` : ''}${fans ? `<div class="gen-row">${fans} fans del ganador con bono</div>` : ''}${(() => { const c = Object.entries(r.cars || {}).sort((a, b) => b[1] - a[1])[0]; return c ? `<div class="gen-row">Más destructivo: ${esc(playerName(c[0]))} (${c[1]} destrozos)</div>` : ''; })()}</div></div>`;
       }
     }
     if (el._h !== html) { el._h = html; el.innerHTML = html; }
@@ -624,6 +610,7 @@ const Kaiju = {
     this.ph.raf = requestAnimationFrame(loop);
     box.onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.air) return this.buyAir(b.dataset.air);
       if (b.dataset.dash) { const c = (S.kctl && S.kctl[DB.uid]) || {}; DB.set('kctl/' + DB.uid, { ...c, t: DB.now(), dash: DB.now() }); try { navigator.vibrate && navigator.vibrate(60); } catch (er) { /* none */ } }
     };
     box.onpointerdown = e => {
@@ -641,8 +628,8 @@ const Kaiju = {
     const me = DB.uid, mine = (S.kstat && S.kstat[me]) || 0;
     const info = ph === 'intro' ? `${esc(playerName(m.a.u))} contra ${esc(playerName(m.b.u))}` : ph === 'fight' ? `Quedan ${secs(T.fightEnd - now)} s` : ph === 'count' ? 'Choque final' : ph === 'mash' ? `¡Machacá! ${secs(T.mashEnd - now)} s` : 'Resultado';
     let ctl = '';
-    if (ph === 'intro') ctl = P.side ? `<div class="kjp-big">Sos el kaiju ${m[P.side].e}</div><div class="muted">Tocá o arrastrá en la arena para moverlo. Es lento y torpe. Para pegar, embestí al otro.</div>` : `<div class="kjp-big">Preparate</div><div class="muted">Cuando suelten monedas, tocalas en la arena para recogerlas. Mientras menos monedas tengás, más fácil te queda agarrarlas. Si pasa un carro cerca de un kaiju, tocalo para que explote.</div>`;
-    else if (ph === 'fight') ctl = P.side ? `<button class="btn red big kjp-dash" data-dash="1">Embestida</button><div class="muted">Arrastrá en la arena para mover a tu kaiju. La embestida se recarga en 2.5 s.</div>` : `<div class="kjp-big">Recogiste ${coinHTML(mine, 's')}</div><div class="muted">Tocá las monedas del suelo. Tocá los carros para reventarlos: si explotan cerca de un kaiju le sacan monedas.${S.kpos && S.kpos.heads && S.kpos.heads.length ? ' Si tocás la cabeza de la gallina la pateás y suelta monedas.' : ''}</div>`;
+    if (ph === 'intro') ctl = P.side ? `<div class="kjp-big">Sos el kaiju ${m[P.side].e}</div><div class="muted">Tocá o arrastrá en la arena para moverlo. Es lento y torpe. Para pegar, embestí al otro.</div>` : `<div class="kjp-big">Preparate</div><div class="muted">Cuando suelten monedas, tocalas en la arena para recogerlas. Mientras menos monedas tengás, más fácil te queda agarrarlas. Si pasa un carro, un tanque o un jet cerca de un kaiju, tocalo para que explote.</div>`;
+    else if (ph === 'fight') ctl = P.side ? `<button class="btn red big kjp-dash" data-dash="1">Embestida</button><div class="muted">Arrastrá en la arena para mover a tu kaiju. La embestida se recarga en 2.5 s.</div>` : `<div class="kjp-big">Recogiste ${coinHTML(mine, 's')}</div><div class="muted">Tocá las monedas. Reventá carros, tanques y jets: si explotan cerca de un kaiju le sacan monedas. La gasolinera explota con 3 toques. Si llega el ovni, tóquenlo entre todos.${S.kpos && S.kpos.heads && S.kpos.heads.length ? ' Si tocás la cabeza de la gallina la pateás y suelta monedas.' : ''}</div><div class="row kjp-air" style="gap:6px;margin-top:8px"><button class="btn small grow" data-air="a">Jets contra ${esc(playerName(m.a.u))} (${KX.AIR_COST})</button><button class="btn small grow" data-air="b">Jets contra ${esc(playerName(m.b.u))} (${KX.AIR_COST})</button></div>`;
     else if (ph === 'count') ctl = `<div class="kjp-count">${secs(T.mashStart - now) || '¡YA!'}</div><div class="muted">Machacá el botón de tu favorito. Podés cambiar cuando querás: gana el que más toques junte entre todos.</div>`;
     else if (ph === 'mash') ctl = 'MASH';
     else if (ph === 'res') { const r = m.res; ctl = !r ? '<div class="kjp-big">...</div>' : r.cancel ? '<div class="kjp-big">Batalla cancelada</div>' : `<div class="kjp-big">Ganó ${esc(playerName(m[r.w].u))}</div>${(r.pueblo && r.pueblo[me]) || (r.bonus && r.bonus[me]) ? `<div class="status-ok">Te tocaron ${(r.pueblo && r.pueblo[me] || 0) + (r.bonus && r.bonus[me] || 0)} monedas del reparto</div>` : ''}${mine ? `<div class="muted">Recogiste ${mine} durante la pelea</div>` : ''}`; }
@@ -662,6 +649,7 @@ const Kaiju = {
     g.fillStyle = '#1a1030'; g.fillRect(0, 0, KJ.W, KJ.HORIZON);
     g.fillStyle = '#3c2a1e'; g.fillRect(0, KJ.HORIZON, KJ.W, KJ.H - KJ.HORIZON);
     const pos = S.kpos || {};
+    this.xPhoneGround(g, m, pos.x || {});
     const smooth = (cur, p) => !p ? cur : !cur ? { x: p[0], y: p[1], face: p[2], flash: p[3], squash: p[4], headless: p[5] } : { x: cur.x + (p[0] - cur.x) * 0.25, y: cur.y + (p[1] - cur.y) * 0.25, face: p[2], flash: p[3], squash: p[4], headless: p[5] };
     P.pa = smooth(P.pa, pos.a); P.pb = smooth(P.pb, pos.b);
     const sp = RainFx.sprite('coin');
@@ -679,6 +667,7 @@ const Kaiju = {
       g.save(); g.font = `800 48px ${FB()}`; g.textAlign = 'center'; g.lineWidth = 8; g.strokeStyle = '#000'; g.fillStyle = s === 'a' ? '#ffdf6b' : '#7fe3ff';
       const lb = s === P.side ? 'VOS' : playerName(m[s].u); g.strokeText(lb, k.x, k.y + 70); g.fillText(lb, k.x, k.y + 70); g.restore();
     }
+    this.xPhoneAir(g, pos.x || {});
     if (P.side && P.target && ph === 'fight') { g.strokeStyle = '#fff'; g.lineWidth = 6; g.beginPath(); g.arc(P.target[0], P.target[1], 30, 0, Math.PI * 2); g.stroke(); }
   }
 };
