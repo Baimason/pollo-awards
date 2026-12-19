@@ -369,6 +369,14 @@ const MG = {
     if (Math.abs(b.vx) > 20) b.face = b.vx > 0 ? -1 : 1; b.flash = Math.max(0, b.flash - dt * 3);
     // dash runs people over
     if (tnow < b.dashUntil) for (const [u, p] of Object.entries(st.ps)) if (tnow > p.stun && Math.hypot(p.x - b.x, (p.y - b.y) * 1.6) < 200) { p.stun = tnow + 2500; p.x += (p.x - b.x > 0 ? 1 : -1) * 160; st.fx.push({ k: 'txt', txt: '¡Aplastado!', x: p.x, y: p.y - 40, t: 0.9, c: '#ff5a36', s: 30 }); }
+    // the loose chicken head: players walking into it kick it and it drops a coin (new coins, capped)
+    if (st.head) {
+      const h = st.head; Kaiju.headStep(h, dt, 420);
+      for (const [u, p] of Object.entries(st.ps)) if (h.z < 50 && tnow > h.cd && tnow > p.stun && Math.hypot(h.gx - p.x, (h.gy - p.y) * 1.4) < 70) {
+        Kaiju.headKick(h, p.x, p.y, 650); h.cd = tnow + 600;
+        if (h.coins < 30) { h.coins++; this.spawnCoin(st, h.gx, h.gy, 60, 400, 'raid'); }
+      }
+    }
     // final mash: every tap is one point of damage
     if (ph === 'mash') {
       let total = 0; for (const v of Object.values(S.mgmash || {})) total += (v && v.n) || 0;
@@ -415,7 +423,7 @@ const MG = {
   },
   pub_raid(st) {
     const b = st.b, now = DB.now();
-    return { b: [Math.round(b.x), Math.round(b.y), b.face, Math.round(b.flash * 10) / 10, b.hp, b.tele ? 1 : 0], ps: Object.fromEntries(Object.entries(st.ps).map(([u, p]) => [u, [Math.round(p.x), Math.round(p.y), now < p.stun ? 1 : 0]])), fly: st.flying.slice(0, 50).map(c => [Math.round(c.x), Math.round(c.y - c.z), Math.round(c.rot * 10) / 10]), cd: { stomp: Math.max(0, b.cdStomp - now), roar: Math.max(0, b.cdRoar - now), dash: Math.max(0, b.cdDash - now) } };
+    return { head: st.head ? [Math.round(st.head.gx), Math.round(st.head.gy), Math.round(st.head.z), Math.round(st.head.rot * 100) / 100] : null, b: [Math.round(b.x), Math.round(b.y), b.face, Math.round(b.flash * 10) / 10, b.hp, b.tele ? 1 : 0], ps: Object.fromEntries(Object.entries(st.ps).map(([u, p]) => [u, [Math.round(p.x), Math.round(p.y), now < p.stun ? 1 : 0]])), fly: st.flying.slice(0, 50).map(c => [Math.round(c.x), Math.round(c.y - c.z), Math.round(c.rot * 10) / 10]), cd: { stomp: Math.max(0, b.cdStomp - now), roar: Math.max(0, b.cdRoar - now), dash: Math.max(0, b.cdDash - now) } };
   },
   mirror_raid(st) { const q = S.mgpos; if (!q) return; const b = st.b; b.x += (q.b[0] - b.x) * 0.3; b.y += (q.b[1] - b.y) * 0.3; b.face = q.b[2]; b.flash = q.b[3]; b.hp = q.b[4]; st.ps = {}; for (const [u, p] of Object.entries(q.ps || {})) st.ps[u] = { x: p[0], y: p[1], stun: p[2] ? Infinity : 0 }; },
   draw_raid(g, st, ph, tnow) {
@@ -424,13 +432,15 @@ const MG = {
     for (const [u, p] of Object.entries(st.ps)) items.push({ y: p.y, d: () => this.avatarDisc(g, u, p.x, p.y - 30, 30, { grey: tnow < p.stun || p.stun === Infinity, label: playerName(u) }) });
     items.push({ y: b.y, d: () => {
       const hl = m.e === CHICKEN && b.hp < m.hp / 2, sz = 520, sp = Kaiju.sprite(m.e, KJ.SIZE, hl);
-      if (hl && !st.headPopped) { st.headPopped = true; st.fx.push({ k: 'head', x: b.x + 60, y: b.y - 400, vx: 300, vy: -800, t: 3 }); st.fx.push({ k: 'txt', txt: '¡PLOP!', x: b.x, y: b.y - 260, t: 1.2, s: 80 }); SFX.cluck && SFX.cluck(b.x, true); }
+      if (hl && !st.headPopped) { st.headPopped = true; if (st.auth) st.head = { gx: b.x + 80, gy: b.y + 30, z: 380, vgx: 350, vgy: 60, vz: 600, rot: 0, vr: 8, cd: 0, coins: 0 }; st.fx.push({ k: 'txt', txt: '¡PLOP!', x: b.x, y: b.y - 260, t: 1.2, s: 80 }); SFX.cluck && SFX.cluck(b.x, true); }
       g.save(); g.translate(b.x, b.y); g.fillStyle = '#0009'; g.beginPath(); g.ellipse(0, 0, 200, 46, 0, 0, Math.PI * 2); g.fill();
       if (b.tele || (S.mgpos && S.mgpos.b && S.mgpos.b[5])) { g.strokeStyle = '#ff5a36'; g.lineWidth = 6; g.setLineDash([18, 12]); g.beginPath(); g.ellipse(0, 0, 300, 115, 0, 0, Math.PI * 2); g.stroke(); g.setLineDash([]); }
       g.translate(0, -sz * 0.42 + Math.sin(performance.now() / 200) * 6); g.scale(-b.face, 1); g.drawImage(sp, -sz / 2, -sz / 2, sz, sz);
       if (b.flash > 0) { g.globalCompositeOperation = 'source-atop'; g.globalAlpha = b.flash; g.drawImage(Kaiju.whiteSprite(m.e, hl), -sz / 2, -sz / 2, sz, sz); }
       g.restore();
     } });
+    const hd = st.auth ? (st.head ? [st.head.gx, st.head.gy, st.head.z, st.head.rot] : null) : (S.mgpos && S.mgpos.head);
+    if (hd) items.push({ y: hd[1], d: () => Kaiju.drawHeadAt(g, hd[0], hd[1], hd[2], hd[3]) });
     items.sort((a, c) => a.y - c.y).forEach(it => it.d());
   },
   hud_raid(st, ph, tnow) {
@@ -680,6 +690,7 @@ const MG = {
       const items = [];
       for (const [u, p] of Object.entries(q.ps || {})) items.push({ y: p[1], d: () => this.avatarDisc(g, u, p[0], p[1] - 30, u === DB.uid ? 44 : 30, { grey: p[2], ring: u === DB.uid ? '#ffdf6b' : null, label: u === DB.uid ? 'VOS' : '' }) });
       if (q.b) items.push({ y: q.b[1], d: () => { const sz = 520, spr = Kaiju.sprite(m.e, 200, m.e === CHICKEN && q.b[4] < m.hp / 2); g.save(); g.translate(q.b[0], q.b[1]); if (q.b[5]) { g.strokeStyle = '#ff5a36'; g.lineWidth = 10; g.setLineDash([24, 14]); g.beginPath(); g.ellipse(0, 0, 300, 115, 0, 0, Math.PI * 2); g.stroke(); g.setLineDash([]); } g.translate(0, -sz * 0.42); g.scale(-q.b[2], 1); g.drawImage(spr, -sz / 2, -sz / 2, sz, sz); g.restore(); } });
+      if (q.head) items.push({ y: q.head[1], d: () => Kaiju.drawHeadAt(g, q.head[0], q.head[1], q.head[2], q.head[3]) });
       items.sort((a, c) => a.y - c.y).forEach(it => it.d());
       if (P.target && ph === 'main') { g.strokeStyle = '#fff'; g.lineWidth = 6; g.beginPath(); g.arc(P.target[0], P.target[1], 26, 0, Math.PI * 2); g.stroke(); }
       if (q.b) { g.fillStyle = '#0009'; g.fillRect(400, 20, 800, 40); g.fillStyle = '#ff5a36'; g.fillRect(404, 24, 792 * Math.max(0, q.b[4] / m.hp), 32); }
