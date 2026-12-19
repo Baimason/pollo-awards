@@ -390,7 +390,7 @@ Object.assign(Kaiju, {
   drawTank(g, t) {
     g.save(); g.translate(t[0], t[1]);
     g.fillStyle = 'rgba(0,0,0,.4)'; g.beginPath(); g.ellipse(0, 0, 58, 12, 0, 0, Math.PI * 2); g.fill();
-    if (t[3]) { g.scale(1, 0.3); }
+    g.scale(1.4, 1.4); if (t[3]) { g.scale(1, 0.3); }
     g.scale(t[2] < 0 ? -1 : 1, 1);
     g.fillStyle = '#2c2f25'; g.beginPath(); g.roundRect(-52, -20, 104, 20, 10); g.fill();
     g.fillStyle = '#596a3a'; g.fillRect(-46, -40, 92, 22);
@@ -400,7 +400,7 @@ Object.assign(Kaiju, {
     g.restore();
   },
   drawJet(g, j) {
-    g.save(); g.translate(j[0], j[1]); g.rotate(j[4] || 0); g.scale(j[2] < 0 ? -1 : 1, 1);
+    g.save(); g.translate(j[0], j[1]); g.rotate(j[4] || 0); g.scale(j[2] < 0 ? -1.35 : 1.35, 1.35);
     if (j[3]) { g.fillStyle = 'rgba(80,80,80,.5)'; for (let i = 1; i < 6; i++) { g.beginPath(); g.arc(-20 - i * 18, -4 + Math.sin(i) * 6, 8 + i * 2, 0, Math.PI * 2); g.fill(); } }
     g.fillStyle = j[3] ? '#ff7a1a' : '#ffd36b'; g.beginPath(); g.moveTo(-58, -5); g.lineTo(-82 - Math.random() * 14, 0); g.lineTo(-58, 5); g.fill();
     g.fillStyle = j[5] ? '#c9a227' : '#8e9aa6';
@@ -427,7 +427,7 @@ Object.assign(Kaiju, {
     if (state <= 1 && need) {
       g.save(); g.lineWidth = 8; g.strokeStyle = 'rgba(0,0,0,.5)'; g.beginPath(); g.arc(x, y - 4, 112, 0, Math.PI * 2); g.stroke();
       g.strokeStyle = '#8bff9e'; g.beginPath(); g.arc(x, y - 4, 112, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, taps / need)); g.stroke();
-      g.font = `900 30px ${FD()}`; g.textAlign = 'center'; g.lineWidth = 6; g.strokeStyle = '#000'; g.fillStyle = '#fff'; const txt = `¡Tóquenlo! ${taps}/${need}`; g.strokeText(txt, x, y - 120); g.fillText(txt, x, y - 120);
+      g.font = `900 30px ${FD()}`; g.textAlign = 'center'; g.lineWidth = 6; g.strokeStyle = '#000'; g.fillStyle = '#fff'; const txt = `¡Tóquenlo! ${taps}/${need}`; const tx = Math.max(190, Math.min(KJ.W - 190, x)); g.strokeText(txt, tx, y + 150); g.fillText(txt, tx, y + 150);
       g.restore();
     }
     void lift;
@@ -460,7 +460,7 @@ Object.assign(Kaiju, {
     g.save(); g.globalAlpha = 0.45; this.drawCoins(g, st.coins, []); g.restore();
     this.drawBooms(g, st.booms);
     for (const s of V.sh || []) { g.fillStyle = '#222'; g.beginPath(); g.arc(s[0], s[1], 7, 0, Math.PI * 2); g.fill(); }
-    for (const mi of V.mis || []) { g.save(); g.translate(mi[0], mi[1]); g.rotate(mi[2]); g.fillStyle = '#ffb347'; g.beginPath(); g.moveTo(-14, -4); g.lineTo(-30 - Math.random() * 10, 0); g.lineTo(-14, 4); g.fill(); g.fillStyle = '#dfe4ea'; g.fillRect(-14, -4, 28, 8); g.fillStyle = '#d62828'; g.beginPath(); g.moveTo(14, -4); g.lineTo(22, 0); g.lineTo(14, 4); g.fill(); g.restore(); }
+    for (const mi of V.mis || []) { g.save(); g.translate(mi[0], mi[1]); g.rotate(mi[2]); g.fillStyle = '#ffb347'; g.beginPath(); g.moveTo(-14, -4); g.lineTo(-30 - Math.random() * 10, 0); g.lineTo(-14, 4); g.fill(); g.scale(1.5, 1.5); g.fillStyle = '#dfe4ea'; g.fillRect(-14, -4, 28, 8); g.fillStyle = '#d62828'; g.beginPath(); g.moveTo(14, -4); g.lineTo(22, 0); g.lineTo(14, 4); g.fill(); g.restore(); }
     if (ph === 'fight' && V.heli) {
       const [hx, hy, hd] = V.heli, mx = (st.a.x + st.b.x) / 2, my = (st.a.y + st.b.y) / 2;
       g.fillStyle = 'rgba(255,255,200,.07)'; g.beginPath(); g.moveTo(hx - 10, hy + 20); g.lineTo(hx + 10, hy + 20); g.lineTo(mx + 260, my); g.lineTo(mx - 260, my); g.closePath(); g.fill();
