@@ -558,7 +558,7 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .kj-res > div { background: rgba(8, 5, 14, .85); border: 1px solid #ffffff22; border-radius: 18px; padding: 14px 20px; min-width: 340px; display: grid; gap: 6px; }
 /* phone */
 body.kj-open { overflow: hidden; }
-#kaijuPhone { position: fixed; inset: 0; z-index: 900; background: radial-gradient(circle at 50% 0%, #3a1530, #0e0818 70%); display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow: auto; touch-action: manipulation; }
+#kaijuPhone, #mgPhone, #mgHost { position: fixed; inset: 0; z-index: 900; background: radial-gradient(circle at 50% 0%, #3a1530, #0e0818 70%); display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow: auto; touch-action: manipulation; }
 .kjp-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .kjp-title { font-family: var(--display); font-size: 24px; color: #ffdf6b; }
 .kjp-info { font-weight: 800; font-size: 15px; text-align: right; }
@@ -577,3 +577,28 @@ body.kj-open { overflow: hidden; }
 .kaiju-card { border-color: #ff5a36; background: linear-gradient(135deg, #3d1a24, #1c1430); }
 .kpot { height: 10px; border-radius: 6px; background: #ffffff14; overflow: hidden; margin-top: 8px; }
 .kpot i { display: block; height: 100%; background: linear-gradient(90deg, #ff5a36, #f5c518); }
+
+/* ---------- minijuegos ---------- */
+#mgLayer { position: absolute; inset: 0; z-index: 36; pointer-events: none; display: none; }
+#mgLayer.on { display: block; }
+#mgLayer canvas { width: 100%; height: 100%; display: block; }
+.mg-bar { position: relative; width: 720px; height: 30px; margin: 10px auto 0; border-radius: 16px; background: #000a; border: 2px solid #fff3; overflow: hidden; }
+.mg-bar i { display: block; height: 100%; background: linear-gradient(90deg, #ff5a36, #f5c518); transition: width .2s; }
+.mg-bar span { position: absolute; inset: 0; display: grid; place-items: center; font-weight: 800; font-size: 18px; }
+.mg-odds { display: flex; justify-content: center; gap: 26px; font-family: var(--display); font-size: 30px; margin-top: 10px; }
+.mg-chicks { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.mg-chicks button { border: 3px solid var(--cc); background: #1c1430; color: #fff; border-radius: 12px; padding: 8px 2px; font-weight: 800; font-size: 12px; display: grid; gap: 2px; place-items: center; cursor: pointer; touch-action: manipulation; }
+.mg-chicks button b { width: 30px; height: 30px; border-radius: 50%; background: var(--cc); color: #140d20; display: grid; place-items: center; font-size: 16px; }
+.mg-chicks button.on { background: var(--cc); color: #140d20; }
+.mg-chicks.boost button { padding: 18px 2px; }
+.mg-chicks small { font-size: 10px; opacity: .8; }
+.mg-chicks button.hit { animation: coinHit .12s ease-out; }
+.kjp-mash.one { grid-template-columns: 1fr; }
+.kjp-mash.one button { background: linear-gradient(#ffb199, #ff5a36); box-shadow: 0 8px 0 #8a2a12; }
+.mg-abil { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.mg-abil .btn { padding: 18px 0; font-size: 17px; position: relative; }
+.mg-abil .btn[disabled] { opacity: .45; }
+.mg-abil .btn[data-cd]:not([data-cd=""])::after { content: attr(data-cd); position: absolute; right: 8px; top: 4px; font-size: 11px; }
+#mgHost { z-index: 950; }
+#mgHost.min { inset: auto 12px 12px auto; width: 300px; height: auto; border-radius: 16px; border: 2px solid #ff5a36; }
+#mgHost.min .kjp-arena, #mgHost.min .kjp-info, #mgHost.min .mg-abil { display: none; }

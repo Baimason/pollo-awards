@@ -1,0 +1,739 @@
+/* ---------- Minijuegos: Piñata del Millonario, Raid contra el Kaiju, Carrera de pollos ----------
+   Same pattern as the kaiju battle: one stage tab is the authority (runs the game, publishes state, pays out),
+   phones send inputs and draw what the authority publishes. Only one minigame runs at a time. Nodes:
+     mg      meta: kind, start time, end time, settlement
+     mgpos   published game state (authority, ~10 Hz)
+     mgin    inputs per player (and per host for the raid boss)
+     mgcoins coins on the ground (authority)
+     mgstat  per player stats (collected, damage)
+     mgbet   race bets
+     mgmash  final mash counts (raid) */
+const MGK = { W: 1600, H: 900 };
+const MG_TAB = Math.random().toString(36).slice(2, 10);
+const CHICKENS = [
+  { name: 'Pechuga', col: '#ff5a36' }, { name: 'Alita', col: '#f5c518' }, { name: 'Muslo', col: '#4ee28a' },
+  { name: 'Nugget', col: '#4cc9f0' }, { name: 'Caldo', col: '#c79bff' }
+];
+const RACE_TRAITS = ['veloz', 'remate', 'saltador', 'arrancada', 'loco'];
+const RACE_TRAIT_TXT = { veloz: 'era el más veloz', remate: 'tenía remate al final', saltador: 'saltaba los obstáculos', arrancada: 'arrancaba como cohete', loco: 'era impredecible' };
+const MG_NAMES = { pinata: 'Piñata del Millonario', raid: 'Raid contra el Kaiju', race: 'Carrera de pollos' };
+
+const MG = {
+  /* ----- timeline ----- */
+  T: {
+    pinata: { intro: 5000, main: 60000, collect: 15000, res: 9000 },
+    raid: { intro: 5000, main: 120000, count: 3500, mash: 10000, collect: 10000, res: 9000 },
+    race: { intro: 30000, main: 70000, res: 11000 }
+  },
+  meta() { const m = S.mg; return m && m.id && !m.over ? m : null; },
+  phase(m, now = DB.now()) {
+    if (!m) return 'off';
+    const T = this.T[m.kind], t = now - m.t0;
+    if (m.cancel) return now - (m.endAt || now) < 6000 ? 'res' : 'over';
+    if (m.endAt) { const e = now - m.endAt; if (T.collect && e < T.collect) return 'collect'; return e < (T.collect || 0) + T.res ? 'res' : 'over'; }
+    if (t < T.intro) return 'intro';
+    if (t < T.intro + T.main) return 'main';
+    if (m.kind === 'raid') { const r = t - T.intro - T.main; return r < T.count ? 'count' : 'mash'; }
+    return 'main';
+  },
+  busy() { return !!this.meta() || (typeof Kaiju !== 'undefined' && !!Kaiju.meta()); },
+  players() { return Object.keys(S.players || {}); },
+  povertyOf(uid, exclude = []) {
+    const bal = coinBalances(), list = this.players().filter(u => !exclude.includes(u)).sort((x, y) => (bal[x] || 0) - (bal[y] || 0));
+    if (list.length < 2) return 1; const i = list.indexOf(uid); return i < 0 ? 0 : 1 - i / (list.length - 1);
+  },
+  async start(kind) {
+    if (this.busy()) { toast('Ya hay un minijuego o una batalla en curso'); return false; }
+    const ps = this.players(), bal = coinBalances();
+    if (ps.length < 3) { toast('Hacen falta al menos 3 personas'); return false; }
+    const m = { id: newId(), kind, t0: DB.now(), seed: Math.floor(Math.random() * 1e9) }, o = {};
+    if (kind === 'pinata') {
+      const top = ps.slice().sort((a, b) => (bal[b] || 0) - (bal[a] || 0));
+      m.u = top[0]; m.hp = Math.max(8, ps.length * 4); m.tax = {};
+      for (const u of top.slice(0, 3)) { const n = Math.floor(Math.max(0, bal[u] || 0) * 0.15); if (n > 0) { m.tax[u] = n; o['ledger/' + newId() + 't'] = { u, amt: -n, why: 'Piñata del Millonario: impuesto', t: m.t0 }; } }
+      m.pot = Object.values(m.tax).reduce((a, b) => a + b, 0);
+      if (m.pot < 10) { toast('Los ricos no tienen suficientes monedas para llenar la piñata'); return false; }
+      m.e = '🪅';
+    }
+    if (kind === 'raid') { m.e = KAIJU_EMOJI[Math.floor(Math.random() * KAIJU_EMOJI.length)]; m.hp = Math.max(60, ps.length * 45); m.reward = 12 * ps.length; }
+    if (kind === 'race') {
+      const tr = RACE_TRAITS.slice().sort(() => Math.random() - 0.5);
+      m.traits = tr; // hidden: phones never show this until the end
+    }
+    const r = await DB.txn('mg', cur => (cur && cur.id && !cur.over && DB.now() - cur.t0 < 15 * 60 * 1000) ? undefined : m);
+    if (!r || !r.committed) { toast('Ya hay un minijuego en curso'); return false; }
+    o.mgpos = null; o.mgin = null; o.mgcoins = null; o.mgstat = null; o.mgbet = null; o.mgmash = null;
+    await DB.update('', o);
+    announce(kind === 'pinata' ? `Piñata del Millonario: ${playerName(m.u)} es la piñata` : kind === 'raid' ? 'Raid: todos contra el Kaiju del host' : 'Carrera de pollos: ¡hagan sus apuestas!');
+    return true;
+  },
+  async cancel() { const m = this.meta(); if (!m) return; await DB.update('mg', { cancel: true, endAt: DB.now() }); },
+  async skipToEnd() { const m = this.meta(); if (!m) return; const T = this.T[m.kind]; if (this.phase(m) === 'intro') return DB.update('mg', { t0: DB.now() - T.intro }); await DB.update('mg', { t0: DB.now() - T.intro - T.main }); },
+
+  sync() {
+    const m = this.meta(), ph = this.phase(m);
+    if (VIEW === 'stage') this.stageSync(m, ph);
+    if (VIEW === 'play') this.phoneSync(m, ph);
+    if (VIEW === 'host') this.hostSync(m, ph);
+  },
+
+  /* ================= STAGE / AUTHORITY ================= */
+  st: null,
+  stageSync(m, ph) {
+    if (!$('#mgLayer')) return;
+    if (!m || ph === 'over') { if (this.st) this.stageStop(); return; }
+    if (!this.st || this.st.id !== m.id) this.stageStart(m);
+  },
+  stageStart(m) {
+    this.stageStop();
+    const host = $('#mgLayer'); host.className = 'on'; host.innerHTML = `<canvas width="${MGK.W}" height="${MGK.H}"></canvas><div class="kj-hud mg-hud"></div>`;
+    const cv = host.firstChild;
+    this.st = { id: m.id, m, cv, ctx: cv.getContext('2d'), auth: false, raf: 0, last: performance.now(), lastPos: 0, lastFlush: 0, lastHb: 0, settled: false, ended: false,
+      coins: [], flying: [], fx: [], seen: {}, stats: {}, pend: { got: {}, add: {}, del: {} }, shake: 0, rnd: mulberry(m.seed || 1) };
+    this['init_' + m.kind](this.st, m);
+    this.claim();
+    const loop = () => { if (!this.st) return; try { this.stageFrame(); } catch (e) { console.error(e); } if (this.st) this.st.raf = requestAnimationFrame(loop); };
+    this.st.raf = requestAnimationFrame(loop);
+  },
+  stageStop() { if (this.st) cancelAnimationFrame(this.st.raf); this.st = null; const h = $('#mgLayer'); if (h) { h.className = ''; h.innerHTML = ''; } },
+  async claim() {
+    const st = this.st; if (!st) return;
+    const r = await DB.txn('mg/auth', cur => (!cur || cur.id === MG_TAB || DB.now() - (cur.hb || 0) > 4000) ? { id: MG_TAB, hb: DB.now() } : undefined);
+    if (this.st === st) st.auth = !!(r && r.committed);
+  },
+  stageFrame() {
+    const st = this.st, m = this.meta(); if (!m || m.id !== st.id) return this.stageStop();
+    st.m = m; const now = performance.now(), dt = Math.min(0.05, (now - st.last) / 1000); st.last = now;
+    const ph = this.phase(m), tnow = DB.now();
+    if (ph !== st.ph) { this.onPhase(st, ph, st.ph); st.ph = ph; }
+    if (now - st.lastHb > 1000) { st.lastHb = now; if (st.auth) DB.set('mg/auth', { id: MG_TAB, hb: tnow }); else this.claim(); }
+    if (st.auth) {
+      this['sim_' + m.kind](st, dt, ph, tnow);
+      this.coinPhysics(st, dt);
+      if (now - st.lastPos > 100) { st.lastPos = now; DB.set('mgpos', this['pub_' + m.kind](st, ph)); }
+      if (now - st.lastFlush > 1000) { st.lastFlush = now; this.flush(st); }
+    } else this['mirror_' + m.kind](st);
+    st.shake = Math.max(0, st.shake - dt * 2);
+    st.fx = st.fx.filter(f => { f.t -= dt; if (f.vy != null) { f.vy += 1400 * dt; f.x += f.vx * dt; f.y += f.vy * dt; } return f.t > 0; });
+    const g = st.ctx; g.save(); g.clearRect(0, 0, MGK.W, MGK.H); g.translate((Math.random() - 0.5) * 22 * st.shake, (Math.random() - 0.5) * 22 * st.shake);
+    this['draw_' + m.kind](g, st, ph, tnow);
+    this.drawCoins(g, st);
+    this.drawFx(g, st);
+    g.restore();
+    this.hud(st, ph, tnow);
+  },
+  onPhase(st, ph, prev) {
+    if (ph === 'intro' || (ph === 'main' && st.m.kind === 'raid')) SFX.kaijuRoar && SFX.kaijuRoar(st.m.kind === 'raid' ? 0.8 : 1.6);
+    if (ph === 'main' && st.m.kind !== 'raid') SFX.go();
+    if (ph === 'count') SFX.go();
+    if (ph === 'res' && st.auth && !st.m.cancel) this.settle(st);
+    if (ph === 'res' && st.auth && st.m.cancel) this.settleCancel(st);
+  },
+  /* ----- coins on the ground, shared by all games ----- */
+  spawnCoin(st, x, y, z, v, src) {
+    const a = Math.random() * Math.PI * 2, s = v * (0.4 + Math.random() * 0.6);
+    st.flying.push({ id: newId(), x, y, z, vx: Math.cos(a) * s, vy: Math.sin(a) * s * 0.4, vz: 300 + Math.random() * 500, rot: Math.random() * 6, src: src || '' });
+  },
+  coinPhysics(st, dt) {
+    const top = st.groundTop || 380;
+    st.flying = st.flying.filter(c => {
+      c.vz -= 1700 * dt; c.z += c.vz * dt; c.x += c.vx * dt; c.y += c.vy * dt; c.rot += dt * 12;
+      if (c.x < 30 || c.x > MGK.W - 30) c.vx = -c.vx; if (c.y < top || c.y > MGK.H - 30) c.vy = -c.vy;
+      c.x = Math.max(30, Math.min(MGK.W - 30, c.x)); c.y = Math.max(top, Math.min(MGK.H - 30, c.y));
+      if (c.z <= 0) { const r = { id: c.id, x: Math.round(c.x), y: Math.round(c.y), src: c.src }; st.coins.push(r); st.pend.add[c.id] = [r.x, r.y]; if (Math.random() < 0.3) SFX.clink && SFX.clink(c.x); return false; }
+      return true;
+    });
+  },
+  // pick up every coin within R of (x,y), at most `max`
+  pickup(st, u, x, y, R, max = 6) {
+    let got = 0;
+    st.coins = st.coins.filter(c => { if (got < max && Math.hypot(c.x - x, (c.y - y) * 1.3) < R) { got++; st.pend.del[c.id] = true; return false; } return true; });
+    if (got) { st.pend.got[u] = (st.pend.got[u] || 0) + got; this.stat(st, u, 'got', got); SFX.clink && SFX.clink(x); }
+    return got;
+  },
+  stat(st, u, k, n) { st.stats[u] = st.stats[u] || {}; st.stats[u][k] = (st.stats[u][k] || 0) + n; },
+  async flush(st) {
+    const p = st.pend, t = DB.now(), o = {}, why = MG_NAMES[st.m.kind] + ': recogió monedas';
+    for (const [u, n] of Object.entries(p.got)) o['ledger/' + newId() + 'g'] = { u, amt: n, why, t };
+    for (const [id, v] of Object.entries(p.add)) if (!p.del[id]) o['mgcoins/' + id] = v;
+    for (const id of Object.keys(p.del)) o['mgcoins/' + id] = null;
+    st.pend = { got: {}, add: {}, del: {} };
+    if (Object.keys(st.stats).length) o.mgstat = JSON.parse(JSON.stringify(st.stats));
+    if (Object.keys(o).length) await DB.update('', o);
+  },
+  // coins nobody picked up go to everyone except `exclude`, weighted towards the poorest
+  spreadPoor(amount, exclude, why, t, o, res) {
+    const bal = coinBalances(), ps = this.players().filter(u => !exclude.includes(u));
+    if (!ps.length || amount <= 0) return;
+    // progressive but not winner takes all: the poorest get the most, everyone gets something
+    const w = ps.map(u => 1 / Math.sqrt(10 + Math.max(0, bal[u] || 0))), sw = w.reduce((a, b) => a + b, 0); let given = 0;
+    ps.forEach((u, i) => { const n = Math.floor(amount * w[i] / sw); if (n) { given += n; res[u] = (res[u] || 0) + n; } });
+    const poorest = ps.slice().sort((a, b) => (bal[a] || 0) - (bal[b] || 0))[0];
+    if (amount - given > 0) res[poorest] = (res[poorest] || 0) + amount - given;
+    for (const [u, n] of Object.entries(res)) if (n > 0) o['ledger/' + newId() + 'r'] = { u, amt: n, why, t };
+  },
+  async settle(st) {
+    if (st.settled) return; st.settled = true;
+    for (const c of st.flying) st.coins.push({ id: c.id, x: c.x, y: c.y, src: c.src }); st.flying = [];
+    await this.flush(st);
+    const r = await DB.txn('mg/settled', v => v ? undefined : true); if (!r || !r.committed) return;
+    const o = {}, res = await this['settle_' + st.m.kind](st, o);
+    o['mg/res'] = res; o.mgcoins = null;
+    await DB.update('', o); st.coins = [];
+    setTimeout(() => { const m = this.meta(); if (m && m.id === st.id) DB.update('', { 'mg/over': true, mgpos: null, mgin: null, mgmash: null }); }, this.T[st.m.kind].res - 400);
+  },
+  async settleCancel(st) {
+    if (st.settled) return; st.settled = true;
+    const r = await DB.txn('mg/settled', v => v ? undefined : true); if (!r || !r.committed) return;
+    const m = st.m, o = {}, t = DB.now();
+    if (m.kind === 'pinata') { const left = st.potLeft != null ? st.potLeft : m.pot; const sum = Object.values(m.tax || {}).reduce((a, b) => a + b, 0) || 1; for (const [u, n] of Object.entries(m.tax || {})) { const back = Math.floor(left * n / sum); if (back) o['ledger/' + newId() + 'c'] = { u, amt: back, why: 'Piñata cancelada: devolución', t }; } }
+    if (m.kind === 'race') { for (const [u, b] of Object.entries(S.mgbet || {})) if (b && ((b.a || 0) + (b.boost || 0)) > 0) o['ledger/' + newId() + 'c'] = { u, amt: (b.a || 0) + (b.boost || 0), why: 'Carrera cancelada: devolución', t }; }
+    o['mg/res'] = { cancel: true }; o.mgcoins = null;
+    await DB.update('', o);
+    setTimeout(() => { const mm = this.meta(); if (mm && mm.id === st.id) DB.update('', { 'mg/over': true, mgpos: null, mgin: null, mgmash: null }); }, 5000);
+  },
+  /* ----- shared drawing ----- */
+  drawCoins(g, st) {
+    const sp = RainFx.sprite('coin');
+    const ground = st.auth ? st.coins : Object.values(S.mgcoins || {}).map(v => ({ x: v[0], y: v[1] }));
+    for (const c of ground) { g.save(); g.translate(c.x, c.y); g.scale(0.9, 0.45); g.drawImage(sp, -20, -20); g.restore(); }
+    const fly = st.auth ? st.flying.map(c => [c.x, c.y - c.z, c.rot]) : ((S.mgpos && S.mgpos.fly) || []);
+    for (const c of fly) { g.save(); g.translate(c[0], c[1]); g.scale(0.9, Math.max(0.2, Math.abs(Math.cos(c[2] || 0)))); g.drawImage(sp, -20, -20); g.restore(); }
+  },
+  drawFx(g, st) {
+    for (const f of st.fx) {
+      g.save(); g.globalAlpha = Math.min(1, f.t * 2);
+      if (f.k === 'txt') { g.font = `900 ${f.s || 40}px ${FD()}`; g.textAlign = 'center'; g.lineWidth = 6; g.strokeStyle = '#000'; g.fillStyle = f.c || '#fff'; g.strokeText(f.txt, f.x, f.y - (1 - f.t) * 40); g.fillText(f.txt, f.x, f.y - (1 - f.t) * 40); }
+      if (f.k === 'conf') { g.translate(f.x, f.y); g.rotate(f.t * 10); g.fillStyle = f.c; g.fillRect(-6, -3, 12, 6); }
+      if (f.k === 'bat') { g.translate(f.x, f.y); g.rotate(-1.2 + (1 - f.t / 0.35) * 2.2); g.fillStyle = '#8a5a2b'; g.fillRect(-8, -150, 16, 150); g.fillStyle = '#5a3a1b'; g.fillRect(-11, -40, 22, 40); }
+      if (f.k === 'ring') { g.strokeStyle = f.c || '#ff5a36'; g.lineWidth = 8; g.beginPath(); g.ellipse(f.x, f.y, f.r * (1.4 - f.t), f.r * (1.4 - f.t) / 2.6, 0, 0, Math.PI * 2); g.stroke(); }
+      g.restore();
+    }
+  },
+  ground(g, top) {
+    const sky = g.createLinearGradient(0, 0, 0, top); sky.addColorStop(0, 'rgba(14,8,30,.88)'); sky.addColorStop(1, 'rgba(60,24,60,.82)');
+    g.fillStyle = sky; g.fillRect(-30, -30, MGK.W + 60, top + 30);
+    const gr = g.createLinearGradient(0, top, 0, MGK.H); gr.addColorStop(0, 'rgba(62,44,30,.94)'); gr.addColorStop(1, 'rgba(28,18,12,.97)');
+    g.fillStyle = gr; g.fillRect(-30, top, MGK.W + 60, MGK.H - top + 30);
+  },
+  avatarDisc(g, u, x, y, r, opts = {}) {
+    const img = avatarImage(u);
+    g.save(); g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.closePath(); g.fillStyle = uidColor(u); g.fill(); g.clip();
+    if (img && img.complete && img.naturalWidth) g.drawImage(img, x - r, y - r, 2 * r, 2 * r);
+    else { g.fillStyle = '#120c1e'; g.font = `800 ${Math.round(r * 0.9)}px ${FB()}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(initials(realName(u)), x, y + r * 0.05); }
+    if (opts.grey) { g.fillStyle = 'rgba(40,40,40,.6)'; g.fillRect(x - r, y - r, 2 * r, 2 * r); }
+    g.restore();
+    g.strokeStyle = opts.ring || '#000'; g.lineWidth = opts.ring ? 5 : 3; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.stroke();
+    if (opts.label) { g.save(); g.font = `800 ${Math.round(r * 0.6)}px ${FB()}`; g.textAlign = 'center'; g.lineWidth = 5; g.strokeStyle = '#000'; g.fillStyle = '#fff'; g.strokeText(opts.label, x, y + r + r * 0.75); g.fillText(opts.label, x, y + r + r * 0.75); g.restore(); }
+  },
+  hud(st, ph, tnow) {
+    const el = $('#mgLayer .mg-hud'); if (!el) return;
+    const html = this['hud_' + st.m.kind](st, ph, tnow);
+    if (el._h !== html) { el._h = html; el.innerHTML = html; }
+  },
+  secs(ms) { return Math.max(0, Math.ceil(ms / 1000)); },
+
+  /* ================= PIÑATA ================= */
+  init_pinata(st, m) { st.groundTop = 560; st.p = { x: 800, tx: 800, vx: 0, ang: 0, va: 0, y: 330, hp: m.hp, flash: 0 }; st.potLeft = m.pot; st.hitCd = {}; },
+  sim_pinata(st, dt, ph, tnow) {
+    const p = st.p, m = st.m, inp = S.mgin || {};
+    if (ph === 'main' || ph === 'intro') {
+      const c = inp[m.u]; if (c && c.x != null && tnow - (c.t || 0) < 5000) p.tx = Math.max(220, Math.min(MGK.W - 220, c.x));
+      else if (!st.wander || tnow > st.wander) { st.wander = tnow + 1200 + Math.random() * 1500; p.tx = 260 + Math.random() * (MGK.W - 520); }
+      const acc = (p.tx - p.x) * 6 - p.vx * 3.2; p.vx += acc * dt; p.vx = Math.max(-620, Math.min(620, p.vx)); p.x += p.vx * dt;
+      p.va += (-p.ang * 12 - p.va * 2.2 - p.vx * 0.004) * dt; p.ang += p.va * dt;
+    }
+    p.flash = Math.max(0, p.flash - dt * 3);
+    if (ph === 'main') {
+      for (const [u, c] of Object.entries(inp)) {
+        if (!c || u === m.u || c.ht == null || st.seen[u] === c.ht) continue;
+        st.seen[u] = c.ht;
+        if (tnow < (st.hitCd[u] || 0)) continue; st.hitCd[u] = tnow + 1200;
+        st.fx.push({ k: 'bat', x: c.hx, y: p.y + 180, t: 0.35 });
+        const hit = Math.abs(c.hx - p.x) < 120 && Math.abs((c.hy != null ? c.hy : p.y) - p.y) < 220;
+        if (hit) {
+          p.hp--; p.flash = 1; p.va += (c.hx < p.x ? 1 : -1) * 4; p.vx += (c.hx < p.x ? 1 : -1) * 180; st.shake = Math.min(1, st.shake + 0.3);
+          this.stat(st, u, 'hits', 1); st.fx.push({ k: 'txt', txt: '¡PUM!', x: p.x, y: p.y - 120, t: 0.8, c: '#ffdf6b', s: 50 });
+          for (let i = 0; i < 6; i++) st.fx.push({ k: 'conf', x: p.x, y: p.y, vx: (Math.random() - 0.5) * 600, vy: -200 - Math.random() * 400, t: 1.2, c: CHICKENS[i % 5].col });
+          const drop = Math.min(st.potLeft, Math.max(1, Math.round(m.pot * 0.04)));
+          for (let i = 0; i < drop; i++) this.spawnCoin(st, p.x, 640, 0, 500); st.potLeft -= drop;
+          SFX.kaijuHit && SFX.kaijuHit(p.x, 300);
+          if (p.hp <= 0) return this.pinataBreak(st, tnow, true);
+        } else { st.fx.push({ k: 'txt', txt: 'aire', x: c.hx, y: p.y + 40, t: 0.6, c: '#aaa', s: 30 }); SFX.kaijuDash && SFX.kaijuDash(c.hx); }
+      }
+      if (tnow - m.t0 > this.T.pinata.intro + this.T.pinata.main) this.pinataBreak(st, tnow, false);
+    }
+    if (ph === 'collect') this.tapsPickup(st, tnow, [m.u]);
+  },
+  tapsPickup(st, tnow, exclude) {
+    for (const [u, c] of Object.entries(S.mgin || {})) {
+      if (!c || exclude.includes(u) || c.ht == null || st.seen[u] === c.ht) continue;
+      st.seen[u] = c.ht; this.pickup(st, u, c.hx, c.hy, 75 * (1 + 0.9 * this.povertyOf(u, exclude)));
+    }
+  },
+  async pinataBreak(st, tnow, broken) {
+    if (st.ended) return; st.ended = true; const m = st.m, p = st.p;
+    // if it survived, the pinata keeps half of what is left as a prize for dodging; the other half rains anyway
+    let rain = st.potLeft;
+    if (!broken) { st.keep = Math.floor(st.potLeft / 2); rain = st.potLeft - st.keep; }
+    st.potLeft = 0;
+    for (let i = 0; i < rain; i++) this.spawnCoin(st, p.x, 620, 120 + Math.random() * 200, 900);
+    for (let i = 0; i < 60; i++) st.fx.push({ k: 'conf', x: p.x, y: p.y, vx: (Math.random() - 0.5) * 1400, vy: -300 - Math.random() * 700, t: 2, c: CHICKENS[i % 5].col });
+    if (broken) { p.dead = true; st.shake = 1; SFX.kaijuBoom && SFX.kaijuBoom(); }
+    await DB.update('mg', { endAt: DB.now(), broken, keep: st.keep || 0 });
+    announce(broken ? `¡Reventó la piñata de ${playerName(m.u)}!` : `La piñata de ${playerName(m.u)} aguantó: se queda con ${st.keep}`);
+  },
+  async settle_pinata(st, o) {
+    const m = st.m, t = DB.now(), left = st.coins.length, res = { broken: !!m.broken, keep: m.keep || 0, pueblo: {}, got: {} };
+    for (const [u, s] of Object.entries(st.stats)) if (s.got) res.got[u] = s.got;
+    if (m.keep) o['ledger/' + newId() + 'k'] = { u: m.u, amt: m.keep, why: 'Piñata: premio por esquivar', t };
+    this.spreadPoor(left, Object.keys(m.tax || {}), 'Piñata: reparto de lo que quedó', t, o, res.pueblo);
+    o['itemlog/' + newId()] = { u: m.u, k: 'pinata', a: 'mg', amt: m.pot, t };
+    return res;
+  },
+  pub_pinata(st) { const p = st.p; return { x: Math.round(p.x), a: Math.round(p.ang * 100) / 100, hp: p.hp, f: Math.round(p.flash * 10) / 10, d: p.dead ? 1 : 0, pot: st.potLeft, fly: st.flying.slice(0, 50).map(c => [Math.round(c.x), Math.round(c.y - c.z), Math.round(c.rot * 10) / 10]) }; },
+  mirror_pinata(st) { const q = S.mgpos; if (!q) return; st.p.x += (q.x - st.p.x) * 0.3; st.p.ang = q.a; st.p.hp = q.hp; st.p.flash = q.f; st.p.dead = !!q.d; st.potLeft = q.pot; },
+  pinataSprite(u) {
+    const c = document.createElement('canvas'); c.width = c.height = 380; const g = c.getContext('2d'); g.translate(190, 190);
+    const cols = ['#ff5a36', '#f5c518', '#4ee28a', '#4cc9f0', '#c79bff', '#ff8fd0'];
+    for (let i = 0; i < 12; i++) { g.save(); g.rotate(i / 12 * Math.PI * 2); g.fillStyle = cols[i % cols.length]; g.beginPath(); g.moveTo(-34, -70); g.lineTo(0, -180); g.lineTo(34, -70); g.closePath(); g.fill(); g.strokeStyle = '#0005'; g.lineWidth = 3; g.stroke(); g.restore(); }
+    g.beginPath(); g.arc(0, 0, 96, 0, Math.PI * 2); g.fillStyle = '#fff4d6'; g.fill();
+    for (let i = 0; i < 8; i++) { g.strokeStyle = cols[i % cols.length]; g.lineWidth = 10; g.beginPath(); g.arc(0, 0, 96 - i * 2, i * 0.8, i * 0.8 + 0.6); g.stroke(); }
+    return c;
+  },
+  draw_pinata(g, st, ph) {
+    const p = st.p, m = st.m; this.ground(g, 560);
+    if (!st.spr) st.spr = this.pinataSprite(m.u);
+    // rope
+    g.strokeStyle = '#d9c7a0'; g.lineWidth = 6; g.beginPath(); g.moveTo(p.x - Math.sin(p.ang) * 0, 0); g.lineTo(p.x, p.y - 150); g.stroke();
+    if (!p.dead) {
+      g.save(); g.translate(p.x, p.y); g.rotate(p.ang); const dmg = 1 - p.hp / m.hp;
+      g.drawImage(st.spr, -190, -190);
+      this.avatarDisc(g, m.u, 0, 0, 82);
+      g.strokeStyle = 'rgba(40,20,10,.85)'; g.lineWidth = 4; const rnd = mulberry(7);
+      for (let i = 0; i < Math.floor(dmg * 14); i++) { const a = rnd() * 6.28, r0 = 20 + rnd() * 60; g.beginPath(); g.moveTo(Math.cos(a) * r0, Math.sin(a) * r0); g.lineTo(Math.cos(a + 0.3) * (r0 + 50), Math.sin(a + 0.3) * (r0 + 50)); g.stroke(); }
+      if (p.flash > 0) { g.globalAlpha = p.flash * 0.6; g.fillStyle = '#fff'; g.beginPath(); g.arc(0, 0, 180, 0, Math.PI * 2); g.fill(); }
+      g.restore();
+      g.save(); g.font = `800 34px ${FB()}`; g.textAlign = 'center'; g.lineWidth = 6; g.strokeStyle = '#000'; g.fillStyle = '#ffdf6b'; g.strokeText(playerName(m.u), p.x, p.y + 230); g.fillText(playerName(m.u), p.x, p.y + 230); g.restore();
+    }
+  },
+  hud_pinata(st, ph, tnow) {
+    const m = st.m, T = this.T.pinata, hp = st.p.hp;
+    if (ph === 'intro') return `<div class="kj-title">Piñata del Millonario</div><div class="kj-sub">${esc(playerName(m.u))} es la piñata. Adentro hay ${m.pot} monedas de los más ricos.</div><div class="kj-sub">Tocá la piñata en tu teléfono para pegarle. Un golpe cada segundo y algo.</div>`;
+    if (ph === 'main') return `<div class="kj-timer">${this.secs(m.t0 + T.intro + T.main - tnow)}</div><div class="mg-bar"><i style="width:${Math.max(0, hp / m.hp * 100)}%"></i></div><div class="kj-sub">Quedan ${st.potLeft} monedas adentro</div>`;
+    if (ph === 'collect') return `<div class="kj-title">${m.broken ? '¡Reventó!' : '¡Aguantó!'}</div><div class="kj-sub">Tocá las monedas del suelo en tu teléfono (${this.secs(m.endAt + T.collect - tnow)} s)</div>`;
+    return this.resHTML(st, m.res, r => r.cancel ? '<div class="kj-title">Piñata cancelada</div>' : `<div class="kj-title">${r.broken ? 'Reventada' : 'Sobrevivió'}</div>${r.keep ? `<div class="kj-sub">${esc(playerName(m.u))} se queda ${r.keep} por esquivar</div>` : ''}`);
+  },
+  resHTML(st, r, head) {
+    if (!r) return '<div class="kj-title">...</div>';
+    const got = Object.entries(r.got || {}).sort((a, b) => b[1] - a[1]).slice(0, 4), pueblo = Object.values(r.pueblo || {}).reduce((a, b) => a + b, 0);
+    return head(r) + (r.cancel ? '' : `<div class="kj-res">${got.length ? `<div><div class="kicker" style="font-size:18px">Los que más recogieron</div>${got.map(([u, n]) => `<div class="gen-row">${avatarHTML(u, 36)}<span class="grow">${esc(playerName(u))}</span>${coinHTML(n, 's')}</div>`).join('')}</div>` : ''}${pueblo ? `<div><div class="kicker" style="font-size:18px">Reparto</div><div class="gen-row">Lo que quedó en el suelo (${pueblo}) se repartió entre los que menos tienen</div></div>` : ''}</div>`);
+  },
+
+  /* ================= RAID ================= */
+  init_raid(st, m) {
+    st.groundTop = 380; st.b = { x: 800, y: 600, vx: 0, vy: 0, face: 1, flash: 0, hp: m.hp, cdStomp: 0, cdRoar: 0, cdDash: 0, tele: null, seenK: {} };
+    st.ps = {}; st.raidCoins = 0;
+  },
+  sim_raid(st, dt, ph, tnow) {
+    const b = st.b, m = st.m, inp = S.mgin || {}, hc = inp.host || {};
+    const T = this.T.raid;
+    // players move towards where they touch; stunned ones cannot
+    for (const u of this.players()) {
+      const c = inp[u]; let p = st.ps[u];
+      if (!p) { const a = Math.random() * 6.28; p = st.ps[u] = { x: 800 + Math.cos(a) * 520, y: 640 + Math.sin(a) * 180, stun: 0, cd: 0, atkSeen: 0 }; }
+      if ((ph === 'main' || ph === 'collect') && c && c.x != null && tnow > p.stun) { const dx = c.x - p.x, dy = c.y - p.y, d = Math.hypot(dx, dy); if (d > 6) { const sp = Math.min(d, 380 * dt); p.x += dx / d * sp; p.y += dy / d * sp; } }
+      p.x = Math.max(40, Math.min(MGK.W - 40, p.x)); p.y = Math.max(410, Math.min(MGK.H - 40, p.y));
+      // attack: only when close to the boss
+      if (ph === 'main' && c && c.atk && c.atk !== p.atkSeen) {
+        p.atkSeen = c.atk;
+        if (tnow > p.stun && tnow > p.cd) {
+          p.cd = tnow + 700;
+          if (Math.hypot(p.x - b.x, (p.y - b.y) * 1.6) < 260) { this.raidDamage(st, u, 1, p.x, p.y); }
+          else st.fx.push({ k: 'txt', txt: 'muy lejos', x: p.x, y: p.y - 50, t: 0.6, c: '#aaa', s: 24 });
+        }
+      }
+      // walking over coins picks them up
+      if (ph !== 'intro' && tnow > p.stun) this.pickup(st, u, p.x, p.y, 48 * (1 + 0.6 * this.povertyOf(u)), 3);
+    }
+    if (ph === 'main') {
+      // the host drives the boss
+      if (hc.x != null) { const dx = hc.x - b.x, dy = hc.y - b.y, d = Math.hypot(dx, dy); if (d > 10) { b.vx += dx / d * 300 * dt; b.vy += dy / d * 240 * dt; } }
+      for (const k of ['stomp', 'roar', 'dash']) if (hc[k] && hc[k] !== b.seenK[k]) { b.seenK[k] = hc[k]; this.raidAbility(st, k, tnow, hc); }
+      if (b.tele && tnow >= b.tele.at) this.raidStomp(st, tnow);
+    }
+    const sp = Math.hypot(b.vx, b.vy), max = tnow < b.dashUntil ? 900 : 190; if (sp > max) { b.vx *= max / sp; b.vy *= max / sp; }
+    b.vx *= Math.pow(0.3, dt); b.vy *= Math.pow(0.3, dt); b.x += b.vx * dt; b.y += b.vy * dt;
+    b.x = Math.max(180, Math.min(MGK.W - 180, b.x)); b.y = Math.max(480, Math.min(MGK.H - 60, b.y));
+    if (Math.abs(b.vx) > 20) b.face = b.vx > 0 ? -1 : 1; b.flash = Math.max(0, b.flash - dt * 3);
+    // dash runs people over
+    if (tnow < b.dashUntil) for (const [u, p] of Object.entries(st.ps)) if (tnow > p.stun && Math.hypot(p.x - b.x, (p.y - b.y) * 1.6) < 200) { p.stun = tnow + 2500; p.x += (p.x - b.x > 0 ? 1 : -1) * 160; st.fx.push({ k: 'txt', txt: '¡Aplastado!', x: p.x, y: p.y - 40, t: 0.9, c: '#ff5a36', s: 30 }); }
+    // final mash: every tap is one point of damage
+    if (ph === 'mash') {
+      let total = 0; for (const v of Object.values(S.mgmash || {})) total += (v && v.n) || 0;
+      const add = total - (st.mashApplied || 0);
+      if (add > 0) { st.mashApplied = total; for (const [u, v] of Object.entries(S.mgmash || {})) { const prev = (st.mashBy || {})[u] || 0, n = ((v && v.n) || 0) - prev; if (n > 0) { st.mashBy = st.mashBy || {}; st.mashBy[u] = (v.n || 0); this.raidDamage(st, u, n, b.x + (Math.random() - 0.5) * 200, b.y - 150, true); } } }
+      if (tnow - m.t0 > T.intro + T.main + T.count + T.mash) this.raidEnd(st, false);
+    }
+  },
+  raidDamage(st, u, n, x, y, quiet) {
+    const b = st.b; if (st.ended) return;
+    b.hp = Math.max(0, b.hp - n); b.flash = 1; this.stat(st, u, 'dmg', n);
+    if (!quiet || Math.random() < 0.3) { st.fx.push({ k: 'txt', txt: '-' + n, x: x, y: y - 60, t: 0.7, c: '#ffdf6b', s: 34 }); SFX.kaijuHit && SFX.kaijuHit(x, 200); }
+    // the boss sheds coins as it takes damage (new coins: the raid is a bonus for everyone)
+    if (Math.random() < 0.35 * n) { this.spawnCoin(st, b.x, b.y, 200, 600, 'raid'); st.raidCoins++; }
+    if (b.hp <= 0) this.raidEnd(st, true);
+  },
+  raidAbility(st, k, tnow, hc) {
+    const b = st.b;
+    if (k === 'stomp' && tnow > b.cdStomp) { b.cdStomp = tnow + 4000; b.tele = { at: tnow + 900 }; st.fx.push({ k: 'ring', x: b.x, y: b.y, r: 300, t: 0.9, c: '#ff5a36' }); }
+    if (k === 'roar' && tnow > b.cdRoar) { b.cdRoar = tnow + 6000; SFX.kaijuRoar && SFX.kaijuRoar(1.1); st.shake = 0.6; for (const p of Object.values(st.ps)) { const dx = p.x - b.x, dy = p.y - b.y, d = Math.hypot(dx, dy) || 1; if (d < 650) { p.x += dx / d * (650 - d) * 0.8; p.y += dy / d * (650 - d) * 0.4; } } st.fx.push({ k: 'ring', x: b.x, y: b.y, r: 650, t: 0.6, c: '#c79bff' }); }
+    if (k === 'dash' && tnow > b.cdDash) { b.cdDash = tnow + 3000; const tx = hc.x != null ? hc.x : 800, ty = hc.y != null ? hc.y : 600, dx = tx - b.x, dy = ty - b.y, d = Math.hypot(dx, dy) || 1; b.vx = dx / d * 900; b.vy = dy / d * 600; b.dashUntil = tnow + 600; SFX.kaijuDash && SFX.kaijuDash(b.x); }
+  },
+  raidStomp(st, tnow) {
+    const b = st.b; b.tele = null; st.shake = 1; SFX.kaijuHit && SFX.kaijuHit(b.x, 900);
+    for (const [u, p] of Object.entries(st.ps)) if (Math.hypot(p.x - b.x, (p.y - b.y) * 2.6) < 300 && tnow > p.stun) { p.stun = tnow + 3000; st.fx.push({ k: 'txt', txt: '¡Aplastado!', x: p.x, y: p.y - 40, t: 0.9, c: '#ff5a36', s: 30 }); }
+  },
+  async raidEnd(st, win) {
+    if (st.ended) return; st.ended = true;
+    if (win) { st.shake = 1; SFX.kaijuBoom && SFX.kaijuBoom(); for (let i = 0; i < 40; i++) this.spawnCoin(st, st.b.x, st.b.y, 250, 900, 'raid'); st.raidCoins += 40; }
+    await DB.update('mg', { endAt: DB.now(), win });
+    announce(win ? '¡El pueblo derrotó al Kaiju del host!' : 'El Kaiju del host sobrevivió a la raid');
+  },
+  async settle_raid(st, o) {
+    const m = st.m, t = DB.now(), res = { win: !!m.win, got: {}, bonus: {}, dmg: {} };
+    for (const [u, s] of Object.entries(st.stats)) { if (s.got) res.got[u] = s.got; if (s.dmg) res.dmg[u] = s.dmg; }
+    // a reward pool for everyone: shared by damage, with a boost for the poorest, smaller if the boss survived
+    const pool = Math.round(m.reward * (m.win ? 1 : 0.4)), ps = this.players();
+    const w = ps.map(u => (2 + (res.dmg[u] || 0)) * (1 + this.povertyOf(u))), sw = w.reduce((a, b) => a + b, 0) || 1;
+    ps.forEach((u, i) => { const n = Math.max(2, Math.floor(pool * w[i] / sw)); res.bonus[u] = n; o['ledger/' + newId() + 'b'] = { u, amt: n, why: 'Raid: bono para todos', t }; });
+    // coins still on the ground go to the poorest
+    const left = st.coins.length; res.pueblo = {}; this.spreadPoor(left, [], 'Raid: monedas del suelo', t, o, res.pueblo);
+    o['itemlog/' + newId()] = { u: ps[0], k: 'raid', a: 'mg', amt: pool, t };
+    return res;
+  },
+  pub_raid(st) {
+    const b = st.b, now = DB.now();
+    return { b: [Math.round(b.x), Math.round(b.y), b.face, Math.round(b.flash * 10) / 10, b.hp, b.tele ? 1 : 0], ps: Object.fromEntries(Object.entries(st.ps).map(([u, p]) => [u, [Math.round(p.x), Math.round(p.y), now < p.stun ? 1 : 0]])), fly: st.flying.slice(0, 50).map(c => [Math.round(c.x), Math.round(c.y - c.z), Math.round(c.rot * 10) / 10]), cd: { stomp: Math.max(0, b.cdStomp - now), roar: Math.max(0, b.cdRoar - now), dash: Math.max(0, b.cdDash - now) } };
+  },
+  mirror_raid(st) { const q = S.mgpos; if (!q) return; const b = st.b; b.x += (q.b[0] - b.x) * 0.3; b.y += (q.b[1] - b.y) * 0.3; b.face = q.b[2]; b.flash = q.b[3]; b.hp = q.b[4]; st.ps = {}; for (const [u, p] of Object.entries(q.ps || {})) st.ps[u] = { x: p[0], y: p[1], stun: p[2] ? Infinity : 0 }; },
+  draw_raid(g, st, ph, tnow) {
+    const b = st.b, m = st.m; this.ground(g, 380);
+    const items = [];
+    for (const [u, p] of Object.entries(st.ps)) items.push({ y: p.y, d: () => this.avatarDisc(g, u, p.x, p.y - 30, 30, { grey: tnow < p.stun || p.stun === Infinity, label: playerName(u) }) });
+    items.push({ y: b.y, d: () => {
+      const sz = 520, sp = Kaiju.sprite(m.e, KJ.SIZE);
+      g.save(); g.translate(b.x, b.y); g.fillStyle = '#0009'; g.beginPath(); g.ellipse(0, 0, 200, 46, 0, 0, Math.PI * 2); g.fill();
+      if (b.tele || (S.mgpos && S.mgpos.b && S.mgpos.b[5])) { g.strokeStyle = '#ff5a36'; g.lineWidth = 6; g.setLineDash([18, 12]); g.beginPath(); g.ellipse(0, 0, 300, 115, 0, 0, Math.PI * 2); g.stroke(); g.setLineDash([]); }
+      g.translate(0, -sz * 0.42 + Math.sin(performance.now() / 200) * 6); g.scale(-b.face, 1); g.drawImage(sp, -sz / 2, -sz / 2, sz, sz);
+      if (b.flash > 0) { g.globalCompositeOperation = 'source-atop'; g.globalAlpha = b.flash; g.drawImage(Kaiju.whiteSprite(m.e), -sz / 2, -sz / 2, sz, sz); }
+      g.restore();
+    } });
+    items.sort((a, c) => a.y - c.y).forEach(it => it.d());
+  },
+  hud_raid(st, ph, tnow) {
+    const m = st.m, T = this.T.raid, hp = st.b.hp;
+    const bar = `<div class="mg-bar boss"><i style="width:${Math.max(0, hp / m.hp * 100)}%"></i><span>${hp} / ${m.hp}</span></div>`;
+    if (ph === 'intro') return `<div class="kj-title">Raid contra el Kaiju</div><div class="kj-sub">El host maneja al monstruo. Todos contra él.</div><div class="kj-sub">Movete arrastrando en tu teléfono, acercate y pegale. Cuidado con el pisotón.</div>`;
+    if (ph === 'main') return `<div class="kj-timer">${this.secs(m.t0 + T.intro + T.main - tnow)}</div>${bar}`;
+    if (ph === 'count') return `<div class="kj-title">Golpe final</div><div class="kj-count">${this.secs(m.t0 + T.intro + T.main + T.count - tnow) || '¡YA!'}</div><div class="kj-sub">Machacá el botón en tu teléfono: cada toque es un golpe</div>`;
+    if (ph === 'mash') return `<div class="kj-timer">${this.secs(m.t0 + T.intro + T.main + T.count + T.mash - tnow)}</div>${bar}`;
+    if (ph === 'collect') return `<div class="kj-title">${m.win ? '¡Lo derrotaron!' : 'El Kaiju sobrevivió'}</div><div class="kj-sub">Caminá sobre las monedas para recogerlas</div>`;
+    return this.resHTML(st, m.res, r => r.cancel ? '<div class="kj-title">Raid cancelada</div>' : `<div class="kj-title">${r.win ? 'Victoria del pueblo' : 'Ganó el Kaiju'}</div><div class="kj-sub">Bono para todos según el daño que hizo cada uno${r.win ? '' : ' (más chico porque sobrevivió)'}</div>`);
+  },
+
+  /* ================= CARRERA ================= */
+  init_race(st, m) {
+    st.groundTop = 900; const rnd = mulberry(m.seed || 3);
+    st.finish = 1450; st.start = 150; st.lane = i => 250 + i * 125;
+    st.obs = [420, 640, 880, 1120, 1300].map((x, i) => ({ x: x + Math.round(rnd() * 40), k: i % 2 ? 'charco' : 'valla' }));
+    st.ch = CHICKENS.map((c, i) => ({ i, x: st.start, v: 0, boost: 0, stopUntil: 0, jump: 0, done: 0, trait: m.traits[i], passed: {} }));
+    st.boostSeen = {}; st.order = [];
+  },
+  traitSpeed(c, prog, rnd) {
+    const base = 150;
+    switch (c.trait) {
+      // tuned with 3000 simulated races so each talent wins roughly 16 to 23% of the time
+      case 'veloz': return base * 1.05;
+      case 'remate': return base * (prog > 0.72 ? 1.58 : 0.95);
+      case 'saltador': return base * 0.9;
+      case 'arrancada': return base * (prog < 0.3 ? 1.36 : 0.98);
+      case 'loco': return base * (0.62 + rnd() * 1.15);
+    }
+    return base;
+  },
+  sim_race(st, dt, ph, tnow) {
+    if (ph !== 'main') return;
+    const m = st.m;
+    // paid boosts: each phone reports how many it bought for each chicken
+    for (const [u, c] of Object.entries(S.mgin || {})) {
+      if (!c || !c.b) continue; const seen = st.boostSeen[u] = st.boostSeen[u] || {};
+      (Array.isArray(c.b) ? c.b : Object.values(c.b)).forEach((n, i) => { const add = (n || 0) - (seen[i] || 0); if (add > 0) { seen[i] = n; st.ch[i].boost = Math.min(70, st.ch[i].boost + add * 9); this.stat(st, u, 'boost', add); st.fx.push({ k: 'txt', txt: '+', x: st.ch[i].x, y: st.lane(i) - 60, t: 0.5, c: CHICKENS[i].col, s: 40 }); } });
+    }
+    for (const c of st.ch) {
+      if (c.done) continue;
+      const prog = (c.x - st.start) / (st.finish - st.start);
+      if (tnow < c.stopUntil) { c.v = 0; }
+      else {
+        const target = this.traitSpeed(c, prog, st.rnd) + c.boost;
+        c.v += (target - c.v) * Math.min(1, dt * 3);
+        // random distractions: stop to peck at the ground (the crazy one more often)
+        if (st.rnd() < dt * (c.trait === 'loco' ? 0.2 : 0.09)) { c.stopUntil = tnow + 500 + st.rnd() * 900; st.fx.push({ k: 'txt', txt: 'pic pic', x: c.x, y: st.lane(c.i) - 50, t: 0.8, c: '#fff', s: 22 }); }
+      }
+      c.boost = Math.max(0, c.boost - dt * 18);
+      c.x += c.v * dt; c.jump = Math.max(0, c.jump - dt * 3);
+      for (const ob of st.obs) if (!c.passed[ob.x] && c.x >= ob.x - 30) {
+        c.passed[ob.x] = true;
+        const good = c.trait === 'saltador' || st.rnd() < 0.6;
+        if (good) { c.jump = 1; } else { c.stopUntil = tnow + (ob.k === 'valla' ? 560 : 360); c.v *= 0.4; st.fx.push({ k: 'txt', txt: ob.k === 'valla' ? '¡Plaf!' : '¡Splash!', x: c.x, y: st.lane(c.i) - 50, t: 0.8, c: '#7fe3ff', s: 26 }); }
+      }
+      if (c.x >= st.finish) { c.done = tnow; st.order.push(c.i); if (st.order.length === 1) { SFX.go(); announce(`¡Ganó ${CHICKENS[c.i].name}!`); } }
+    }
+    const allDone = st.ch.every(c => c.done), last = st.order.length ? st.ch[st.order[0]].done : 0;
+    if (!st.ended && (allDone || (last && tnow - last > 4000) || tnow - m.t0 > this.T.race.intro + this.T.race.main - 500)) this.raceEnd(st);
+  },
+  async raceEnd(st) {
+    if (st.ended) return; st.ended = true;
+    // chickens that did not finish are ranked by distance
+    const rest = st.ch.filter(c => !st.order.includes(c.i)).sort((a, b) => b.x - a.x).map(c => c.i);
+    st.order = st.order.concat(rest);
+    await DB.update('mg', { endAt: DB.now(), order: st.order });
+  },
+  async settle_race(st, o) {
+    const m = st.m, t = DB.now(), bets = S.mgbet || {}, order = m.order || st.order, w = order[0];
+    let pot = 0; for (const b of Object.values(bets)) if (b) pot += (b.a || 0) + (b.boost || 0);
+    const house = Math.round(pot * 0.1); const total = pot + house;
+    const winners = Object.entries(bets).filter(([, b]) => b && b.c === w && b.a > 0), ws = winners.reduce((a, [, b]) => a + b.a, 0);
+    const res = { order, traits: m.traits, pot, house, pay: {}, pueblo: {} };
+    if (ws > 0) winners.forEach(([u, b]) => { const n = Math.floor(total * b.a / ws); res.pay[u] = n; o['ledger/' + newId() + 'w'] = { u, amt: n, why: `Carrera: ganó ${CHICKENS[w].name}`, t }; });
+    else this.spreadPoor(total, [], 'Carrera: nadie le atinó, reparto', t, o, res.pueblo);
+    o['itemlog/' + newId()] = { u: Object.keys(bets)[0] || this.players()[0], k: 'race', a: 'mg', amt: pot, t };
+    return res;
+  },
+  pub_race(st) { return { ch: st.ch.map(c => [Math.round(c.x), Math.round(c.jump * 10) / 10, DB.now() < c.stopUntil ? 1 : 0, Math.round(c.boost)]) }; },
+  mirror_race(st) { const q = S.mgpos; if (!q || !q.ch) return; q.ch.forEach((v, i) => { const c = st.ch[i]; c.x += (v[0] - c.x) * 0.35; c.jump = v[1]; c.boost = v[3]; }); },
+  draw_race(g, st, ph, tnow) {
+    const m = st.m;
+    g.fillStyle = 'rgba(14,30,18,.9)'; g.fillRect(-30, 150, MGK.W + 60, 680);
+    for (let i = 0; i < 5; i++) { const y = st.lane(i); g.fillStyle = i % 2 ? 'rgba(70,120,60,.9)' : 'rgba(60,105,52,.9)'; g.fillRect(0, y - 55, MGK.W, 110); }
+    for (const ob of st.obs) for (let i = 0; i < 5; i++) { const y = st.lane(i);
+      if (ob.k === 'valla') { g.fillStyle = '#f4f4f4'; g.fillRect(ob.x - 4, y - 40, 8, 50); g.fillStyle = '#ff5a36'; g.fillRect(ob.x - 18, y - 36, 36, 9); }
+      else { g.fillStyle = 'rgba(90,160,230,.75)'; g.beginPath(); g.ellipse(ob.x, y + 16, 46, 14, 0, 0, Math.PI * 2); g.fill(); } }
+    // finish line
+    for (let j = 0; j < 34; j++) { g.fillStyle = j % 2 ? '#fff' : '#111'; g.fillRect(st.finish + (j % 2) * 0, 195 + j * 20, 14, 20); g.fillStyle = j % 2 ? '#111' : '#fff'; g.fillRect(st.finish + 14, 195 + j * 20, 14, 20); }
+    const order = (m.res && m.res.order) || m.order;
+    st.ch.forEach((c, i) => {
+      const y = st.lane(i), hop = Math.sin(performance.now() / 70 + i) * (c.v > 10 || ph === 'main' ? 6 : 0) - c.jump * 60;
+      const sp = Kaiju.sprite('🐔', 150), sz = 130;
+      g.save(); g.translate(c.x, y + hop); g.scale(-1, 1); g.drawImage(sp, -sz / 2, -sz / 2 - 20, sz, sz); g.restore();
+      if (c.boost > 5) { g.save(); g.globalAlpha = Math.min(1, c.boost / 40); g.strokeStyle = CHICKENS[i].col; g.lineWidth = 6; for (let k = 0; k < 3; k++) { g.beginPath(); g.moveTo(c.x - 70 - k * 18, y - 30 + k * 20); g.lineTo(c.x - 120 - k * 18, y - 30 + k * 20); g.stroke(); } g.restore(); }
+      g.fillStyle = CHICKENS[i].col; g.beginPath(); g.arc(c.x - 10, y + 26 + hop, 20, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#140d20'; g.font = `900 22px ${FD()}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(i + 1), c.x - 10, y + 27 + hop);
+      g.textBaseline = 'alphabetic'; g.font = `800 24px ${FB()}`; g.textAlign = 'left'; g.lineWidth = 5; g.strokeStyle = '#000'; g.fillStyle = CHICKENS[i].col;
+      g.strokeText(CHICKENS[i].name, 20, y + 8); g.fillText(CHICKENS[i].name, 20, y + 8);
+      if (order && ph === 'res') { const pos = order.indexOf(i) + 1; g.font = `900 40px ${FD()}`; g.fillStyle = pos === 1 ? '#ffdf6b' : '#fff'; g.strokeText(pos + '°', st.finish + 50, y + 14); g.fillText(pos + '°', st.finish + 50, y + 14); }
+    });
+  },
+  betPot() { let n = 0; for (const b of Object.values(S.mgbet || {})) if (b) n += (b.a || 0) + (b.boost || 0); return n; },
+  hud_race(st, ph, tnow) {
+    const m = st.m, T = this.T.race, pot = this.betPot();
+    if (ph === 'intro') {
+      const per = CHICKENS.map((c, i) => Object.values(S.mgbet || {}).filter(b => b && b.c === i).reduce((a, b) => a + b.a, 0));
+      return `<div class="kj-title" style="font-size:72px">Carrera de pollos</div><div class="kj-sub">Apostá en tu teléfono. Cada pollo tiene un talento secreto distinto en cada carrera.</div><div class="kj-timer">${this.secs(m.t0 + T.intro - tnow)}</div><div class="mg-odds">${CHICKENS.map((c, i) => `<span style="color:${c.col}">${c.name}: ${per[i]}</span>`).join('')}</div><div class="kj-sub">Pozo: ${pot}</div>`;
+    }
+    if (ph === 'main') return `<div class="kj-sub" style="margin-top:0">Pozo ${pot}. Pagá 2 monedas en tu teléfono para darle impulso a tu pollo.</div>`;
+    const r = m.res; if (!r) return '<div class="kj-title">...</div>';
+    if (r.cancel) return '<div class="kj-title">Carrera cancelada</div>';
+    const w = r.order[0], top = Object.entries(r.pay || {}).sort((a, b) => b[1] - a[1]).slice(0, 3);
+    return `<div class="kj-title" style="font-size:72px;color:${CHICKENS[w].col}">Ganó ${CHICKENS[w].name}</div>
+      <div class="kj-res"><div><div class="kicker" style="font-size:18px">Los talentos secretos</div>${r.traits.map((t, i) => `<div class="gen-row"><span style="color:${CHICKENS[i].col}">${CHICKENS[i].name}</span> ${RACE_TRAIT_TXT[t]}</div>`).join('')}</div>
+      <div><div class="kicker" style="font-size:18px">Pozo ${r.pot + r.house}</div>${top.length ? top.map(([u, n]) => `<div class="gen-row">${avatarHTML(u, 36)}<span class="grow">${esc(playerName(u))}</span>${coinHTML(n, 's')}</div>`).join('') : '<div class="gen-row">Nadie le atinó: se repartió entre los que menos tienen</div>'}</div></div>`;
+  },
+
+  /* ================= PHONE ================= */
+  pv: null,
+  phoneSync(m, ph) {
+    let box = $('#mgPhone');
+    if (!m || ph === 'over' || !S.players[DB.uid]) { if (box) { box.remove(); this.pv = null; document.body.classList.remove('kj-open'); } return; }
+    if (!box) { box = document.createElement('div'); box.id = 'mgPhone'; box.className = 'kj-phone'; document.body.appendChild(box); document.body.classList.add('kj-open'); }
+    if (!this.pv || this.pv.id !== m.id) this.phoneBuild(box, m);
+    this.phoneHud(box, m, ph);
+  },
+  phoneBuild(box, m) {
+    box.innerHTML = `<div class="kjp-head"><div class="kjp-title">${MG_NAMES[m.kind]}</div><div class="kjp-info"></div></div>
+      <div class="kjp-arena"><canvas width="800" height="450"></canvas></div><div class="kjp-ctl"></div>`;
+    const cv = $('canvas', box);
+    const P = this.pv = { id: m.id, cv, ctx: cv.getContext('2d'), lastSend: 0, ctlKey: '', raf: 0, boosts: [0, 0, 0, 0, 0], mash: 0, tapAt: 0, cd: 0 };
+    const toArena = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * MGK.W, (e.clientY - r.top) / r.height * MGK.H]; };
+    let down = false;
+    const send = (e, force) => {
+      const mm = this.meta(), ph = this.phase(mm), [x, y] = toArena(e), now = performance.now(), me = DB.uid;
+      if (!force && now - P.lastSend < 110) return; P.lastSend = now;
+      const cur = (S.mgin && S.mgin[me]) || {};
+      if (mm.kind === 'pinata') {
+        if (me === mm.u) { if (ph === 'main' || ph === 'intro') DB.set('mgin/' + me, { ...cur, x: Math.round(x), t: DB.now() }); return; }
+        if (ph === 'main') { if (now < P.cd) return; P.cd = now + 1200; }
+        if (ph === 'main' || ph === 'collect') { P.tap = { x, y, at: now }; DB.set('mgin/' + me, { hx: Math.round(x), hy: Math.round(y), ht: DB.now() }); }
+      }
+      if (mm.kind === 'raid' && (ph === 'main' || ph === 'collect')) { P.target = [x, y]; DB.set('mgin/' + me, { ...cur, x: Math.round(x), y: Math.round(y), t: DB.now() }); }
+    };
+    cv.onpointerdown = e => { e.preventDefault(); down = true; cv.setPointerCapture(e.pointerId); send(e, true); };
+    cv.onpointermove = e => { const mm = this.meta(); if (down && mm && (mm.kind === 'raid' || mm.u === DB.uid)) send(e); };
+    cv.onpointerup = cv.onpointercancel = () => { down = false; };
+    box.onpointerdown = e => {
+      const b = e.target.closest('button'); if (!b) return;
+      const mm = this.meta(), ph = this.phase(mm), me = DB.uid, cur = (S.mgin && S.mgin[me]) || {};
+      if (b.dataset.atk && ph === 'main') { e.preventDefault(); const now = performance.now(); if (now < P.cd) return; P.cd = now + 700; DB.set('mgin/' + me, { ...cur, atk: DB.now() }); this.press(b); }
+      if (b.dataset.mash && ph === 'mash') { e.preventDefault(); P.mash++; this.press(b); clearTimeout(P.mt); P.mt = setTimeout(() => DB.set('mgmash/' + me, { n: this.pv.mash }), 150); }
+      if (b.dataset.boost != null && ph === 'main') { e.preventDefault(); this.buyBoost(+b.dataset.boost, b); }
+    };
+    box.onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.bet != null) this.placeBet(+b.dataset.bet); };
+    const loop = () => { if (!this.pv || !document.body.contains(cv)) return; try { this.phoneDraw(); } catch (er) { console.error(er); } this.pv.raf = requestAnimationFrame(loop); };
+    P.raf = requestAnimationFrame(loop);
+  },
+  press(b) { b.classList.remove('hit'); void b.offsetWidth; b.classList.add('hit'); },
+  async buyBoost(i, btn) {
+    const P = this.pv, now = performance.now(); if (now < (P.bcd || 0)) return; P.bcd = now + 350;
+    if (coinsOf(DB.uid) < 2) return toast('No te quedan monedas para impulsos');
+    P.boosts[i]++; this.press(btn);
+    const me = DB.uid, bet = (S.mgbet && S.mgbet[me]) || {};
+    await DB.update('', { ['ledger/' + newId()]: { u: me, amt: -2, why: 'Carrera: impulso a ' + CHICKENS[i].name, t: DB.now() }, ['mgin/' + me]: { b: P.boosts.slice() }, ['mgbet/' + me]: { c: bet.c != null ? bet.c : -1, a: bet.a || 0, boost: (bet.boost || 0) + 2, lid: bet.lid || null } });
+  },
+  async placeBet(i) {
+    const m = this.meta(); if (!m || this.phase(m) !== 'intro') return;
+    const amt = Math.floor(+($('#mgBetAmt') || {}).value || 0), me = DB.uid, prev = (S.mgbet && S.mgbet[me]) || null;
+    const have = coinsOf(me) + (prev && prev.a ? prev.a : 0);
+    if (amt < 5) return toast('La apuesta mínima es 5'); if (amt > have) return toast(`No te alcanza: tenés ${have}`);
+    const lid = newId(), o = { ['ledger/' + lid]: { u: me, amt: -amt, why: 'Carrera: apuesta a ' + CHICKENS[i].name, t: DB.now() }, ['mgbet/' + me]: { c: i, a: amt, lid, boost: (prev && prev.boost) || 0 } };
+    if (prev && prev.lid) o['ledger/' + prev.lid] = null;
+    await DB.update('', o); toast(`Apostaste ${amt} a ${CHICKENS[i].name}`);
+  },
+  phoneHud(box, m, ph) {
+    const P = this.pv; if (!P) return;
+    const T = this.T[m.kind], now = DB.now(), me = DB.uid, st = (S.mgstat && S.mgstat[me]) || {};
+    let info = '', ctl = '';
+    if (m.kind === 'pinata') {
+      const isP = me === m.u;
+      info = ph === 'intro' ? 'Preparate' : ph === 'main' ? `Quedan ${this.secs(m.t0 + T.intro + T.main - now)} s` : ph === 'collect' ? `Recogé: ${this.secs(m.endAt + T.collect - now)} s` : 'Resultado';
+      if (ph === 'intro' || ph === 'main') ctl = isP ? `<div class="kjp-big">Sos la piñata</div><div class="muted">Arrastrá de lado a lado en la arena para esquivar los palazos. Si aguantás el minuto te quedás con la mitad de lo que no se rompió.</div>` : `<div class="kjp-big">Tocá la piñata para pegarle</div><div class="muted">Un golpe cada 1.2 segundos. Si fallás, le das al aire.</div><div class="kjp-big">Golpes: ${st.hits || 0}</div>`;
+      if (ph === 'collect') ctl = isP ? '<div class="kjp-big">Mirá cómo se reparten tus monedas</div>' : `<div class="kjp-big">Recogiste ${coinHTML(st.got || 0, 's')}</div><div class="muted">Tocá las monedas del suelo. Mientras menos tengás, más grande tu alcance.</div>`;
+    }
+    if (m.kind === 'raid') {
+      info = ph === 'intro' ? 'Preparate' : ph === 'main' ? `Quedan ${this.secs(m.t0 + T.intro + T.main - now)} s` : ph === 'count' || ph === 'mash' ? 'Golpe final' : ph === 'collect' ? 'Recogé monedas' : 'Resultado';
+      if (ph === 'intro') ctl = '<div class="kjp-big">Todos contra el Kaiju</div><div class="muted">Arrastrá en la arena para moverte. Acercate y tocá Atacar. Si aparece un círculo rojo, salí corriendo: viene un pisotón.</div>';
+      if (ph === 'main') ctl = `<button class="btn red big kjp-dash" data-atk="1">Atacar</button><div class="muted">Daño hecho: ${st.dmg || 0}. Caminá sobre las monedas para recogerlas (${st.got || 0}).</div>`;
+      if (ph === 'count') ctl = `<div class="kjp-count">${this.secs(m.t0 + T.intro + T.main + T.count - now) || '¡YA!'}</div><div class="muted">Machacá el botón: cada toque es un golpe</div>`;
+      if (ph === 'mash') ctl = 'MASH';
+      if (ph === 'collect') ctl = `<div class="kjp-big">${m.win ? '¡Ganamos!' : 'Sobrevivió'}</div><div class="muted">Caminá sobre las monedas antes de que se acabe el tiempo</div>`;
+    }
+    if (m.kind === 'race') {
+      const bet = (S.mgbet && S.mgbet[me]) || null;
+      info = ph === 'intro' ? `Apuestas: ${this.secs(m.t0 + T.intro - now)} s` : ph === 'main' ? '¡Corren!' : 'Resultado';
+      if (ph === 'intro') ctl = `<div class="kjp-big">Elegí tu pollo</div><div class="muted">Todos tienen un talento secreto distinto en cada carrera. Nadie sabe cuál es cuál.</div>
+        <div class="row" style="gap:8px;justify-content:center;margin:6px 0"><span>Monto</span><input type="number" id="mgBetAmt" min="5" step="5" value="${bet && bet.a ? bet.a : 10}" style="width:90px"></div>
+        <div class="mg-chicks">${CHICKENS.map((c, i) => `<button data-bet="${i}" style="--cc:${c.col}" class="${bet && bet.c === i ? 'on' : ''}"><b>${i + 1}</b>${c.name}</button>`).join('')}</div>
+        ${bet && bet.a ? `<div class="status-ok">Apostaste ${bet.a} a ${CHICKENS[bet.c].name}</div>` : ''}`;
+      if (ph === 'main') ctl = 'BOOST';
+    }
+    if (ph === 'res') {
+      const r = m.res;
+      if (!r) ctl = '<div class="kjp-big">...</div>';
+      else if (r.cancel) ctl = '<div class="kjp-big">Cancelado</div><div class="muted">Se devolvió lo que correspondía.</div>';
+      else {
+        const mine = ((r.pueblo && r.pueblo[me]) || 0) + ((r.bonus && r.bonus[me]) || 0) + ((r.pay && r.pay[me]) || 0);
+        const head = m.kind === 'race' ? `Ganó ${CHICKENS[r.order[0]].name}` : m.kind === 'raid' ? (r.win ? 'Victoria del pueblo' : 'Ganó el Kaiju') : (r.broken ? 'Reventó la piñata' : 'La piñata aguantó');
+        ctl = `<div class="kjp-big">${head}</div>${mine ? `<div class="status-ok">Te tocaron ${mine} monedas</div>` : ''}${st.got ? `<div class="muted">Recogiste ${st.got} durante el juego</div>` : ''}`;
+      }
+    }
+    const ie = $('.kjp-info', box); if (ie.textContent !== info) ie.textContent = info;
+    const key = JSON.stringify([ph, ctl === 'MASH' || ctl === 'BOOST' ? ctl : ctl]);
+    if (P.ctlKey !== key) {
+      const keepAmt = $('#mgBetAmt', box) && $('#mgBetAmt', box).value;
+      P.ctlKey = key;
+      $('.kjp-ctl', box).innerHTML = ctl === 'MASH' ? '<div class="kjp-mash one"><button data-mash="1"><span>💥</span>Golpe final</button></div><div class="muted kjp-mine"></div>'
+        : ctl === 'BOOST' ? `<div class="mg-chicks boost">${CHICKENS.map((c, i) => `<button data-boost="${i}" style="--cc:${c.col}"><b>${i + 1}</b>${c.name}<small>impulso: 2</small></button>`).join('')}</div><div class="muted kjp-mine"></div>` : ctl;
+      if (keepAmt && $('#mgBetAmt', box)) $('#mgBetAmt', box).value = keepAmt;
+    }
+    const mine = $('.kjp-mine', box);
+    if (mine && ctl === 'MASH') mine.textContent = `Tus golpes: ${P.mash}`;
+    if (mine && ctl === 'BOOST') mine.textContent = `Te quedan ${coinsOf(me)} monedas. Pozo: ${this.betPot()}`;
+  },
+  phoneDraw() {
+    const P = this.pv, g = P.ctx, m = this.meta(); if (!m) return;
+    const sx = 800 / MGK.W, ph = this.phase(m), q = S.mgpos || {};
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 800, 450); g.scale(sx, sx);
+    const sp = RainFx.sprite('coin');
+    const coins = () => { for (const v of Object.values(S.mgcoins || {})) { g.save(); g.translate(v[0], v[1]); g.scale(1.6, 0.8); g.drawImage(sp, -20, -20); g.restore(); } for (const c of q.fly || []) { g.save(); g.translate(c[0], c[1]); g.scale(1.3, 1.3); g.drawImage(sp, -20, -20); g.restore(); } };
+    if (m.kind === 'pinata') {
+      g.fillStyle = '#1a1030'; g.fillRect(0, 0, MGK.W, 560); g.fillStyle = '#3c2a1e'; g.fillRect(0, 560, MGK.W, 340);
+      P.px = P.px == null ? (q.x || 800) : P.px + ((q.x || 800) - P.px) * 0.3;
+      if (!q.d) { if (!P.spr) P.spr = this.pinataSprite(m.u); g.strokeStyle = '#d9c7a0'; g.lineWidth = 8; g.beginPath(); g.moveTo(P.px, 0); g.lineTo(P.px, 180); g.stroke(); g.save(); g.translate(P.px, 330); g.rotate(q.a || 0); g.drawImage(P.spr, -190, -190); this.avatarDisc(g, m.u, 0, 0, 82); g.restore(); }
+      coins();
+      if (P.tap && performance.now() - P.tap.at < 350) { g.strokeStyle = '#ffdf6b'; g.lineWidth = 8; g.beginPath(); g.arc(P.tap.x, P.tap.y, ph === 'collect' ? 75 * (1 + 0.9 * this.povertyOf(DB.uid, Object.keys(m.tax || {}))) : 60, 0, Math.PI * 2); g.stroke(); }
+      if (ph === 'main' && DB.uid !== m.u && performance.now() < P.cd) { g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(0, 0, MGK.W, MGK.H); g.fillStyle = '#fff'; g.font = `900 90px ${FD()}`; g.textAlign = 'center'; g.fillText('recargando...', 800, 470); }
+    }
+    if (m.kind === 'raid') {
+      g.fillStyle = '#1a1030'; g.fillRect(0, 0, MGK.W, 380); g.fillStyle = '#3c2a1e'; g.fillRect(0, 380, MGK.W, 520);
+      coins();
+      const items = [];
+      for (const [u, p] of Object.entries(q.ps || {})) items.push({ y: p[1], d: () => this.avatarDisc(g, u, p[0], p[1] - 30, u === DB.uid ? 44 : 30, { grey: p[2], ring: u === DB.uid ? '#ffdf6b' : null, label: u === DB.uid ? 'VOS' : '' }) });
+      if (q.b) items.push({ y: q.b[1], d: () => { const sz = 520, spr = Kaiju.sprite(m.e, 200); g.save(); g.translate(q.b[0], q.b[1]); if (q.b[5]) { g.strokeStyle = '#ff5a36'; g.lineWidth = 10; g.setLineDash([24, 14]); g.beginPath(); g.ellipse(0, 0, 300, 115, 0, 0, Math.PI * 2); g.stroke(); g.setLineDash([]); } g.translate(0, -sz * 0.42); g.scale(-q.b[2], 1); g.drawImage(spr, -sz / 2, -sz / 2, sz, sz); g.restore(); } });
+      items.sort((a, c) => a.y - c.y).forEach(it => it.d());
+      if (P.target && ph === 'main') { g.strokeStyle = '#fff'; g.lineWidth = 6; g.beginPath(); g.arc(P.target[0], P.target[1], 26, 0, Math.PI * 2); g.stroke(); }
+      if (q.b) { g.fillStyle = '#0009'; g.fillRect(400, 20, 800, 40); g.fillStyle = '#ff5a36'; g.fillRect(404, 24, 792 * Math.max(0, q.b[4] / m.hp), 32); }
+    }
+    if (m.kind === 'race') {
+      g.fillStyle = '#284a22'; g.fillRect(0, 0, MGK.W, MGK.H);
+      const bet = (S.mgbet && S.mgbet[DB.uid]) || {};
+      CHICKENS.forEach((c, i) => {
+        const y = 110 + i * 165, x = q.ch ? q.ch[i][0] : 150;
+        g.fillStyle = i % 2 ? '#3a6a32' : '#335e2c'; g.fillRect(0, y - 75, MGK.W, 150);
+        if (bet.c === i) { g.strokeStyle = '#ffdf6b'; g.lineWidth = 10; g.strokeRect(5, y - 70, MGK.W - 10, 140); }
+        g.fillStyle = '#fff'; g.fillRect(1450, y - 75, 20, 150);
+        const spr = Kaiju.sprite('🐔', 150); g.save(); g.translate(x, y - (q.ch ? q.ch[i][1] * 60 : 0)); g.scale(-1, 1); g.drawImage(spr, -75, -85, 150, 150); g.restore();
+        g.fillStyle = c.col; g.beginPath(); g.arc(x - 10, y + 40, 26, 0, Math.PI * 2); g.fill(); g.fillStyle = '#140d20'; g.font = `900 30px ${FD()}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(i + 1), x - 10, y + 42); g.textBaseline = 'alphabetic';
+      });
+    }
+  },
+
+  /* ================= HOST (raid boss controls) ================= */
+  hv: null,
+  hostSync(m, ph) {
+    let box = $('#mgHost');
+    const want = m && m.kind === 'raid' && ['intro', 'main'].includes(ph);
+    if (!want) { if (box) { box.remove(); this.hv = null; } return; }
+    if (!box) {
+      box = document.createElement('div'); box.id = 'mgHost'; document.body.appendChild(box);
+      box.innerHTML = `<div class="kjp-head"><div class="kjp-title">Sos el Kaiju</div><div class="kjp-info">Arrastrá para moverte. Pisá, rugí y embestí.</div></div>
+        <div class="kjp-arena"><canvas width="800" height="450"></canvas></div>
+        <div class="mg-abil"><button class="btn red" data-ab="stomp">Pisotón</button><button class="btn" data-ab="roar">Rugido</button><button class="btn gold" data-ab="dash">Embestida</button></div>
+        <div class="row" style="gap:8px"><button class="btn small grow" data-hx="skip">Saltar al golpe final</button><button class="btn small grow" data-hx="cancel">Cancelar la raid</button><button class="btn small grow" data-hx="min">Minimizar</button></div>`;
+      const cv = $('canvas', box); this.hv = { cv, ctx: cv.getContext('2d'), last: 0 };
+      const toArena = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * MGK.W, (e.clientY - r.top) / r.height * MGK.H]; };
+      let down = false;
+      const send = (e, f) => { const now = performance.now(); if (!f && now - this.hv.last < 100) return; this.hv.last = now; const [x, y] = toArena(e); const cur = (S.mgin && S.mgin.host) || {}; this.hv.target = [x, y]; DB.set('mgin/host', { ...cur, x: Math.round(x), y: Math.round(y), t: DB.now() }); };
+      cv.onpointerdown = e => { e.preventDefault(); down = true; cv.setPointerCapture(e.pointerId); send(e, true); };
+      cv.onpointermove = e => { if (down) send(e); };
+      cv.onpointerup = cv.onpointercancel = () => { down = false; };
+      box.onclick = e => {
+        const x = e.target.closest('[data-hx]');
+        if (x) { if (x.dataset.hx === 'skip') this.skipToEnd(); if (x.dataset.hx === 'cancel' && confirm('¿Cancelar la raid?')) this.cancel(); if (x.dataset.hx === 'min') box.classList.toggle('min'); return; }
+        const b = e.target.closest('[data-ab]'); if (!b) return; const cur = (S.mgin && S.mgin.host) || {}; DB.set('mgin/host', { ...cur, [b.dataset.ab]: DB.now() });
+      };
+      const loop = () => { if (!this.hv || !document.body.contains(cv)) return; try { this.hostDraw(); } catch (er) { console.error(er); } requestAnimationFrame(loop); };
+      requestAnimationFrame(loop);
+    }
+    const cd = (S.mgpos && S.mgpos.cd) || {};
+    $$('[data-ab]', box).forEach(b => { const left = cd[b.dataset.ab] || 0; b.disabled = left > 0; b.dataset.cd = left > 0 ? Math.ceil(left / 1000) + ' s' : ''; });
+  },
+  hostDraw() {
+    const H = this.hv, g = H.ctx, m = this.meta(), q = S.mgpos || {}; if (!m) return;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, 800, 450); g.scale(0.5, 0.5);
+    g.fillStyle = '#1a1030'; g.fillRect(0, 0, MGK.W, 380); g.fillStyle = '#3c2a1e'; g.fillRect(0, 380, MGK.W, 520);
+    for (const [u, p] of Object.entries(q.ps || {})) this.avatarDisc(g, u, p[0], p[1] - 30, 30, { grey: p[2] });
+    if (q.b) { const sz = 480, spr = Kaiju.sprite(m.e, 200); g.save(); g.translate(q.b[0], q.b[1]); g.translate(0, -sz * 0.42); g.scale(-q.b[2], 1); g.drawImage(spr, -sz / 2, -sz / 2, sz, sz); g.restore(); }
+    if (H.target) { g.strokeStyle = '#ff5a36'; g.lineWidth = 8; g.beginPath(); g.arc(H.target[0], H.target[1], 30, 0, Math.PI * 2); g.stroke(); }
+  }
+};
+// timers keep ticking on phones and the host even when no data changes
+setInterval(() => { try { if (typeof ready !== 'undefined' && ready && MG.meta()) MG.sync(); } catch (e) { console.error(e); } }, 400);

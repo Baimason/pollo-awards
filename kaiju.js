@@ -57,6 +57,7 @@ const Kaiju = {
     return Object.keys(S.players || {}).length >= 3 && top.length >= 2 ? top : null;
   },
   async start(by) {
+    if (typeof MG !== 'undefined' && MG.meta()) { toast('Hay un minijuego en curso'); return false; }
     const top = this.canStart(); if (!top) { toast('Hacen falta al menos 3 personas y 2 con monedas'); return false; }
     const bal = coinBalances(), pool = KAIJU_EMOJI.slice().sort(() => Math.random() - 0.5);
     const ca = Math.floor((bal[top[0]] || 0) * KJ.CAP), cb = Math.floor((bal[top[1]] || 0) * KJ.CAP);

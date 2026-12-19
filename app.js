@@ -254,7 +254,7 @@ let renderQueued = false;
 function scheduleRender() {
   if (!ready || renderQueued) return;
   renderQueued = true;
-  setTimeout(() => { renderQueued = false; try { refreshFonts(); VIEWS[VIEW].render(); refreshLogos(); if (typeof Kaiju !== 'undefined') Kaiju.sync(); } catch (e) { console.error(e); } }, 16);
+  setTimeout(() => { renderQueued = false; try { refreshFonts(); VIEWS[VIEW].render(); refreshLogos(); if (typeof Kaiju !== 'undefined') Kaiju.sync(); if (typeof MG !== 'undefined') MG.sync(); } catch (e) { console.error(e); } }, 16);
 }
 
 /* ---------- domain helpers ---------- */
@@ -269,10 +269,13 @@ const TYPE_LABEL = {
   pool: 'En vivo: billar de avatares',
   shopdrop: 'Tanda de tienda',
   kaiju: 'Batalla de Kaijus',
+  pinata: 'Piñata del Millonario',
+  raid: 'Raid contra el Kaiju',
+  race: 'Carrera de pollos',
   ranking: 'Ranking de monedas'
 };
-const TYPE_SHORT = { pool: 'Billar', auction: 'Subasta', classic: 'Votación', draw: 'Dibujo', guess: 'Adiviná', collab: 'Pizarra', memoriam: 'Memoriam', slide: 'Diapositiva', shopdrop: 'Tienda', ranking: 'Ranking', kaiju: 'Kaijus' };
-const KIND_OF = { classic: 'award', draw: 'game', guess: 'game', collab: 'game', pool: 'game', auction: 'shop', shopdrop: 'shop', ranking: 'shop', kaiju: 'game', slide: 'slide', memoriam: 'memo' };
+const TYPE_SHORT = { pool: 'Billar', auction: 'Subasta', classic: 'Votación', draw: 'Dibujo', guess: 'Adiviná', collab: 'Pizarra', memoriam: 'Memoriam', slide: 'Diapositiva', shopdrop: 'Tienda', ranking: 'Ranking', kaiju: 'Kaijus', pinata: 'Piñata', raid: 'Raid', race: 'Carrera' };
+const KIND_OF = { classic: 'award', draw: 'game', guess: 'game', collab: 'game', pool: 'game', auction: 'shop', shopdrop: 'shop', ranking: 'shop', kaiju: 'game', pinata: 'game', raid: 'game', race: 'game', slide: 'slide', memoriam: 'memo' };
 const KIND_INFO = {
   award: { label: 'Premio', plural: 'premios', icon: '<path d="M7 3h10v5a5 5 0 0 1-10 0V3z"/><path d="M7 5H4v1a3 3 0 0 0 3 3M17 5h3v1a3 3 0 0 1-3 3"/><path d="M12 13v4M8 21h8M9 17h6v4H9z"/>' },
   game: { label: 'Actividad', plural: 'actividades', icon: '<rect x="2.5" y="7" width="19" height="11" rx="5.5"/><path d="M7.5 10.5v4M5.5 12.5h4"/><circle cx="15.5" cy="11.5" r=".9" fill="currentColor"/><circle cx="18" cy="13.8" r=".9" fill="currentColor"/>' },
@@ -316,6 +319,7 @@ function catSteps(cat) {
     case 'shopdrop': return [s('shopDrop')];
     case 'ranking': return [s('ranking')];
     case 'kaiju': return [s('kaiju')];
+    case 'pinata': case 'raid': case 'race': return [s('mg')];
     default: return [s('slide')];
   }
 }
@@ -353,6 +357,7 @@ function stepLabel(st) {
     case 'shopDrop': return 'Soltar la tanda en la tienda';
     case 'ranking': return 'Mostrar el ranking de monedas';
     case 'kaiju': return 'Soltar la Batalla de Kaijus';
+    case 'mg': return 'Arrancar el minijuego';
     case 'auctionReveal': { const n = nomineesOf(cat)[st.idx]; return `Revelar ganador: ${n ? n.name : ''}`; }
   }
   return st.phase;
@@ -793,6 +798,7 @@ function itemLogText(l) {
     case 'duel': return `${who} le ganó un duelo a ${to} (+${l.amt})`;
     case 'pool': return `${who} puso ${l.amt} en la colecta de Kaijus`;
     case 'kaiju': return `Batalla de Kaijus: ganó ${who} contra ${to} (${l.amt} monedas soltadas)`;
+    case 'mg': return l.k === 'pinata' ? `Piñata de ${who} con ${l.amt} monedas` : l.k === 'raid' ? `Raid contra el Kaiju: bono de ${l.amt}` : `Carrera de pollos: pozo de ${l.amt}`;
   }
   return `${who}: ${l.a} ${n}`;
 }
@@ -1225,6 +1231,7 @@ async function goTo(step) {
   if (cat && st.phase === 'poolScores') await payPool(cat.id);
   if (cat && st.phase === 'shopDrop') await dropTanda(cat);
   if (cat && st.phase === 'kaiju' && typeof Kaiju !== 'undefined' && !Kaiju.meta()) await Kaiju.start('host');
+  if (cat && st.phase === 'mg' && typeof MG !== 'undefined' && !MG.busy()) await MG.start(cat.type);
   if (cat && cat.type !== 'guess' && (st.phase === 'closed' || (st.phase === 'reveal' && !S.results[cat.id]))) await computeResults(cat.id);
   if (cat && st.phase === 'guessScores') await computeGuessResults(cat.id);
   await DB.set('stage', st);
@@ -1527,6 +1534,7 @@ function stageContent() {
     case 'auctionBid': case 'auctionReveal': return auctionHTML(cat, st);
     case 'shopDrop': return shopDropHTML(cat);
     case 'ranking': return rankingHTML(cat.title);
+    case 'mg': return `<div class="sc"><div class="kicker">Minijuego</div><h1 class="cat-title">${esc(cat.title || MG_NAMES[cat.type] || '')}</h1></div>`;
     case 'kaiju': return `<div class="sc"><div class="kicker">Evento</div><h1 class="cat-title">${esc(cat.title || 'Batalla de Kaijus')}</h1><p class="cat-sub">Los dos más ricos se van a los golpes. Los demás, a recoger monedas.</p></div>`;
     case 'poolAim': case 'poolShot':
       return `<div class="sc" style="justify-content:flex-start;padding-top:26px"><div class="row" style="width:1360px;justify-content:space-between">
@@ -1917,7 +1925,7 @@ const StageView = {
       <canvas class="stage-overlay" id="ov" width="1600" height="900"></canvas>
       <div id="vidLayer"></div>
       <div class="stage-overlay" id="reactLayer"></div>
-      <div class="stage-corner" data-bind="appeals"></div><div id="rainLayer"></div><div id="kaijuLayer"></div><div data-bind="generous"></div><div id="rankLayer"></div><div class="announce-slot" data-bind="announce"></div></div></div>
+      <div class="stage-corner" data-bind="appeals"></div><div id="rainLayer"></div><div id="kaijuLayer"></div><div id="mgLayer"></div><div data-bind="generous"></div><div id="rankLayer"></div><div class="announce-slot" data-bind="announce"></div></div></div>
       <button class="btn gold sound-btn" id="soundBtn">Activar sonido</button>
       <div class="stage-toolbar"><button class="btn small" id="fsBtn">Pantalla completa</button></div>`;
     const fit = () => { $('#scaler').style.transform = `scale(${Math.min(innerWidth / 1600, innerHeight / 900)})`; };
@@ -2707,6 +2715,7 @@ const HostView = {
     q.innerHTML = (timed ? '<button class="btn small" data-q="plus">+30 s</button><button class="btn small" data-q="stop">Terminar tiempo</button>' : '')
       + (st.cat && st.phase === 'voting' ? '<button class="btn small" data-q="resetv">Reiniciar votos de esta categoría</button>' : '')
       + (st.cat && st.phase === 'collab' ? '<button class="btn small" data-q="clearc">Limpiar pizarra</button>' : '')
+      + (typeof MG !== 'undefined' && MG.meta() ? '<button class="btn small gold" data-q="mg-skip">Minijuego: saltar al final</button><button class="btn small" data-q="mg-cancel">Cancelar minijuego</button>' : '<button class="btn small" data-q="mg-pinata">Piñata</button><button class="btn small" data-q="mg-raid">Raid</button><button class="btn small" data-q="mg-race">Carrera de pollos</button>')
       + (typeof Kaiju !== 'undefined' && Kaiju.meta() ? '<button class="btn small gold" data-q="kj-final">Kaijus: ir al choque final</button><button class="btn small" data-q="kj-cancel">Cancelar la batalla</button>' : '<button class="btn small" data-q="kj-start">Batalla de Kaijus</button>')
       + (st.cat && st.phase === 'poolShot' ? '<button class="btn small gold" data-q="rp-slow">Repetir en cámara lenta</button><button class="btn small" data-q="rp-norm">Repetir a velocidad normal</button>' : '')
       + (currentVideo() ? '<button class="btn small" data-q="v-play">Reproducir</button><button class="btn small" data-q="v-pause">Pausar</button><button class="btn small" data-q="v-restart">Desde el inicio</button>' : '')
@@ -2724,6 +2733,9 @@ const HostView = {
       if (b.dataset.q === 'cam') DB.update('config/cam', { on: !(S.config.cam && S.config.cam.on) });
       if (b.dataset.q === 'rp-slow' || b.dataset.q === 'rp-norm') DB.set(`pool/${s.cat}/replay`, { r: s.idx, sp: b.dataset.q === 'rp-slow' ? 0.3 : 1, t: DB.now() });
       if (b.dataset.q === 'kj-start') Kaiju.start('host');
+      if (b.dataset.q && b.dataset.q.startsWith('mg-') && ['pinata', 'raid', 'race'].includes(b.dataset.q.slice(3))) MG.start(b.dataset.q.slice(3));
+      if (b.dataset.q === 'mg-skip') MG.skipToEnd();
+      if (b.dataset.q === 'mg-cancel' && confirm('¿Cancelar el minijuego? Se devuelve lo que corresponda.')) MG.cancel();
       if (b.dataset.q === 'kj-final') Kaiju.toFinal();
       if (b.dataset.q === 'kj-cancel' && confirm('¿Cancelar la batalla? Las monedas que estén en el suelo vuelven a sus dueños.')) Kaiju.cancel();
       if (b.dataset.q === 'rank') DB.set('overlay', S.overlay && S.overlay.on ? null : { on: true, t: DB.now() });
@@ -2742,7 +2754,7 @@ const HostView = {
     if (st.endsAt) html += '<div class="stat">Tiempo <b data-bind="timer"></b></div>';
     if (S.appeals) html += `<div class="stat">Apelaciones <b>${S.appeals}</b></div>`;
     if (s._h !== html) { s._h = html; s.innerHTML = html; }
-    const qk = JSON.stringify([st.phase, st.cat, st.idx, S.config.allowDoodle, S.config.cam && S.config.cam.on, !!currentVideo(), !!(S.overlay && S.overlay.on), !!(S.kaiju && S.kaiju.id && !S.kaiju.over)]);
+    const qk = JSON.stringify([st.phase, st.cat, st.idx, S.config.allowDoodle, S.config.cam && S.config.cam.on, !!currentVideo(), !!(S.overlay && S.overlay.on), !!(S.kaiju && S.kaiju.id && !S.kaiju.over), !!(S.mg && S.mg.id && !S.mg.over)]);
     if ($('#hquick')._k !== qk) { $('#hquick')._k = qk; this.renderQuick(); }
   }
 };
@@ -3243,7 +3255,7 @@ function buildSettings(el) {
   if ($('#seedH')) $('#seedH').onclick = async () => { await seedHall(); toast('Historial cargado'); };
   $('#resetShow').onclick = async () => {
     if (!confirm('¿Reiniciar el show? Se borran votos, dibujos y resultados.')) return;
-    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, bids: null, auction: null, ledger: null, effects: null, announce: null, pool: null, shop: null, itemlog: null, overlay: null, bets: null, betres: null, duels: null, rain: null, kaiju: null, kpos: null, kcoins: null, kctl: null, ktap: null, kmash: null, kstat: null, kaijuPot: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
+    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, bids: null, auction: null, ledger: null, effects: null, announce: null, pool: null, shop: null, itemlog: null, overlay: null, bets: null, betres: null, duels: null, rain: null, kaiju: null, kpos: null, kcoins: null, kctl: null, ktap: null, kmash: null, kstat: null, kaijuPot: null, mg: null, mgpos: null, mgin: null, mgcoins: null, mgstat: null, mgbet: null, mgmash: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
     toast('Show reiniciado');
   };
   $('#wipe').onclick = async () => {
@@ -3297,6 +3309,13 @@ async function main() {
   sub('kmash', 'kmash', {});
   sub('kstat', 'kstat', {});
   sub('kaijuPot', 'kaijuPot', null);
+  sub('mg', 'mg', null);
+  sub('mgpos', 'mgpos', null);
+  sub('mgin', 'mgin', {});
+  sub('mgcoins', 'mgcoins', {});
+  sub('mgstat', 'mgstat', {});
+  sub('mgbet', 'mgbet', {});
+  sub('mgmash', 'mgmash', {});
   requestAnimationFrame(poolTick);
   setInterval(() => { updateTimers(); }, 250);
   setInterval(() => { if (S.players[DB.uid] && VIEW === 'play') DB.update('players/' + DB.uid, { seen: DB.now() }); scheduleRender(); }, 20000);
