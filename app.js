@@ -141,6 +141,10 @@ const DB = {
   update(p, o) { return this.impl.update(p, o); },
   remove(p) { return this.impl.set(p, null); },
   txn(p, fn) { return this.impl.txn(p, fn); },
+  // read another event's data, and the list of events that have been opened as host
+  getEv(slug, p) { return this.impl.getEv(slug, p); },
+  listEv() { return this.impl.listEv(); },
+  regEv(v) { return this.impl.regEv(v); },
   async init() { this.impl = DEMO ? demoBackend() : await firebaseBackend(); }
 };
 
@@ -162,7 +166,10 @@ async function firebaseBackend() {
     async get(p) { return (await ref(p).get()).val(); },
     set(p, v) { return ref(p).set(v); },
     update(p, o) { return ref(p).update(o); },
-    txn(p, fn) { return ref(p).transaction(fn); }
+    txn(p, fn) { return ref(p).transaction(fn); },
+    async getEv(slug, p) { const r = slug ? 'ev-' + slug : (CFG.showId || 'pollo-awards'); return (await firebase.database().ref(r + (p ? '/' + p : '')).get()).val(); },
+    async listEv() { return (await firebase.database().ref('pollo-events').get()).val() || {}; },
+    regEv(v) { return firebase.database().ref('pollo-events/' + (EVENT || '_main')).set(v); }
   };
 }
 
@@ -179,6 +186,8 @@ function demoBackend() {
   const split = p => String(p || '').split('/').filter(Boolean);
   const getAt = p => { let n = tree; for (const k of split(p)) { if (n == null || typeof n !== 'object') return null; n = n[k]; } return n === undefined ? null : n; };
   const prune = n => { if (n && typeof n === 'object' && !Array.isArray(n)) { for (const k of Object.keys(n)) { if (n[k] && typeof n[k] === 'object') { prune(n[k]); if (!Array.isArray(n[k]) && !Object.keys(n[k]).length) delete n[k]; } else if (n[k] == null) delete n[k]; } } };
+  // Firebase refuses any write that contains undefined; the demo does the same so tests catch it
+  const noUndef = (v, p) => { if (v === undefined) throw new Error('DB write contains undefined at ' + p); if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) noUndef(x, p + '/' + k); };
   const setAt = (p, v) => {
     const ks = split(p); const val = v == null ? null : JSON.parse(JSON.stringify(v));
     if (!ks.length) { tree = val || {}; prune(tree); return; }
@@ -196,9 +205,16 @@ function demoBackend() {
   return {
     on(p, cb) { const l = { path: p, cb, last: undefined }; listeners.add(l); setTimeout(() => fire(l), 0); return () => listeners.delete(l); },
     async get(p) { const v = getAt(p); return v == null ? null : JSON.parse(JSON.stringify(v)); },
-    async set(p, v) { commit([[p, v]]); },
-    async update(p, o) { commit(Object.entries(o).map(([k, v]) => [(p ? p + '/' : '') + k, v])); },
-    async txn(p, fn) { const cur = getAt(p); const r = fn(cur == null ? null : JSON.parse(JSON.stringify(cur))); if (r === undefined) return { committed: false }; commit([[p, r]]); return { committed: true }; }
+    async set(p, v) { noUndef(v, p); commit([[p, v]]); },
+    async update(p, o) { Object.entries(o).forEach(([k, v]) => noUndef(v, (p ? p + '/' : '') + k)); commit(Object.entries(o).map(([k, v]) => [(p ? p + '/' : '') + k, v])); },
+    async txn(p, fn) { const cur = getAt(p); const r = fn(cur == null ? null : JSON.parse(JSON.stringify(cur))); if (r === undefined) return { committed: false }; commit([[p, r]]); return { committed: true }; },
+    async getEv(slug, p) {
+      let t = {}; try { t = JSON.parse(localStorage.getItem('pollo_demo_db' + (slug ? '_' + slug : '')) || '{}') || {}; } catch { t = {}; }
+      if ((slug || '') === (EVENT || '')) t = JSON.parse(JSON.stringify(tree));
+      let n = t; for (const k of split(p)) { if (n == null || typeof n !== 'object') return null; n = n[k]; } return n === undefined ? null : n;
+    },
+    async listEv() { try { return JSON.parse(localStorage.getItem('pollo_demo_events') || '{}') || {}; } catch { return {}; } },
+    async regEv(v) { const all = await this.listEv(); all[EVENT || '_main'] = v; localStorage.setItem('pollo_demo_events', JSON.stringify(all)); }
   };
 }
 
@@ -2640,6 +2656,7 @@ const HostView = {
   render() {
     if (!S.config.pin) return;
     if (sessionStorage.getItem('pollo_host' + (EVENT ? '_' + EVENT : '')) !== String(S.config.pin)) return this.renderGate();
+    if (!this._reg) { this._reg = 1; DB.regEv({ name: EVENT ? eventLabel() : 'Evento principal', t: DB.now() }).catch(() => {}); }
     if (!this.built) this.buildShell();
     this.renderTab(false);
   },
@@ -2762,12 +2779,12 @@ const HostView = {
 /* ---------- host: categories editor ---------- */
 function buildCatsTab(el) {
   el.innerHTML = `<div class="ed-grid"><div><div class="card" style="padding:12px"><div class="row" style="margin-bottom:10px"><select id="newType" class="grow">${Object.entries(TYPE_LABEL).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}<optgroup label="Plantillas"><option value="tpl:fonts">Mejor Font (fonts meme)</option></optgroup></select>
-    <button class="btn gold small" id="addCat">Agregar</button></div><div class="cat-list" id="catList"></div></div></div><div class="card" id="catEd"></div></div>`;
+    <button class="btn gold small" id="addCat">Agregar</button></div><button class="btn small" id="importCats" style="width:100%;margin-bottom:10px">Traer categorías de otro evento</button><div class="cat-list" id="catList"></div></div></div><div class="card" id="catEd"></div></div>`;
   $('#addCat').onclick = async () => {
     const type = $('#newType').value; const id = newId();
     const max = Math.max(0, ...catsSorted().map(c => c.order || 0));
     if (type === 'tpl:fonts') { toast('Creando la categoría y dibujando cada letra...'); const nid = await addFontTemplate(max + 10); HostView.edSel = nid; renderCatList(); buildCatEditor(); return; }
-    const base = { type, title: { pool: 'Billar de avatares', auction: 'Subasta de Pollo Monedas', classic: 'Nueva categoría', draw: 'Dibujá...', guess: 'Adiviná quién dibujó', collab: 'Pizarra colaborativa', memoriam: 'In Memoriam', slide: 'Categoría patrocinada por' }[type], subtitle: '', proposer: '', order: max + 10 };
+    const base = { type, title: { pool: 'Billar de avatares', auction: 'Subasta de Pollo Monedas', classic: 'Nueva categoría', draw: 'Dibujá...', guess: 'Adiviná quién dibujó', collab: 'Pizarra colaborativa', memoriam: 'In Memoriam', slide: 'Categoría patrocinada por' }[type] || TYPE_LABEL[type] || 'Nueva categoría', subtitle: '', proposer: '', order: max + 10 };
     if (['draw', 'guess', 'collab'].includes(type)) { base.prompt = ''; base.seconds = type === 'collab' ? 120 : 90; }
     if (type === 'pool') { base.rounds = 3; base.seconds = 15; }
     if (type === 'auction') {
@@ -2779,6 +2796,7 @@ function buildCatsTab(el) {
     await DB.set('cats/' + id, base); await sleep(60);
     HostView.edSel = id; renderCatList(); buildCatEditor();
   };
+  $('#importCats').onclick = () => importCatsModal();
   $('#catList').onclick = e => {
     if (e.target.closest('.grip')) return;
     const it = e.target.closest('.ci, .seg'); if (!it) return;
@@ -3057,6 +3075,59 @@ async function addFontTemplate(order) {
   for (const nid of Object.keys(nominees)) { if ((await makeFontImages(id, nid)) === 'missing') missing.push(nominees[nid].font); }
   toast(missing.length ? `Listo. En esta compu no están instaladas: ${missing.join(', ')}. Generá esas imágenes desde una compu con Windows y Office.` : 'Categoría Mejor Font creada con sus imágenes', 7000);
   return id;
+}
+/* Copy whole categories (with nominees and their pictures) from another event, or duplicate them inside this one */
+async function importCatsModal() {
+  const evs = await DB.listEv().catch(() => ({}));
+  const opts = Object.entries(evs).map(([k, v]) => ({ slug: k === '_main' ? '' : k, name: (v && v.name) || (k === '_main' ? 'Evento principal' : k.replace(/-/g, ' ')), t: (v && v.t) || 0 }))
+    .sort((a, b) => b.t - a.t);
+  if (!opts.some(o => o.slug === (EVENT || ''))) opts.unshift({ slug: EVENT || '', name: 'Este evento' });
+  if (!opts.some(o => o.slug === '')) opts.push({ slug: '', name: 'Evento principal' });
+  const bg = document.createElement('div'); bg.className = 'modal-bg';
+  bg.innerHTML = `<div class="modal" style="max-width:640px"><div class="display" style="color:var(--gold);font-size:22px">Traer categorías</div>
+    <p class="muted">Copia categorías completas, con sus nominados, comentarios e imágenes, desde otro evento. Elegir este mismo evento sirve para duplicar categorías. No se copian votos ni resultados.</p>
+    <div class="row" style="gap:8px;align-items:flex-end"><label class="field grow"><span>Evento de origen</span><select id="icEv">${opts.map(o => `<option value="${esc(o.slug)}">${esc(o.slug === (EVENT || '') ? o.name + ' (duplicar)' : o.name)}</option>`).join('')}<option value="__other">Otro (escribir el nombre)</option></select></label>
+      <label class="field grow hidden" id="icOtherW"><span>Nombre del evento</span><input type="text" id="icOther" placeholder="Por ejemplo: navidad 2027"></label><button class="btn small" id="icLoad" style="margin-bottom:10px">Ver categorías</button></div>
+    <div id="icList" style="max-height:46vh;overflow:auto"></div>
+    <div class="row" style="margin-top:14px;justify-content:space-between"><label class="row"><input type="checkbox" id="icAll"> Todas</label><div class="row"><button class="btn" data-x>Cancelar</button><button class="btn gold" data-ok>Traer seleccionadas</button></div></div></div>`;
+  document.body.appendChild(bg);
+  let src = null, cats = [];
+  const srcSlug = () => $('#icEv', bg).value === '__other' ? eventSlug($('#icOther', bg).value) : $('#icEv', bg).value;
+  const load = async () => {
+    src = srcSlug(); $('#icList', bg).innerHTML = '<p class="muted">Cargando...</p>';
+    const all = (await DB.getEv(src, 'cats').catch(() => null)) || {};
+    cats = Object.entries(all).filter(([, c]) => c && c.type).map(([id, c]) => ({ id, ...c })).sort((a, b) => (a.order || 0) - (b.order || 0));
+    $('#icList', bg).innerHTML = cats.map((c, i) => { const n = Object.keys(c.nominees || {}).length; return `<label class="row" style="padding:6px 0;border-bottom:1px solid var(--line)"><input type="checkbox" data-i="${i}"><span class="grow"><b>${esc(c.title || TYPE_LABEL[c.type] || c.type)}</b> <span class="muted">${esc(TYPE_SHORT[c.type] || c.type)}${n ? `, ${n} ${c.type === 'auction' ? 'objetos' : 'nominados'}` : ''}</span></span></label>`; }).join('') || '<p class="muted">Ese evento no tiene categorías. Revisá el nombre.</p>';
+    $('#icAll', bg).checked = false;
+  };
+  $('#icEv', bg).onchange = () => { $('#icOtherW', bg).classList.toggle('hidden', $('#icEv', bg).value !== '__other'); if ($('#icEv', bg).value !== '__other') load(); };
+  $('#icLoad', bg).onclick = load;
+  $('#icAll', bg).onchange = e => $$('#icList input[type=checkbox]', bg).forEach(c => { c.checked = e.target.checked; });
+  bg.onclick = async e => {
+    if (e.target === bg || e.target.dataset.x !== undefined) return bg.remove();
+    if (e.target.dataset.ok === undefined) return;
+    const picked = $$('#icList input:checked', bg).map(c => cats[+c.dataset.i]);
+    if (!picked.length) return toast('Marcá al menos una categoría');
+    e.target.disabled = true; toast('Copiando...');
+    // pictures are stored apart as images/{id}; bring the ones these categories use
+    const refs = new Set(); const walk = v => { if (isRef(v)) refs.add(v.slice(4)); else if (v && typeof v === 'object') Object.values(v).forEach(walk); };
+    picked.forEach(walk);
+    const upd = {};
+    if (src !== (EVENT || '')) for (const id of refs) { const im = await DB.getEv(src, 'images/' + id).catch(() => null); if (im != null) upd['images/' + id] = im; }
+    let max = Math.max(0, ...catsSorted().map(c => c.order || 0)), last = null;
+    for (const c of picked) {
+      const { id, ...data } = JSON.parse(JSON.stringify(c)); max += 10; last = newId();
+      const nom = {}; for (const n of Object.values(data.nominees || {})) nom['n' + newId()] = n;
+      if (data.nominees) data.nominees = nom;
+      if (src === (EVENT || '')) data.title = (data.title || '') + ' (copia)';
+      data.order = max; upd['cats/' + last] = data; void id;
+    }
+    await DB.update('', upd);
+    bg.remove(); await sleep(80);
+    toast(`${picked.length} ${picked.length === 1 ? 'categoría copiada' : 'categorías copiadas'}`);
+    HostView.edSel = last; renderCatList(); buildCatEditor();
+  };
+  load();
 }
 function champsModal(cat) {
   const es = hallEntries().filter(e => e.winner && e.winner !== 'Nadie');
