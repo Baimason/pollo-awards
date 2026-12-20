@@ -113,6 +113,27 @@ function refreshFonts() {
   document.body.classList.toggle('custom-display', d !== 'Bungee');
   document.body.classList.toggle('caps-titles', f.caps !== false);
 }
+/* Color themes: each one overrides the CSS variables of styles.css; the host can also pick the title and accent colors */
+const THEMES = {
+  clasico: { name: 'Clásico (morado y dorado)', dim: '11,7,20' },
+  plata: { name: 'Plata y negro', dim: '8,9,11', v: { bg: '#0d0e11', bg2: '#16181d', panel: '#1f2229', line: '#3b404b', gold: '#e6ebf1', gold2: '#ffffff', goldsh: '#5d6573', ongold: '#101216', comb: '#9fb4cc', blue: '#7cc7ff', text: '#f2f4f7', muted: '#9aa3b1', field: '#0b0c0f', deep: '#111317', deeper: '#07080a', panel2: '#191b20', glow: '#2b2f38' } },
+  dorado: { name: 'Negro y oro', dim: '10,8,4', v: { bg: '#0c0a06', bg2: '#17130b', panel: '#221c10', line: '#4a3c1c', gold: '#f2c14e', gold2: '#ffe08a', goldsh: '#7a5a12', ongold: '#1a1200', comb: '#e8e2d0', blue: '#e9c46a', text: '#fbf5e6', muted: '#c2b48f', field: '#0a0805', deep: '#110e08', deeper: '#070604', panel2: '#1a150c', glow: '#3a2a0e' } },
+  navidad: { name: 'Navidad (verde y rojo)', dim: '6,14,10', v: { bg: '#0b1410', bg2: '#13211a', panel: '#1b2e24', line: '#2f4a3b', gold: '#f4d35e', gold2: '#fff0a8', goldsh: '#8a6d10', ongold: '#1a1200', comb: '#e63946', blue: '#8ecae6', text: '#f7f3e8', muted: '#a9c2b4', field: '#08110c', deep: '#0e1a14', deeper: '#060c09', panel2: '#15251d', glow: '#1f3d2c' } },
+  medianoche: { name: 'Azul medianoche', dim: '5,8,18', v: { bg: '#070b18', bg2: '#0f1630', panel: '#16203f', line: '#2a3a68', gold: '#7fd8ff', gold2: '#c4efff', goldsh: '#2b5f86', ongold: '#04101c', comb: '#ff6fb1', blue: '#a78bfa', text: '#eef4ff', muted: '#97a6cc', field: '#060a16', deep: '#0b1124', deeper: '#04070f', panel2: '#111a36', glow: '#1c2c5c' } }
+};
+const THEME_VARS = ['bg', 'bg2', 'panel', 'line', 'gold', 'gold2', 'goldsh', 'ongold', 'comb', 'blue', 'text', 'muted', 'field', 'deep', 'deeper', 'panel2', 'glow'];
+function themeOf() { const t = (S.config && S.config.theme) || {}; return { t, P: THEMES[t.name] || THEMES.clasico }; }
+let themeKey = null;
+function refreshTheme() {
+  const { t, P } = themeOf(); const k = JSON.stringify(t); if (k === themeKey) return; themeKey = k;
+  const r = document.documentElement.style;
+  THEME_VARS.forEach(v => r.removeProperty('--' + v));
+  for (const [v, c] of Object.entries(P.v || {})) r.setProperty('--' + v, c);
+  if (t.title) { r.setProperty('--gold', t.title); r.setProperty('--gold2', t.title); }
+  if (t.accent) r.setProperty('--comb', t.accent);
+  r.setProperty('--dim', P.dim);
+  document.querySelectorAll('.stage-canvas').forEach(sc => { sc._bg = null; applyStageBg(sc.parentNode || document); });
+}
 let logoKey = null;
 function refreshLogos() {
   const k = (S.config && S.config.logo) || '';
@@ -122,7 +143,8 @@ function refreshLogos() {
 function stageBgCSS() {
   const c = S.config || {}; if (!c.bg) return '';
   const d = Math.min(0.9, Math.max(0, (c.bgDim ?? 45) / 100));
-  return `linear-gradient(rgba(11,7,20,${d}),rgba(11,7,20,${d})), url("${c.bg}") center / cover no-repeat`;
+  const dm = themeOf().P.dim;
+  return `linear-gradient(rgba(${dm},${d}),rgba(${dm},${d})), url("${c.bg}") center / cover no-repeat`;
 }
 function applyStageBg(root) {
   const sc = root.classList && root.classList.contains('stage-canvas') ? root : root.querySelector && root.querySelector('.stage-canvas');
@@ -270,7 +292,7 @@ let renderQueued = false;
 function scheduleRender() {
   if (!ready || renderQueued) return;
   renderQueued = true;
-  setTimeout(() => { renderQueued = false; try { refreshFonts(); VIEWS[VIEW].render(); refreshLogos(); if (typeof Kaiju !== 'undefined') Kaiju.sync(); if (typeof MG !== 'undefined') MG.sync(); } catch (e) { console.error(e); } }, 16);
+  setTimeout(() => { renderQueued = false; try { refreshFonts(); refreshTheme(); VIEWS[VIEW].render(); refreshLogos(); if (typeof Kaiju !== 'undefined') Kaiju.sync(); if (typeof MG !== 'undefined') MG.sync(); } catch (e) { console.error(e); } }, 16);
 }
 
 /* ---------- domain helpers ---------- */
@@ -288,10 +310,11 @@ const TYPE_LABEL = {
   pinata: 'Piñata del Millonario',
   raid: 'Raid contra el Kaiju',
   race: 'Carrera de pollos',
-  ranking: 'Ranking de monedas'
+  ranking: 'Ranking de monedas',
+  countdown: 'Cuenta regresiva'
 };
-const TYPE_SHORT = { pool: 'Billar', auction: 'Subasta', classic: 'Votación', draw: 'Dibujo', guess: 'Adiviná', collab: 'Pizarra', memoriam: 'Memoriam', slide: 'Diapositiva', shopdrop: 'Tienda', ranking: 'Ranking', kaiju: 'Kaijus', pinata: 'Piñata', raid: 'Raid', race: 'Carrera' };
-const KIND_OF = { classic: 'award', draw: 'game', guess: 'game', collab: 'game', pool: 'game', auction: 'shop', shopdrop: 'shop', ranking: 'shop', kaiju: 'game', pinata: 'game', raid: 'game', race: 'game', slide: 'slide', memoriam: 'memo' };
+const TYPE_SHORT = { pool: 'Billar', auction: 'Subasta', classic: 'Votación', draw: 'Dibujo', guess: 'Adiviná', collab: 'Pizarra', memoriam: 'Memoriam', slide: 'Diapositiva', shopdrop: 'Tienda', ranking: 'Ranking', kaiju: 'Kaijus', pinata: 'Piñata', raid: 'Raid', race: 'Carrera', countdown: 'Cuenta' };
+const KIND_OF = { classic: 'award', draw: 'game', guess: 'game', collab: 'game', pool: 'game', auction: 'shop', shopdrop: 'shop', ranking: 'shop', kaiju: 'game', pinata: 'game', raid: 'game', race: 'game', slide: 'slide', countdown: 'slide', memoriam: 'memo' };
 const KIND_INFO = {
   award: { label: 'Premio', plural: 'premios', icon: '<path d="M7 3h10v5a5 5 0 0 1-10 0V3z"/><path d="M7 5H4v1a3 3 0 0 0 3 3M17 5h3v1a3 3 0 0 1-3 3"/><path d="M12 13v4M8 21h8M9 17h6v4H9z"/>' },
   game: { label: 'Actividad', plural: 'actividades', icon: '<rect x="2.5" y="7" width="19" height="11" rx="5.5"/><path d="M7.5 10.5v4M5.5 12.5h4"/><circle cx="15.5" cy="11.5" r=".9" fill="currentColor"/><circle cx="18" cy="13.8" r=".9" fill="currentColor"/>' },
@@ -336,6 +359,7 @@ function catSteps(cat) {
     case 'ranking': return [s('ranking')];
     case 'kaiju': return [s('kaiju')];
     case 'pinata': case 'raid': case 'race': return [s('mg')];
+    case 'countdown': return [s('countdown')];
     default: return [s('slide')];
   }
 }
@@ -366,6 +390,7 @@ function stepLabel(st) {
     case 'collabDone': return 'Mostrar la obra final';
     case 'memoriam': { const n = nomineesOf(cat)[st.idx]; return `En memoria de: ${n ? n.name : ''}`; }
     case 'slide': return 'Mostrar diapositiva';
+    case 'countdown': return 'Mostrar la cuenta regresiva';
     case 'auctionBid': { const n = nomineesOf(cat)[st.idx]; return `Abrir ofertas: ${n ? n.name : ''}`; }
     case 'poolAim': return `Ronda ${st.idx}: a apuntar (arranca el tiempo)`;
     case 'poolShot': return `Ronda ${st.idx}: disparar`;
@@ -1563,6 +1588,7 @@ function stageContent() {
         <div class="board"><div class="lb" style="width:760px">${tot.map(([u, n], i) => `<div class="lbr"><span class="rk">${i + 1}</span>${avatarHTML(u, 48)}<span>${esc(playerName(u))}</span><span class="sc2">${n} pts</span></div>`).join('') || '<div class="lbs">Nadie tiró</div>'}
         <div class="lbs" style="margin-top:12px">Cada punto vale 3 Pollo Monedas. Bonus de 50, 30 y 20 para el podio.</div></div></div></div>`;
     }
+    case 'countdown': return countdownHTML(cat);
     case 'slide':
       if (ytParse(cat.video)) return `<div class="sc sc-intro" style="padding-top:30px">${vidSlot('slide-vid', cat.video, cat.img ? `<img ${srcAttr(cat.img)} alt="">` : `<img src="${ytThumb(cat.video)}" alt="">`)}
         <h1 class="cat-title" style="font-size:54px;margin-top:18px">${esc(cat.title)}</h1>${cat.subtitle ? `<p class="cat-sub" style="font-size:28px;margin-top:8px">${esc(cat.subtitle)}</p>` : ''}</div>`;
@@ -2241,7 +2267,7 @@ const PlayerView = {
       intro: 'Nueva categoría', nominee: 'Conociendo a los nominados', summary: 'Ya casi se vota...',
       closed: 'Votación cerrada. <b>Mirá la pantalla.</b>', reveal: 'Revelando resultados', gallery: 'La galería',
       guessReveal: '¿Le atinaste?', guessScores: 'Resultados de la ronda', collabDone: 'Obra terminada',
-      memoriam: 'Un momento de silencio', poolScores: 'Resultados del billar', ranking: '¿Cómo vas? Tu saldo lo ves solo vos, en tu chip de arriba.', auctionReveal: 'Abriendo las ofertas', intro: 'Nueva categoría', slide: '', oracle: 'Premios especiales', hall: 'Salón de la Fama', end: 'Fin de la ceremonia'
+      memoriam: 'Un momento de silencio', countdown: '', poolScores: 'Resultados del billar', ranking: '¿Cómo vas? Tu saldo lo ves solo vos, en tu chip de arriba.', auctionReveal: 'Abriendo las ofertas', intro: 'Nueva categoría', slide: '', oracle: 'Premios especiales', hall: 'Salón de la Fama', end: 'Fin de la ceremonia'
     };
     el.innerHTML = `<div class="hint">${hints[p] || ''}</div><div id="pmirror"></div><div id="pextra"></div>`;
     this.mirror = makeMirror($('#pmirror'));
@@ -2787,6 +2813,10 @@ function buildCatsTab(el) {
     const base = { type, title: { pool: 'Billar de avatares', auction: 'Subasta de Pollo Monedas', classic: 'Nueva categoría', draw: 'Dibujá...', guess: 'Adiviná quién dibujó', collab: 'Pizarra colaborativa', memoriam: 'In Memoriam', slide: 'Categoría patrocinada por' }[type] || TYPE_LABEL[type] || 'Nueva categoría', subtitle: '', proposer: '', order: max + 10 };
     if (['draw', 'guess', 'collab'].includes(type)) { base.prompt = ''; base.seconds = type === 'collab' ? 120 : 90; }
     if (type === 'pool') { base.rounds = 3; base.seconds = 15; }
+    if (type === 'countdown') {
+      const ny = new Date(new Date().getFullYear() + 1, 0, 1, 0, 0, 0), pad = n => String(n).padStart(2, '0');
+      Object.assign(base, { title: 'Cuenta regresiva para el año nuevo', target: `${ny.getFullYear()}-01-01T00:00`, targetTs: ny.getTime(), endText: '¡Feliz año nuevo!', font: '', color: '', size: 'l', showSec: true }); void pad;
+    }
     if (type === 'auction') {
       base.seconds = 20; base.nominees = {};
       [['Voto doble', 'Tu voto cuenta doble en la próxima votación', 'double'], ['Caja misteriosa', 'Nadie sabe qué hay adentro. Ni nosotros.', 'mystery'], ['Escudo', 'Nadie te puede robar el resto de la noche', 'shield'],
@@ -2896,23 +2926,36 @@ function buildCatEditor() {
   const hasNoms = ['classic', 'memoriam', 'auction'].includes(cat.type);
   el.innerHTML = `<div class="row"><div class="display grow" style="color:var(--gold);font-size:20px">${esc(TYPE_LABEL[cat.type])}</div><button class="btn small red" id="delCat">Eliminar categoría</button></div>
     <label class="field"><span>Título</span><input type="text" data-f="title"></label>
-    <label class="field"><span>${cat.type === 'memoriam' ? 'Subtítulo solemne' : 'Comentario o chiste de la categoría'}</span><input type="text" data-f="subtitle"></label>
-    ${cat.type !== 'slide' ? '<label class="field"><span>Propuesta por</span><input type="text" data-f="proposer" placeholder="Quién se inventó esto"></label>' : ''}
+    <label class="field"><span>${cat.type === 'memoriam' ? 'Subtítulo solemne' : cat.type === 'countdown' ? 'Texto debajo de la cuenta (opcional)' : 'Comentario o chiste de la categoría'}</span><input type="text" data-f="subtitle"></label>
+    ${!['slide', 'countdown'].includes(cat.type) ? '<label class="field"><span>Propuesta por</span><input type="text" data-f="proposer" placeholder="Quién se inventó esto"></label>' : ''}
     ${live ? `<label class="field"><span>${cat.type === 'collab' ? 'Tema de la pizarra' : 'Qué hay que dibujar'}</span><input type="text" data-f="prompt"></label>
       <label class="field" style="max-width:200px"><span>Segundos</span><input type="number" min="15" max="900" data-f="seconds"></label>` : ''}
     ${cat.type === 'pool' ? '<div class="row"><label class="field" style="max-width:200px"><span>Rondas</span><input type="number" min="1" max="10" data-f="rounds"></label><label class="field" style="max-width:220px"><span>Segundos para apuntar</span><input type="number" min="5" max="120" data-f="seconds"></label></div>' : ''}
     ${cat.type === 'shopdrop' ? `<div class="section-label">Qué trae esta tanda</div><p class="muted" style="font-size:13px;margin:0 0 8px">El stock y el precio se calculan solos según cuánta gente hay, cuántos de cada objeto ya están en juego y qué tan ricos andan todos. Si no marcás nada, trae de todo.</p>
       <div class="row" style="flex-wrap:wrap;gap:8px">${Object.keys(SHOP).map(k => `<label class="row ichk"><input type="checkbox" data-item="${k}" ${cat.items && cat.items[k] ? 'checked' : ''}> ${esc(SHOP[k].name)}</label>`).join('')}</div>` : ''}
     ${cat.type === 'auction' ? '<label class="field" style="max-width:220px"><span>Segundos para ofertar</span><input type="number" min="5" max="300" data-f="seconds"></label>' : ''}
+    ${cat.type === 'countdown' ? `<div class="row" style="gap:10px;flex-wrap:wrap"><label class="field"><span>Fecha y hora</span><input type="datetime-local" data-f="target"></label>
+      <label class="field grow"><span>Mensaje al llegar a cero</span><input type="text" data-f="endText" placeholder="¡Feliz año nuevo!"></label></div>
+      <div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end"><label class="field grow"><span>Letra de los números</span><select data-f="font"><option value="">La del tema (títulos)</option>${Object.keys(FONTS_DISPLAY).map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join('')}</select></label>
+      <label class="field"><span>Tamaño</span><select data-f="size"><option value="m">Mediano</option><option value="l">Grande</option><option value="xl">Enorme</option></select></label>
+      <label class="field"><span>Color</span><input type="color" data-f="color" style="width:80px;height:44px;padding:2px"></label><button class="mini-btn" id="cdColReset" style="margin-bottom:14px">Color del tema</button></div>
+      <label class="row" style="margin:4px 0 10px"><input type="checkbox" id="cdSec" ${cat.showSec === false ? '' : 'checked'}> Mostrar segundos</label>
+      <p class="muted" style="font-size:13px">La hora es la de esta compu. Los días solo aparecen si falta más de un día. Al llegar a cero, la pantalla muestra el mensaje con confeti y fanfarria.</p>` : ''}
     ${cat.type === 'slide' ? '<label class="field"><span>Video de YouTube (opcional)</span><input type="text" data-f="video" placeholder="https://www.youtube.com/watch?v=..."></label><div class="section-label">Imagen (opcional)</div><div id="slideImg"></div>' : ''}
     ${hasNoms ? `<div class="row" style="margin-top:16px"><div class="section-label grow" style="margin:0">${cat.type === 'memoriam' ? 'En memoria de' : cat.type === 'auction' ? 'Artículos a subastar' : 'Nominados'}</div>
       ${cat.type === 'classic' ? '<button class="btn small" id="champs">Traer campeones del Salón de la Fama</button>' : ''}<button class="btn small gold" id="addNom">Agregar</button></div>
       <p class="muted" style="font-size:13px;margin:6px 0 10px">Imagen: clic para subir, arrastrá un archivo, o seleccioná el cuadro y pegá (Ctrl+V) una imagen o un link.</p><div id="noms"></div>` : ''}`;
   $$('[data-f]', el).forEach(inp => {
     const f = inp.dataset.f; inp.value = cat[f] ?? '';
+    if (f === 'color' && !cat.color) inp.value = (getComputedStyle(document.documentElement).getPropertyValue('--gold').trim() || '#f5c518');
+    if (f === 'target') { inp.addEventListener('input', debounce(() => { const ts = new Date(inp.value).getTime(); if (ts) DB.update('cats/' + cat.id, { target: inp.value, targetTs: ts }); }, 350)); return; }
     const save = debounce(() => DB.update('cats/' + cat.id, { [f]: inp.type !== 'number' ? inp.value : f === 'rounds' ? Math.min(10, Math.max(1, +inp.value || 3)) : Math.max(['auction', 'pool'].includes(cat.type) ? 5 : 15, +inp.value || (cat.type === 'auction' ? 20 : cat.type === 'pool' ? 15 : 90)) }), 350);
     inp.addEventListener('input', () => { save(); if (f === 'title') setTimeout(renderCatList, 500); });
   });
+  if (cat.type === 'countdown') {
+    $('#cdSec').onchange = e => DB.update('cats/' + cat.id, { showSec: e.target.checked });
+    $('#cdColReset').onclick = () => DB.update('cats/' + cat.id, { color: '' }).then(() => setTimeout(buildCatEditor, 60));
+  }
   $$('[data-item]', el).forEach(c => c.onchange = () => DB.update(`cats/${cat.id}/items`, { [c.dataset.item]: c.checked || null }));
   $('#delCat').onclick = async () => { if (!confirm(`¿Eliminar "${cat.title}"?`)) return; await DB.remove('cats/' + cat.id); await sleep(60); HostView.edSel = (catsSorted()[0] || {}).id || null; renderCatList(); buildCatEditor(); };
   if (cat.type === 'slide') $('#slideImg').appendChild(imgDrop(cat.img, v => DB.update('cats/' + cat.id, { img: v }), 'Clic, arrastrar o pegar imagen', { max: 1280, q: 0.8 }));
@@ -3129,6 +3172,32 @@ async function importCatsModal() {
   };
   load();
 }
+/* ---------- countdown step ---------- */
+const CD_SIZE = { m: 130, l: 180, xl: 240 };
+function cdInner(ts, sec, end) {
+  const rem = ts - DB.now();
+  if (!(rem > 0)) return `<div class="cd-end">${esc(end || '¡Llegó la hora!')}</div>`;
+  const t = Math.ceil(rem / 1000), d = Math.floor(t / 86400), h = Math.floor(t % 86400 / 3600), m = Math.floor(t % 3600 / 60), s2 = t % 60, p = n => String(n).padStart(2, '0');
+  const u = (v, l) => `<div class="cd-u"><b>${v}</b><span>${l}</span></div>`, sep = '<div class="cd-sep">:</div>';
+  return [d > 0 ? u(d, d === 1 ? 'día' : 'días') : '', u(p(h), 'horas'), u(p(m), 'minutos'), sec ? u(p(s2), 'segundos') : ''].filter(Boolean).join(sep);
+}
+function countdownHTML(cat) {
+  const font = cat.font ? (loadFont(cat.font, FONTS_DISPLAY[cat.font]), `'${cat.font}', var(--display)`) : 'var(--display)';
+  const ts = cat.targetTs || new Date(cat.target || 0).getTime() || 0, sec = cat.showSec !== false;
+  return `<div class="sc sc-cd" style="--cdc:${esc(cat.color || 'var(--gold)')};--cdf:${esc(font)};--cds:${CD_SIZE[cat.size] || CD_SIZE.l}px">
+    ${cat.title ? `<h1 class="cat-title cd-title">${esc(cat.title)}</h1>` : ''}
+    <div class="cd" data-cd="${ts}" data-sec="${sec ? 1 : 0}" data-end="${esc(cat.endText || '')}">${cdInner(ts, sec, cat.endText)}</div>
+    ${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}</div>`;
+}
+setInterval(() => {
+  document.querySelectorAll('[data-cd]').forEach(el => {
+    const ts = +el.dataset.cd, html = cdInner(ts, el.dataset.sec === '1', el.dataset.end);
+    if (el._h === html) return; el._h = html; el.innerHTML = html;
+    const done = !(ts - DB.now() > 0);
+    if (done && el._live && !el._done && VIEW === 'stage' && !el.closest('.mirror, #pmirror')) { el._done = 1; SFX.fanfare(); StageView.burst(); }
+    el._live = 1; if (done) el._done = 1;
+  });
+}, 250);
 function champsModal(cat) {
   const es = hallEntries().filter(e => e.winner && e.winner !== 'Nadie');
   const bg = document.createElement('div'); bg.className = 'modal-bg';
@@ -3245,6 +3314,11 @@ function buildSettings(el) {
       <label class="field grow"><span>Letra de los títulos</span><select id="fontD">${Object.keys(FONTS_DISPLAY).map(f => `<option value="${esc(f)}">${esc(f)}${f === 'Bungee' ? ' (original)' : ''}</option>`).join('')}</select></label>
       <label class="field grow"><span>Letra del texto</span><select id="fontB">${Object.keys(FONTS_BODY).map(f => `<option value="${esc(f)}">${esc(f)}${f === 'Outfit' ? ' (original)' : ''}</option>`).join('')}</select></label></div>
     <label class="row" style="margin:-4px 0 10px"><input type="checkbox" id="fontCaps" ${(c.fonts && c.fonts.caps === false) ? '' : 'checked'}> Títulos en mayúsculas</label>
+    <div class="row" style="align-items:flex-end;gap:10px;flex-wrap:wrap">
+      <label class="field grow"><span>Tema de colores</span><select id="themeSel">${Object.entries(THEMES).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join('')}</select></label>
+      <label class="field"><span>Color de títulos</span><input type="color" id="thTitle" style="width:80px;height:44px;padding:2px"></label>
+      <label class="field"><span>Color secundario</span><input type="color" id="thAcc" style="width:80px;height:44px;padding:2px"></label>
+      <button class="mini-btn" id="thReset" style="margin-bottom:14px">Usar los colores del tema</button></div>
     <div class="font-preview"><div class="fp-d">Pollo Awards ${esc(c.year || '')}</div><div class="fp-b">Mejor Frescoleche: la revancha. Porque el año pasado hubo fraude.</div></div>
     <div class="row" style="align-items:flex-start;gap:18px;margin-top:8px">
       <div><div class="muted" style="font-size:13px;font-weight:600;margin-bottom:4px">TROFEO (PNG transparente, 512 x 512)</div><div id="logoDrop"></div><button class="mini-btn" id="logoReset" style="margin-top:6px">Usar el trofeo original</button></div>
@@ -3254,10 +3328,10 @@ function buildSettings(el) {
     <label class="field"><span>Link para entrar que se muestra en pantalla y en el QR (opcional)</span><input type="text" data-c="joinUrl" placeholder="Vacío = el link de esta página"></label>
     <p>Jugadores: <b>${esc(joinURL())}</b></p><p>Pantalla para compartir en Meet: <b>${esc(viewURL('stage'))}</b></p>
     <p class="muted">Tip: en Meet compartí la <b>pestaña</b> de la pantalla (no la ventana) y marcá "Compartir también el audio de la pestaña" para que suenen el redoble y la fanfarria. Tocá "Activar sonido" una vez.</p></div>
-    <div class="card"><div class="now-label">Noticias de la Batalla de Kaijus</div>
+    <details class="card fold"><summary class="now-label">Noticias de la Batalla de Kaijus <span class="muted fold-hint">tocá para abrir</span></summary>
       <p class="muted" style="font-size:13px">Lo que sale en la barra de ÚLTIMA HORA. Una opción por línea: si hay varias, sale una al azar. Si borrás todo el texto de una caja, vuelven las de fábrica.</p>
       ${typeof KX_NEWS !== 'undefined' ? KX_NEWS.map(n => `<label class="field"><span>${esc(n.label)}${n.vars ? ` <span class="muted">(${esc(n.vars)})</span>` : ''}</span><textarea data-c="news_${n.k}" data-def="${esc(n.def.join('\n'))}" rows="${Math.min(9, Math.max(2, n.def.length))}"></textarea></label>`).join('') : ''}
-    </div>
+    </details>
     <div class="card"><div class="now-label">Datos</div>
     <div class="section-label">Eventos</div>
     <p class="muted" style="font-size:13px;margin:0 0 8px">Cada evento tiene sus propias categorías, jugadores, monedas, tienda y Salón de la Fama. Estás en: <b>${EVENT ? esc(eventLabel()) : 'el evento principal'}</b>.</p>
@@ -3309,6 +3383,15 @@ function buildSettings(el) {
   const bgDrop = imgDrop(c.bg, v => DB.update('config', { bg: v || null }), 'Fondo 16:9', { max: 1920, q: 0.8, ref: false });
   bgDrop.style.cssText = 'width:100%;height:auto;aspect-ratio:16/9'; $('#bgDrop').appendChild(bgDrop);
   $('#bgReset').onclick = () => bgDrop.clear();
+  { const th = () => (S.config.theme || {}), cur = getComputedStyle(document.documentElement);
+    const hex = v => { const x = String(v || '').trim(); return /^#[0-9a-f]{6}$/i.test(x) ? x : '#ffffff'; };
+    const fill = () => { $('#themeSel').value = th().name || 'clasico'; $('#thTitle').value = hex(th().title || (THEMES[th().name] || THEMES.clasico).v?.gold || '#f5c518'); $('#thAcc').value = hex(th().accent || (THEMES[th().name] || THEMES.clasico).v?.comb || '#ff5a36'); };
+    fill(); void cur;
+    $('#themeSel').onchange = async e => { await DB.update('config', { theme: { name: e.target.value } }); setTimeout(fill, 80); };
+    const saveCol = debounce((k, v) => DB.update('config/theme', { [k]: v, name: th().name || 'clasico' }), 200);
+    $('#thTitle').oninput = e => saveCol('title', e.target.value);
+    $('#thAcc').oninput = e => saveCol('accent', e.target.value);
+    $('#thReset').onclick = async () => { await DB.update('config', { theme: { name: th().name || 'clasico' } }); setTimeout(fill, 80); }; }
   const dimSave = debounce(v => DB.update('config', { bgDim: v }), 250);
   $('#bgDim').oninput = e => { $('#dimVal').textContent = e.target.value; dimSave(+e.target.value); };
   { const prev = () => { const sl = eventSlug($('#evName').value); $('#evPrev').innerHTML = sl ? `Link de jugadores: <b>${esc(viewURL('', sl))}</b>` : ''; };
