@@ -9,7 +9,41 @@ const KX = {
   BOOM_RY: 80       // explosions never grow taller than a kaiju's waist
 };
 
+/* News headlines: defaults, editable by the host in Ajustes (one option per line).
+   Placeholders: {A} and {B} are the two fighters, {X} and {Y} depend on the event, {N} is a number */
+const KX_NEWS = [
+  { k: 'filler', label: 'Titulares al azar (salen cuando no pasa nada)', vars: '{A} y {B} son los dos peleadores', def: [
+    '{A} y {B} no se ponen de acuerdo, la ciudad paga los platos rotos',
+    'Alcaldía confirma: el seguro no cubre kaijus',
+    'Vecinos piden que la próxima pelea sea en otro cantón',
+    'Fuentes cercanas aseguran que {A} entrena desde las 4 de la mañana',
+    '{B} niega que su kaiju haya pasado por el drive thru antes de la pelea',
+    'Ministerio de Salud recomienda no recoger monedas con las manos sucias',
+    'Tránsito reporta presas por dinosaurio en la vía',
+    'Se recomienda a la población no tocar al kaiju, muerde',
+    'Edificios caídos: la Municipalidad promete arreglarlos en 2045'] },
+  { k: 'jet', label: 'Alguien derriba un jet', vars: '{X} es quien lo derribó', def: ['{X} derriba un jet con el dedo, la Fuerza Aérea no da declaraciones'] },
+  { k: 'sponsor', label: 'Alguien paga un ataque aéreo', vars: '{X} es quien pagó, {Y} es el atacado', def: ['Escuadrón patrocinado por {X} bombardea a {Y}'] },
+  { k: 'gas', label: 'Explota la gasolinera', vars: '', def: ['Explota la gasolinera, el litro de súper vuelve a subir'] },
+  { k: 'tank', label: 'Un kaiju aplasta un tanque', vars: '', def: ['Tanque del ejército queda como lata de atún'] },
+  { k: 'fallen', label: 'Cada 10 edificios caídos', vars: '{N} es la cantidad de edificios', def: ['Van {N} edificios en el suelo y el MOPT dice que no es su culpa'] },
+  { k: 'chicks', label: 'La gallina pierde la cabeza y llueven pollitos', vars: '{X} es el dueño de la gallina', def: ['Llueven pollitos del cielo, la gallina sin cabeza sigue peleando y los expertos no se lo explican'] },
+  { k: 'ufoIn', label: 'Llega el ovni', vars: '', def: ['Confirmado: los ovnis existen y vinieron por algo de la ciudad'] },
+  { k: 'ufoTook', label: 'El ovni se lleva algo', vars: '{X} es lo que se llevó', def: ['Ovni se lleva {X} y nadie hizo nada'] },
+  { k: 'ufoBeaten', label: 'Espantan al ovni', vars: '', def: ['El pueblo espanta a un ovni a punta de toques, cayeron monedas del cielo'] }
+];
+function newsLines(k) {
+  const d = KX_NEWS.find(n => n.k === k), raw = String((S.config || {})['news_' + k] || '').split('\n').map(x => x.trim()).filter(Boolean);
+  return raw.length ? raw : d.def;
+}
+
 Object.assign(Kaiju, {
+  // picks one option for an event and fills its placeholders
+  newsT(k, vars = {}) {
+    const m = this.st.m, L = newsLines(k), t = L[Math.floor(Math.random() * L.length)];
+    const all = { A: playerName(m.a.u), B: playerName(m.b.u), ...vars };
+    return t.replace(/\{([ABXYN])\}/g, (_, v) => all[v] ?? '');
+  },
   /* ---------- city generation, deterministic from the battle seed so phones can rebuild it ---------- */
   genGround(seed) {
     const r = mulberry(seed * 7 + 3), out = [];
@@ -83,10 +117,10 @@ Object.assign(Kaiju, {
     this.lowDebris(b.x + b.w / 2, b.y, 8); st.shake = Math.min(1, st.shake + 0.12);
     SFX.kaijuCrumble && SFX.kaijuCrumble(b.x);
     st.fallen++;
-    if (st.fallen % 10 === 0) this.news(`Van ${st.fallen} edificios en el suelo y el MOPT dice que no es su culpa`);
+    if (st.fallen % 10 === 0) this.news(this.newsT('fallen', { N: st.fallen }));
     if (b.gas) {
       st.chain.push({ at: DB.now() + 250, f: () => { this.blast(b.x + b.w / 2, b.y, 430, 0.07, u, '¡LA GASOLINERA!'); st.puds.push({ x: b.x + b.w / 2, y: b.y + 20, r: 120, t: 6, fire: 1 }); } });
-      this.news('Explota la gasolinera, el litro de súper vuelve a subir');
+      this.news(this.newsT('gas'));
     }
   },
   xShock(x, y, R) {
@@ -121,7 +155,7 @@ Object.assign(Kaiju, {
       if (!v || st.airSeen[id]) continue; st.airSeen[id] = 1;
       if (v.t < m.t0 || !m[v.to]) continue;
       this.spawnJet(v.to, v.u, v.amt || 0);
-      this.news(`Escuadrón patrocinado por ${playerName(v.u)} bombardea a ${playerName(m[v.to].u)}`);
+      this.news(this.newsT('sponsor', { X: playerName(v.u), Y: playerName(m[v.to].u) }));
     }
     for (const j of st.jets) {
       if (j.fall) {
@@ -164,7 +198,7 @@ Object.assign(Kaiju, {
       if (tnow > t.cd) { t.cd = tnow + 3200; st.shells.push({ sx: t.x + t.dir * 45, sy: t.y - 34, x: t.x, y: t.y, tx: k.x + (Math.random() - 0.5) * 90, ty: k.y, t: 0, dur: 1 }); SFX.kaijuHit && SFX.kaijuHit(t.x, 150); }
       for (const kk of F) if (Math.abs(t.x - kk.x) < 120 && Math.abs(t.y - kk.y) * 1.5 < 70) {
         t.flat = 3; SFX.kaijuCrumble && SFX.kaijuCrumble(t.x); this.lowDebris(t.x, t.y, 6);
-        if (Math.random() < 0.5) this.news('Tanque del ejército queda como lata de atún');
+        if (Math.random() < 0.5) this.news(this.newsT('tank'));
       }
     }
     st.tanks = st.tanks.filter(t => !t.dead);
@@ -187,20 +221,7 @@ Object.assign(Kaiju, {
     if (!st.ufo && !st.ufoDone && tnow > st.ufoAt) this.startUfo();
     if (st.ufo) this.ufoStep(dt, tnow);
   },
-  filler() {
-    const m = this.st.m, A = playerName(m.a.u), B = playerName(m.b.u), L = [
-      `${A} y ${B} no se ponen de acuerdo, la ciudad paga los platos rotos`,
-      'Alcaldía confirma: el seguro no cubre kaijus',
-      'Vecinos piden que la próxima pelea sea en otro cantón',
-      `Fuentes cercanas aseguran que ${A} entrena desde las 4 de la mañana`,
-      `${B} niega que su kaiju haya pasado por el drive thru antes de la pelea`,
-      'Ministerio de Salud recomienda no recoger monedas con las manos sucias',
-      'Tránsito reporta presas por dinosaurio en la vía',
-      'Se recomienda a la población no tocar al kaiju, muerde',
-      'Edificios caídos: la Municipalidad promete arreglarlos en 2045'
-    ];
-    return L[Math.floor(Math.random() * L.length)];
-  },
+  filler() { return this.newsT('filler'); },
   spawnJet(target, sponsor, pay) {
     const st = this.st, dir = Math.random() < 0.5 ? 1 : -1;
     st.jets.push({ id: newId(), x: dir > 0 ? -160 : KJ.W + 160, y: 125 + Math.random() * 80, dir, v: 560, shots: sponsor ? 3 : 2, next: 0, target, sponsor, pay: pay || 0, fall: 0, vy: 0, rot: 0, landY: 0, shooter: null });
@@ -212,7 +233,7 @@ Object.assign(Kaiju, {
   },
   chickRain(st) {
     for (let i = 0; i < 10; i++) st.chicks.push({ id: newId(), x: 150 + Math.random() * (KJ.W - 300), y: -40 - i * 70, ty: KJ.HORIZON + 130 + Math.random() * 390, vy: 0, dir: Math.random() < 0.5 ? 1 : -1, life: 30 });
-    this.news('Llueven pollitos del cielo, la gallina sin cabeza sigue peleando y los expertos no se lo explican');
+    this.news(this.newsT('chicks', { X: playerName(this.st.m.a.e === CHICKEN ? this.st.m.a.u : this.st.m.b.u) }));
   },
   startUfo() {
     const st = this.st, heads = st.props || [];
@@ -223,7 +244,7 @@ Object.assign(Kaiju, {
     if (!tgt) { st.ufoDone = true; return; }
     const p = this.ufoTargetPt(tgt);
     st.ufo = { state: 'in', x: p[0], y: -130, tgt, lift: 0, taps: 0, need: Math.max(8, this.spectators().length * 3) };
-    this.news('Confirmado: los ovnis existen y vinieron por algo de la ciudad');
+    this.news(this.newsT('ufoIn'));
     announce('¡Llegó un ovni! Tóquenlo entre todos en el teléfono para espantarlo');
   },
   ufoTargetPt(tgt) {
@@ -251,7 +272,7 @@ Object.assign(Kaiju, {
           u.state = 'leave';
           if (u.tgt.kind === 'head') st.props.splice(u.tgt.i, 1); else { obj.hp = 0; obj.gone = true; obj.lift = 0; }
           const what = u.tgt.kind === 'head' ? 'la cabeza de la gallina' : 'un edificio entero';
-          this.news(`Ovni se lleva ${what} y nadie hizo nada`); this.pop(u.x, u.y + 90, '¡SE LO LLEVÓ!');
+          this.news(this.newsT('ufoTook', { X: what })); this.pop(u.x, u.y + 90, '¡SE LO LLEVÓ!');
         }
       }
     } else if (u.state === 'leave') { u.y -= 320 * dt; if (u.y < -160) { st.ufo = null; st.ufoDone = true; } }
@@ -269,7 +290,7 @@ Object.assign(Kaiju, {
     const n = Math.min(40, Math.max(8, Object.keys(S.players || {}).length * 3));
     for (let i = 0; i < n; i++) { const gy = KJ.HORIZON + 120 + Math.random() * 400; st.flying.push({ id: newId(), o: 'u', gx: u.x + (Math.random() - 0.5) * 500, gy, z: gy - u.y, vgx: (Math.random() - 0.5) * 400, vgy: (Math.random() - 0.5) * 200, vz: Math.random() * 300, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 20, bounce: 0 }); }
     this.pop(u.x, u.y + 90, '¡LO ESPANTARON!'); SFX.go && SFX.go();
-    this.news('El pueblo espanta a un ovni a punta de toques, cayeron monedas del cielo');
+    this.news(this.newsT('ufoBeaten'));
     void den;
   },
 
@@ -280,7 +301,7 @@ Object.assign(Kaiju, {
       j.fall = 1; j.vy = -80; j.shooter = u; this.stat(u);
       const k = [st.a, st.b].sort((a, b) => Math.abs(a.x - j.x - j.dir * 200) - Math.abs(b.x - j.x - j.dir * 200))[0];
       j.landY = Math.abs(k.x - j.x - j.dir * 200) < 450 ? k.y : KJ.HORIZON + 120 + Math.random() * 380;
-      this.news(`${playerName(u)} derriba un jet con el dedo, la Fuerza Aérea no da declaraciones`);
+      this.news(this.newsT('jet', { X: playerName(u) }));
       SFX.kaijuDash && SFX.kaijuDash(j.x); return true;
     }
     const uf = st.ufo;

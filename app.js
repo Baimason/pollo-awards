@@ -3183,6 +3183,10 @@ function buildSettings(el) {
     <label class="field"><span>Link para entrar que se muestra en pantalla y en el QR (opcional)</span><input type="text" data-c="joinUrl" placeholder="Vacío = el link de esta página"></label>
     <p>Jugadores: <b>${esc(joinURL())}</b></p><p>Pantalla para compartir en Meet: <b>${esc(viewURL('stage'))}</b></p>
     <p class="muted">Tip: en Meet compartí la <b>pestaña</b> de la pantalla (no la ventana) y marcá "Compartir también el audio de la pestaña" para que suenen el redoble y la fanfarria. Tocá "Activar sonido" una vez.</p></div>
+    <div class="card"><div class="now-label">Noticias de la Batalla de Kaijus</div>
+      <p class="muted" style="font-size:13px">Lo que sale en la barra de ÚLTIMA HORA. Una opción por línea: si hay varias, sale una al azar. Si borrás todo el texto de una caja, vuelven las de fábrica.</p>
+      ${typeof KX_NEWS !== 'undefined' ? KX_NEWS.map(n => `<label class="field"><span>${esc(n.label)}${n.vars ? ` <span class="muted">(${esc(n.vars)})</span>` : ''}</span><textarea data-c="news_${n.k}" data-def="${esc(n.def.join('\n'))}" rows="${Math.min(9, Math.max(2, n.def.length))}"></textarea></label>`).join('') : ''}
+    </div>
     <div class="card"><div class="now-label">Datos</div>
     <div class="section-label">Eventos</div>
     <p class="muted" style="font-size:13px;margin:0 0 8px">Cada evento tiene sus propias categorías, jugadores, monedas, tienda y Salón de la Fama. Estás en: <b>${EVENT ? esc(eventLabel()) : 'el evento principal'}</b>.</p>
@@ -3193,7 +3197,7 @@ function buildSettings(el) {
     <div class="row" style="margin-top:22px"><button class="btn red" id="resetShow">Reiniciar show</button></div><p class="muted" style="font-size:14px">Borra votos, quinielas, dibujos, resultados y garabatos, y vuelve a la sala de espera. Mantiene categorías, jugadores y Salón de la Fama.</p>
     <div class="row" style="margin-top:12px"><button class="btn red" id="wipe">Borrar TODO</button></div></div></div>`;
   $$('[data-c]', el).forEach(inp => {
-    const f = inp.dataset.c; inp.value = c[f] ?? '';
+    const f = inp.dataset.c; inp.value = (c[f] ?? '') || (inp.dataset.def || '');
     inp.addEventListener('input', debounce(async () => {
       const v = f === 'year' ? (+inp.value || new Date().getFullYear()) : inp.value;
       if (f === 'pin' && !String(v).trim()) return;
