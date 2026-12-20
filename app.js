@@ -856,7 +856,7 @@ function rankingHTML(sub) {
   const half = Math.ceil(rows.length / 2);
   const col = list => list.map(([u, n], i) => `<div class="lbr rkrow"><span class="rk">${i + 1}</span>${avatarHTML(u, 54)}<span class="grow">${esc(playerName(u))}</span><span class="sc2">${coinHTML(n)}</span></div>`).join('');
   return `<div class="sc sc-rank"><div class="kicker">${esc(sub || COIN())}</div><div class="sc-title-sm" style="font-size:70px">Ranking de monedas</div>
-    <div class="rank-cols"><div class="lb">${col(rows.slice(0, half))}</div><div class="lb">${col(rows.slice(half)).replace(/<span class="rk">(\d+)<\/span>/g, (m, d) => `<span class="rk">${+d + half}</span>`)}</div></div>
+    ${rows.length ? `<div class="rank-cols"><div class="lb">${col(rows.slice(0, half))}</div><div class="lb">${col(rows.slice(half)).replace(/<span class="rk">(\d+)<\/span>/g, (m, d) => `<span class="rk">${+d + half}</span>`)}</div></div>` : '<div class="lb" style="width:760px;text-align:center"><div class="lbs" style="font-size:22px;padding:18px">Todavía no hay jugadores. Cuando entren, aparecen aquí.</div></div>'}
     <div class="inplay-row"><span class="kicker" style="font-size:20px">En juego ahora</span>${itemsInPlaySummary() || '<span class="inplay">Nada todavía</span>'}</div></div>`;
 }
 function shopDropHTML(cat) {
@@ -2004,8 +2004,8 @@ const StageView = {
     this.syncVideo();
     RainFx.sync();
     setBind($('#scaler'), 'generous', (S.stage || {}).phase === 'end' ? generousHTML() : '');
-    const ov = S.overlay && S.overlay.on, rk = ov ? JSON.stringify([V.ledger, V.effects, V.players, S.overlay.t]) : '';
-    const rl = $('#rankLayer'); if (rl._k !== rk) { rl._k = rk; rl.className = ov ? 'rank-ov' : ''; rl.innerHTML = ov ? rankingHTML('Ranking en vivo') : ''; if (ov && !this.rankSfx) SFX.go(); this.rankSfx = ov; }
+    const ov = S.overlay && S.overlay.on, rk = ov ? JSON.stringify([V.ledger, V.effects, V.players, S.overlay.t, S.config.bg ? S.config.bg.length : 0, S.config.bgDim, S.config.theme]) : '';
+    const rl = $('#rankLayer'); if (rl._k !== rk) { rl._k = rk; rl.className = ov ? 'rank-ov' : ''; rl.innerHTML = ov ? rankingHTML('Ranking en vivo') : ''; rl.style.background = ov ? stageBgCSS() : ''; if (ov && !this.rankSfx) SFX.go(); this.rankSfx = ov; }
   },
   syncVideo() {
     const layer = $('#vidLayer'); if (!layer) return;

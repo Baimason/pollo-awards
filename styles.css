@@ -344,7 +344,7 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .sc-grid.portrait .vcard .gn { flex: 1; white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.1; }
 
 .coin { display: inline-flex; align-items: center; gap: 5px; font-weight: 800; color: var(--gold); font-family: var(--display); white-space: nowrap; }
-.coin i { font-style: normal; display: inline-grid; place-items: center; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff3b0, var(--gold) 45%, #b8860b); color: #6b4a00; font-family: var(--display); box-shadow: inset 0 0 0 2px #d9a90e; }
+.coin i { font-style: normal; display: inline-grid; place-items: center; border-radius: 50%; background: radial-gradient(circle at 35% 30%, var(--gold2), var(--gold) 45%, var(--goldsh)); color: var(--ongold); font-family: var(--display); box-shadow: inset 0 0 0 2px var(--goldsh); }
 .coin-s { font-size: 14px; } .coin-s i { width: 18px; height: 18px; font-size: 10px; }
 .coin-m { font-size: 24px; } .coin-m i { width: 28px; height: 28px; font-size: 15px; }
 .coin-l { font-size: 40px; } .coin-l i { width: 44px; height: 44px; font-size: 24px; }
@@ -513,7 +513,7 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .inplay-row { display: flex; gap: 14px; align-items: center; margin-top: 26px; flex-wrap: wrap; justify-content: center; }
 .inplay { background: rgba(8, 5, 14, .78); border: 1px solid #ffffff22; padding: 8px 16px; border-radius: 12px; font-size: 22px; }
 .inplay b { color: var(--gold); }
-#rankLayer.rank-ov { position: absolute; inset: 0; z-index: 30; background: radial-gradient(circle at 50% 30%, #2a1747, var(--deeper) 75%); display: flex; animation: rankIn .35s ease-out; }
+#rankLayer.rank-ov { position: absolute; inset: 0; z-index: 30; background: radial-gradient(1100px 700px at 50% 0%, var(--glow) 0%, var(--bg) 55%, var(--deeper) 100%); display: flex; animation: rankIn .35s ease-out; }
 #rankLayer.rank-ov .sc { width: 100%; }
 @keyframes rankIn { from { opacity: 0; transform: scale(1.04); } to { opacity: 1; transform: none; } }
 
