@@ -60,8 +60,8 @@ async function fileToDataURL(file, max = 640, q = 0.78, png = false) {
     return png ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', q);
   } finally { URL.revokeObjectURL(url); }
 }
-function download(name, text) {
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click();
+function download(name, text, type = 'application/json') {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(text instanceof Blob ? text : new Blob([text], { type })); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 function throttle(fn, ms) { let last = 0, timer = null, lastArgs; return (...a) => { lastArgs = a; const now = Date.now(); if (now - last >= ms) { last = now; fn(...a); } else if (!timer) { timer = setTimeout(() => { timer = null; last = Date.now(); fn(...lastArgs); }, ms - (now - last)); } }; }
@@ -1818,6 +1818,53 @@ function makeMirror(container) {
     inner
   };
 }
+/* Collaborative board as an animated GIF: replays every stroke in the order people drew it.
+   Points get a time between the stroke's start (t) and end (e); idle gaps are skipped because
+   frames are spread over the drawing activity, not over the clock. */
+async function collabGif(cat, opts = {}) {
+  const strokes = Object.values((await DB.get('collab/' + cat.id)) || {}).filter(s => s && Array.isArray(s.p) && s.p.length >= 2).sort((a, b) => (a.t || 0) - (b.t || 0));
+  if (!strokes.length) { toast('Esa pizarra está vacía'); return null; }
+  toast('Armando el GIF, puede tardar unos segundos...', 4000);
+  const { GIFEncoder, quantize, applyPalette } = await import('./vendor/gifenc.esm.js');
+  const W = opts.w || 640, H = Math.round(W * 9 / 16);
+  const span = s => { const n = s.p.length / 2, t0 = s.t || 0; return [n, t0, Math.max(t0 + 1, s.e || t0 + n * 16)]; };
+  const times = []; for (const s of strokes) { const [n, t0, t1] = span(s); for (let i = 0; i < n; i++) times.push(t0 + (t1 - t0) * (n > 1 ? i / (n - 1) : 1)); }
+  times.sort((a, b) => a - b);
+  const N = Math.min(opts.frames || 100, Math.max(12, Math.ceil(times.length / 3)));
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d', { willReadFrequently: true });
+  const frameAt = cut => {
+    g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+    for (const s of strokes) {
+      const [n, t0, t1] = span(s); if (cut < t0) continue;
+      const k = cut >= t1 ? n : Math.min(n, Math.floor((cut - t0) / (t1 - t0) * (n - 1)) + 1);
+      drawStroke(g, k >= n ? s : { ...s, p: s.p.slice(0, Math.max(2, k * 2)) }, W, H);
+    }
+    return g.getImageData(0, 0, W, H).data;
+  };
+  // one palette for the whole GIF, taken from a few moments of the drawing
+  const samples = [0.25, 0.5, 0.75, 1].map(q => frameAt(times[Math.max(0, Math.ceil(q * times.length) - 1)]));
+  const all = new Uint8ClampedArray(samples.reduce((a, x) => a + x.length, 0)); let o = 0; for (const x of samples) { all.set(x, o); o += x.length; }
+  const palette = quantize(all, 256);
+  const gif = GIFEncoder();
+  gif.writeFrame(applyPalette(frameAt(-Infinity), palette), W, H, { palette, delay: 500 });
+  for (let f = 1; f <= N; f++) {
+    const cut = times[Math.max(0, Math.ceil(f / N * times.length) - 1)];
+    gif.writeFrame(applyPalette(frameAt(cut), palette), W, H, { delay: f === N ? 3500 : 90 });
+    if (f % 8 === 0) await sleep(0);
+  }
+  gif.finish();
+  const blob = new Blob([gif.bytes()], { type: 'image/gif' });
+  if (!opts.noDownload) download(`${(cat.title || 'obra-colectiva').replace(/[^\p{L}\p{N} _.-]+/gu, '').trim() || 'obra-colectiva'}.gif`, blob);
+  toast(`GIF listo: ${strokes.length} trazos, ${(blob.size / 1024 / 1024).toFixed(1)} MB`);
+  return blob;
+}
+async function collabPng(cat) {
+  const strokes = Object.values((await DB.get('collab/' + cat.id)) || {}).filter(s => s && Array.isArray(s.p)).sort((a, b) => (a.t || 0) - (b.t || 0));
+  if (!strokes.length) return toast('Esa pizarra está vacía');
+  const cv = document.createElement('canvas'); cv.width = 1920; cv.height = 1080; const g = cv.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); strokes.forEach(s => drawStroke(g, s, cv.width, cv.height));
+  cv.toBlob(b => download(`${(cat.title || 'obra-colectiva').replace(/[^\p{L}\p{N} _.-]+/gu, '').trim() || 'obra-colectiva'}.png`, b), 'image/png');
+}
 function drawStaticCollab(root) {
   const cv = root.querySelector('.collab-stage'); if (!cv) return;
   const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
@@ -2761,6 +2808,7 @@ const HostView = {
     q.innerHTML = (timed ? '<button class="btn small" data-q="plus">+30 s</button><button class="btn small" data-q="stop">Terminar tiempo</button>' : '')
       + (st.cat && st.phase === 'voting' ? '<button class="btn small" data-q="resetv">Reiniciar votos de esta categoría</button>' : '')
       + (st.cat && st.phase === 'collab' ? '<button class="btn small" data-q="clearc">Limpiar pizarra</button>' : '')
+      + (st.cat && st.phase === 'collabDone' ? '<button class="btn small gold" data-q="cgif">Descargar GIF de la obra</button>' : '')
       + (typeof MG !== 'undefined' && MG.meta() ? '<button class="btn small gold" data-q="mg-skip">Minijuego: saltar al final</button><button class="btn small" data-q="mg-cancel">Cancelar minijuego</button>' : '<button class="btn small" data-q="mg-pinata">Piñata</button><button class="btn small" data-q="mg-raid">Raid</button><button class="btn small" data-q="mg-race">Carrera de pollos</button>')
       + (typeof Kaiju !== 'undefined' && Kaiju.meta() ? '<button class="btn small gold" data-q="kj-final">Kaijus: ir al choque final</button><button class="btn small" data-q="kj-cancel">Cancelar la batalla</button>' : '<button class="btn small" data-q="kj-start">Batalla de Kaijus</button>')
       + (st.cat && st.phase === 'poolShot' ? '<button class="btn small gold" data-q="rp-slow">Repetir en cámara lenta</button><button class="btn small" data-q="rp-norm">Repetir a velocidad normal</button>' : '')
@@ -2773,6 +2821,7 @@ const HostView = {
       if (b.dataset.q === 'plus') DB.update('stage', { endsAt: Math.max(s.endsAt || 0, DB.now()) + 30000 });
       if (b.dataset.q === 'stop') DB.update('stage', { endsAt: DB.now() });
       if (b.dataset.q === 'resetv' && confirm('¿Borrar todos los votos de esta categoría?')) DB.remove('votes/' + s.cat);
+      if (b.dataset.q === 'cgif') { const c = getCat(s.cat); if (c) collabGif(c).catch(err => { console.error(err); toast('No se pudo armar el GIF'); }); }
       if (b.dataset.q === 'clearc' && confirm('¿Borrar todo lo dibujado en la pizarra?')) DB.remove('collab/' + s.cat);
       if (b.dataset.q === 'doodle') { await DB.update('config', { allowDoodle: S.config.allowDoodle === false }); }
       if (b.dataset.q === 'clearink') DB.remove('ink');
@@ -2936,6 +2985,8 @@ function buildCatEditor() {
     ${cat.type === 'pool' ? '<div class="row"><label class="field" style="max-width:200px"><span>Rondas</span><input type="number" min="1" max="10" data-f="rounds"></label><label class="field" style="max-width:220px"><span>Segundos para apuntar</span><input type="number" min="5" max="120" data-f="seconds"></label></div>' : ''}
     ${cat.type === 'shopdrop' ? `<div class="section-label">Qué trae esta tanda</div><p class="muted" style="font-size:13px;margin:0 0 8px">El stock y el precio se calculan solos según cuánta gente hay, cuántos de cada objeto ya están en juego y qué tan ricos andan todos. Si no marcás nada, trae de todo.</p>
       <div class="row" style="flex-wrap:wrap;gap:8px">${Object.keys(SHOP).map(k => `<label class="row ichk"><input type="checkbox" data-item="${k}" ${cat.items && cat.items[k] ? 'checked' : ''}> ${esc(SHOP[k].name)}</label>`).join('')}</div>` : ''}
+    ${cat.type === 'collab' ? `<div class="section-label">La obra</div><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn small gold" id="cGif">Descargar GIF del proceso</button><button class="btn small" id="cPng">Descargar imagen final</button></div>
+      <p class="muted" style="font-size:13px">El GIF repite todo lo que se fue dibujando, en orden. Se guarda mientras no uses "Limpiar pizarra" ni "Reiniciar show".</p>` : ''}
     ${cat.type === 'auction' ? '<label class="field" style="max-width:220px"><span>Segundos para ofertar</span><input type="number" min="5" max="300" data-f="seconds"></label>' : ''}
     ${cat.type === 'countdown' ? `<div class="row" style="gap:10px;flex-wrap:wrap"><label class="field"><span>Fecha y hora</span><input type="datetime-local" data-f="target"></label>
       <label class="field grow"><span>Mensaje al llegar a cero</span><input type="text" data-f="endText" placeholder="¡Feliz año nuevo!"></label></div>
@@ -2955,6 +3006,7 @@ function buildCatEditor() {
     const save = debounce(() => DB.update('cats/' + cat.id, { [f]: inp.type !== 'number' ? inp.value : f === 'rounds' ? Math.min(10, Math.max(1, +inp.value || 3)) : Math.max(['auction', 'pool'].includes(cat.type) ? 5 : 15, +inp.value || (cat.type === 'auction' ? 20 : cat.type === 'pool' ? 15 : 90)) }), 350);
     inp.addEventListener('input', () => { save(); if (f === 'title') setTimeout(renderCatList, 500); });
   });
+  if (cat.type === 'collab') { $('#cGif').onclick = async e => { e.target.disabled = true; try { await collabGif(cat); } catch (err) { console.error(err); toast('No se pudo armar el GIF'); } e.target.disabled = false; }; $('#cPng').onclick = () => collabPng(cat); }
   if (cat.type === 'countdown') {
     $('#cdSec').onchange = e => DB.update('cats/' + cat.id, { showSec: e.target.checked });
     $('#cdColReset').onclick = () => DB.update('cats/' + cat.id, { color: '' }).then(() => setTimeout(buildCatEditor, 60));
