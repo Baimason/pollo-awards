@@ -303,7 +303,7 @@ const TYPE_LABEL = {
   collab: 'En vivo: pizarra colaborativa',
   memoriam: 'In Memoriam',
   slide: 'Diapositiva libre',
-  auction: 'Subasta de Pollo Monedas',
+  auction: 'Subasta de monedas',
   pool: 'En vivo: billar de avatares',
   shopdrop: 'Tanda de tienda',
   kaiju: 'Batalla de Kaijus',
@@ -540,7 +540,10 @@ function coinBalances() {
   return bal;
 }
 function coinsOf(u) { const b = coinBalances(); return b[u] ?? START_COINS; }
-function coinHTML(n, size = 'm') { return `<span class="coin coin-${size}"><i>P</i>${n}</span>`; }
+// the coins' name and the letter on them can be changed per event in Ajustes
+function COIN() { return String((S.config && S.config.coinName) || '').trim() || 'Pollo Monedas'; }
+function COIN_SYM() { return String((S.config && S.config.coinSymbol) || '').trim().slice(0, 2) || COIN().charAt(0).toUpperCase(); }
+function coinHTML(n, size = 'm') { const y = COIN_SYM(); return `<span class="coin coin-${size}"><i${y.length > 1 ? ' class="two"' : ''}>${esc(y)}</i>${n}</span>`; }
 function nextVoteCatAfter(catId) {
   const list = catsSorted(); const i = list.findIndex(c => c.id === catId);
   const n = list.slice(i + 1).find(c => c.type === 'classic' || c.type === 'draw');
@@ -852,7 +855,7 @@ function rankingHTML(sub) {
   const rows = Object.entries(coinBalances()).filter(([u]) => S.players && S.players[u]).sort((a, b) => b[1] - a[1]).slice(0, 10);
   const half = Math.ceil(rows.length / 2);
   const col = list => list.map(([u, n], i) => `<div class="lbr rkrow"><span class="rk">${i + 1}</span>${avatarHTML(u, 54)}<span class="grow">${esc(playerName(u))}</span><span class="sc2">${coinHTML(n)}</span></div>`).join('');
-  return `<div class="sc sc-rank"><div class="kicker">${esc(sub || 'Pollo Monedas')}</div><div class="sc-title-sm" style="font-size:70px">Ranking de monedas</div>
+  return `<div class="sc sc-rank"><div class="kicker">${esc(sub || COIN())}</div><div class="sc-title-sm" style="font-size:70px">Ranking de monedas</div>
     <div class="rank-cols"><div class="lb">${col(rows.slice(0, half))}</div><div class="lb">${col(rows.slice(half)).replace(/<span class="rk">(\d+)<\/span>/g, (m, d) => `<span class="rk">${+d + half}</span>`)}</div></div>
     <div class="inplay-row"><span class="kicker" style="font-size:20px">En juego ahora</span>${itemsInPlaySummary() || '<span class="inplay">Nada todavía</span>'}</div></div>`;
 }
@@ -974,13 +977,13 @@ const RainFx = {
     for (const id of Object.keys(this.strokes)) if (!live.has(id)) delete this.strokes[id];
   },
   sprite(kind, data) {
-    const key = kind + ':' + (data || ''); if (this.sprites[key]) return this.sprites[key];
+    const key = kind + ':' + (data || '') + (kind === 'coin' ? COIN_SYM() : ''); if (this.sprites[key]) return this.sprites[key];
     const c = document.createElement('canvas'), g = c.getContext('2d');
     if (kind === 'coin') {
       c.width = c.height = 40; g.translate(20, 20);
       g.beginPath(); g.arc(0, 0, 16, 0, Math.PI * 2); g.fillStyle = '#b8860b'; g.fill();
       g.beginPath(); g.arc(0, 0, 13.4, 0, Math.PI * 2); g.fillStyle = '#f5c518'; g.fill();
-      g.fillStyle = '#b8860b'; g.font = `900 18px ${FD()}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('P', 0, 1);
+      g.fillStyle = '#b8860b'; g.font = `900 ${COIN_SYM().length > 1 ? 12 : 18}px ${FD()}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(COIN_SYM(), 0, 1);
     } else if (kind === 'item') {
       c.width = c.height = 56; const col = RAIN_ITEM_COLOR[data] || '#c79bff';
       g.fillStyle = '#000a'; g.fillRect(4, 6, 48, 48); g.fillStyle = col; g.beginPath(); g.roundRect ? g.roundRect(2, 2, 48, 48, 10) : g.rect(2, 2, 48, 48); g.fill();
@@ -1188,7 +1191,7 @@ function drawPoolTable(ctx, W, H, balls, R, o = {}) {
     if (b.gold) {
       const gg = ctx.createRadialGradient(x - r * .3, y - r * .3, 1, x, y, r); gg.addColorStop(0, '#fff3b0'); gg.addColorStop(.5, '#f5c518'); gg.addColorStop(1, '#b8860b');
       ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#6b4a00'; ctx.font = `${Math.round(r * 1.1)}px ${FD()}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('P', x, y + r * .08);
+      ctx.fillStyle = '#6b4a00'; ctx.font = `${Math.round(r * (COIN_SYM().length > 1 ? 0.75 : 1.1))}px ${FD()}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(COIN_SYM(), x, y + r * .08);
       continue;
     }
     const img = avatarImage(b.u);
@@ -1565,8 +1568,8 @@ function stageContent() {
     case 'intro': {
       if (cat.type === 'memoriam') return `<div class="sc sc-memoriam"><div class="candle"></div><div class="mem-title">${esc(cat.title || 'In Memoriam')}</div>${cat.subtitle ? `<div class="mem-sub">${esc(cat.subtitle)}</div>` : ''}</div>`;
       if (cat.type === 'pool') return `<div class="sc sc-intro"><div class="kicker">Billar de avatares</div><h1 class="cat-title">${esc(cat.title)}</h1>${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}
-        <div class="rules"><div>Apuntá desde tu teléfono estirando tu bola como resortera. Todos tiran a la vez</div><div>+1 por bola golpeada, combos de cadena, +5 por meter a alguien, +10 la bola de oro</div><div>Meterte solo resta 3. Los puntos se pagan en Pollo Monedas</div></div></div>`;
-      if (cat.type === 'auction') return `<div class="sc sc-intro"><div class="kicker">Subasta de Pollo Monedas</div><h1 class="cat-title">${esc(cat.title)}</h1>${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}
+        <div class="rules"><div>Apuntá desde tu teléfono estirando tu bola como resortera. Todos tiran a la vez</div><div>+1 por bola golpeada, combos de cadena, +5 por meter a alguien, +10 la bola de oro</div><div>Meterte solo resta 3. Los puntos se pagan en ${esc(COIN())}</div></div></div>`;
+      if (cat.type === 'auction') return `<div class="sc sc-intro"><div class="kicker">Subasta de ${esc(COIN())}</div><h1 class="cat-title">${esc(cat.title)}</h1>${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}
         <div class="rules"><div>Oferta secreta desde tu teléfono</div><div>Gana la oferta más alta. Si empatan, gana quien ofertó primero</div><div>Las monedas que no gastes no valen nada al final</div></div></div>`;
       const live = ['draw', 'guess', 'collab'].includes(cat.type) ? `<div class="badge">${esc(TYPE_LABEL[cat.type])}</div>` : '';
       return `<div class="sc sc-intro"><div class="kicker">${cat.type === 'slide' ? '' : 'Categoría'}</div><h1 class="cat-title">${esc(cat.title)}</h1>
@@ -1586,7 +1589,7 @@ function stageContent() {
       const tot = Object.entries(poolTotals(cat.id)).sort((a, b) => b[1] - a[1]).slice(0, 10);
       return `<div class="sc"><div class="kicker">${esc(cat.title)}</div><div class="sc-title-sm" style="font-size:72px">Resultados del billar</div>
         <div class="board"><div class="lb" style="width:760px">${tot.map(([u, n], i) => `<div class="lbr"><span class="rk">${i + 1}</span>${avatarHTML(u, 48)}<span>${esc(playerName(u))}</span><span class="sc2">${n} pts</span></div>`).join('') || '<div class="lbs">Nadie tiró</div>'}
-        <div class="lbs" style="margin-top:12px">Cada punto vale 3 Pollo Monedas. Bonus de 50, 30 y 20 para el podio.</div></div></div></div>`;
+        <div class="lbs" style="margin-top:12px">Cada punto vale 3 ${esc(COIN())}. Bonus de 50, 30 y 20 para el podio.</div></div></div></div>`;
     }
     case 'countdown': return countdownHTML(cat);
     case 'slide':
@@ -1735,7 +1738,7 @@ function oracleHTML() {
   return `<div class="sc"><div class="kicker">Premios especiales</div><div class="sc-title-sm" style="font-size:72px">El Oráculo Pollo</div><div class="board">
     <div class="lb"><h3>Quiniela</h3><div class="lbs">Ganadores adivinados durante la noche</div>${ora.map(row).join('') || '<div class="lbs">Nadie predijo nada</div>'}</div>
     ${det.length ? `<div class="lb"><h3>Detectives</h3><div class="lbs">Autores de dibujos adivinados</div>${det.map(row).join('')}</div>` : ''}
-    <div class="lb"><h3>Magnate Pollo</h3><div class="lbs">Más Pollo Monedas al final de la noche</div>${magnateRows().map(([u, n], i) => `<div class="lbr"><span class="rk">${i + 1}</span>${avatarHTML(u, 48)}<span>${esc(playerName(u))}</span><span class="sc2">${coinHTML(n)}</span></div>`).join('') || '<div class="lbs">Nadie</div>'}</div></div></div>`;
+    <div class="lb"><h3>${COIN() === 'Pollo Monedas' ? 'Magnate Pollo' : 'Gran Magnate'}</h3><div class="lbs">Más ${esc(COIN())} al final de la noche</div>${magnateRows().map(([u, n], i) => `<div class="lbr"><span class="rk">${i + 1}</span>${avatarHTML(u, 48)}<span>${esc(playerName(u))}</span><span class="sc2">${coinHTML(n)}</span></div>`).join('') || '<div class="lbs">Nadie</div>'}</div></div></div>`;
 }
 function hallEntries() {
   const out = [];
@@ -2810,7 +2813,7 @@ function buildCatsTab(el) {
     const type = $('#newType').value; const id = newId();
     const max = Math.max(0, ...catsSorted().map(c => c.order || 0));
     if (type === 'tpl:fonts') { toast('Creando la categoría y dibujando cada letra...'); const nid = await addFontTemplate(max + 10); HostView.edSel = nid; renderCatList(); buildCatEditor(); return; }
-    const base = { type, title: { pool: 'Billar de avatares', auction: 'Subasta de Pollo Monedas', classic: 'Nueva categoría', draw: 'Dibujá...', guess: 'Adiviná quién dibujó', collab: 'Pizarra colaborativa', memoriam: 'In Memoriam', slide: 'Categoría patrocinada por' }[type] || TYPE_LABEL[type] || 'Nueva categoría', subtitle: '', proposer: '', order: max + 10 };
+    const base = { type, title: { pool: 'Billar de avatares', auction: 'Subasta de ' + COIN(), classic: 'Nueva categoría', draw: 'Dibujá...', guess: 'Adiviná quién dibujó', collab: 'Pizarra colaborativa', memoriam: 'In Memoriam', slide: 'Categoría patrocinada por' }[type] || TYPE_LABEL[type] || 'Nueva categoría', subtitle: '', proposer: '', order: max + 10 };
     if (['draw', 'guess', 'collab'].includes(type)) { base.prompt = ''; base.seconds = type === 'collab' ? 120 : 90; }
     if (type === 'pool') { base.rounds = 3; base.seconds = 15; }
     if (type === 'countdown') {
@@ -3295,6 +3298,8 @@ function buildSettings(el) {
     <label class="field"><span>Mensaje de cierre (pantalla final)</span><input type="text" data-c="endTitle" placeholder="Gracias por venir"></label>
     <label class="field"><span>Subtítulo del cierre</span><input type="text" data-c="endSubtitle" placeholder="Nos vemos en el próximo año"></label>
     <label class="field"><span>Año (para guardar los ganadores en el Salón de la Fama)</span><input type="number" data-c="year"></label>
+    <div class="row" style="gap:10px"><label class="field grow"><span>Nombre de las monedas</span><input type="text" data-c="coinName" placeholder="Pollo Monedas"></label>
+      <label class="field" style="max-width:170px"><span>Letra en la moneda</span><input type="text" data-c="coinSymbol" maxlength="2" placeholder="P"></label></div>
     <label class="field"><span>PIN del host</span><input type="text" data-c="pin"></label>
     <label class="row" style="margin-top:12px"><input type="checkbox" id="allowDoodle" ${c.allowDoodle === false ? '' : 'checked'}> Permitir garabatos sobre la pantalla compartida</label>
     <div class="now-label" style="margin-top:20px">Cámara del presentador</div>

@@ -631,3 +631,4 @@ details.fold[open] .fold-hint { display: none; }
 @keyframes cdpop { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 
 input[type=datetime-local] { color-scheme: dark; }
+.coin i.two { font-size: .62em; letter-spacing: -.04em; }
