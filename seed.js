@@ -49,7 +49,7 @@ window.POLLO_SEED_SHOW = [
     ['Frescoleche Milán Menta', 'El que diga que la probó está mintiendo y lo sabe']
   ] },
   { type: 'auction', title: 'Subasta de calentamiento', subtitle: 'Para ir entendiendo cómo funciona esto', seconds: 20, nominees: [
-    ['Voto doble', 'Tu voto cuenta doble en la próxima votación', 'double'],
+    ['Voto triple', 'Tu voto vale triple en la votación que elijas', 'triple'],
     ['Caja misteriosa', 'Nadie sabe qué hay adentro. Ni nosotros.', 'mystery'],
     ['Escudo', 'Nadie te puede robar el resto de la noche', 'shield'],
     ['Sombrero', 'Un sombrero sobre tu avatar el resto de la noche, en todas las pantallas', 'hat']
@@ -60,7 +60,7 @@ window.POLLO_SEED_SHOW = [
   { type: 'auction', title: 'La subasta seria', subtitle: 'Ahora sí va en serio', seconds: 20, nominees: [
     ['Robo', 'Le robás 30 monedas a quien quieras. Salvo que tenga escudo.', 'steal'],
     ['Vandalismo', 'Le dibujás encima del avatar a alguien. Así queda toda la noche.', 'vandal'],
-    ['Voto doble', 'Tu voto cuenta doble en la próxima votación', 'double'],
+    ['Gran atraco', 'Le robás el 50% de las monedas a quien quieras. Nadie sabe cuánto se llevó.', 'steal_p50'],
     ['Emoji exclusivo', 'Una reacción que solo vos podés mandar', 'emoji'],
     ['Mecenas', 'Tu nombre queda para siempre en el Salón de la Fama', 'patron']
   ] },

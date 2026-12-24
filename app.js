@@ -415,7 +415,7 @@ async function computeResults(catId) {
   const votes = (await DB.get('votes/' + catId)) || {};
   const effects = (await DB.get('effects')) || {};
   const counts = Object.fromEntries(cands.map(c => [c.id, 0]));
-  Object.entries(votes).forEach(([u, v]) => { if (v && v.pick && v.pick in counts) counts[v.pick] += (effects[u] && effects[u].double === catId) ? 2 : 1; });
+  Object.entries(votes).forEach(([u, v]) => { if (v && v.pick && v.pick in counts) counts[v.pick] += voteWeight(effects[u], catId); });
   const ranking = cands.map(c => ({ id: c.id, name: c.name, votes: counts[c.id] })).sort((a, b) => b.votes - a.votes);
   const groups = [];
   ranking.forEach(r => { const g = groups[groups.length - 1]; if (g && g.votes === r.votes) g.ids.push(r.id); else groups.push({ votes: r.votes, ids: [r.id] }); });
@@ -470,7 +470,10 @@ const START_COINS = 100;
 const EFFECTS = {
   double: 'Voto doble en la próxima votación',
   shield: 'Escudo contra robos',
+  triple: 'Voto triple (solo subasta)',
   steal: 'Robar 30 monedas',
+  steal_p: 'Atraco del 25%',
+  steal_p50: 'Gran atraco del 50%',
   vandal: 'Vandalizar un avatar',
   mystery: 'Caja misteriosa',
   patron: 'Mecenas del Salón de la Fama',
@@ -544,6 +547,15 @@ function coinsOf(u) { const b = coinBalances(); return b[u] ?? START_COINS; }
 function COIN() { return String((S.config && S.config.coinName) || '').trim() || 'Pollo Monedas'; }
 function COIN_SYM() { return String((S.config && S.config.coinSymbol) || '').trim().slice(0, 2) || COIN().charAt(0).toUpperCase(); }
 function coinHTML(n, size = 'm') { const y = COIN_SYM(); return `<span class="coin coin-${size}"><i${y.length > 1 ? ' class="two"' : ''}>${esc(y)}</i>${n}</span>`; }
+function voteWeight(ef, catId) { if (!ef) return 1; return Math.max(1, ef.double === catId ? 2 : 1, ef.mult && ef.mult.cat === catId ? ef.mult.x || 1 : 1); }
+// an activated double or triple vote that still has not been counted
+function activeMult(u) {
+  const ef = (S.effects && S.effects[u]) || {}, done = c => S.results && S.results[c];
+  if (ef.mult && ef.mult.cat && getCat(ef.mult.cat) && !done(ef.mult.cat)) return ef.mult;
+  if (ef.double && getCat(ef.double) && !done(ef.double)) return { x: 2, cat: ef.double };
+  return null;
+}
+function multText(m) { const open = curCat(); return `Voto ${m.x === 3 ? 'triple' : 'doble'} activo ${open && open.id === m.cat ? 'en esta votación' : 'para la próxima votación'}`; }
 function nextVoteCatAfter(catId) {
   const list = catsSorted(); const i = list.findIndex(c => c.id === catId);
   const n = list.slice(i + 1).find(c => c.type === 'classic' || c.type === 'draw');
@@ -563,39 +575,9 @@ async function resolveAuction(catId, idx) {
   if (win) {
     o['ledger/' + newId()] = { u: win.u, amt: -win.a, why: 'Subasta: ' + (it.name || ''), t: DB.now() };
     let eff = res.effect;
-    if (eff === 'mystery') {
-      const pool = [
-        { k: 'coins', n: 60, note: 'La caja tenía 60 monedas.' },
-        { k: 'refund', note: 'La caja le devuelve todo lo que pagó.' },
-        { k: 'double', note: 'La caja tenía un voto doble.' },
-        { k: 'shield', note: 'La caja tenía un escudo contra robos.' },
-        { k: 'steal', note: 'La caja tenía un robo gratis.' },
-        { k: 'rubber', note: 'Un pollo de hule. Lo va a cargar debajo de su avatar el resto de la noche.' },
-        { k: 'hat', note: 'La caja tenía un sombrero.' },
-        { k: 'emoji', note: 'La caja tenía un emoji exclusivo.' },
-        { k: 'none', note: 'Una nota que dice "gracias por participar".' }
-      ];
-      const pick = pool[Math.floor(Math.random() * pool.length)];
-      res.note = pick.note;
-      if (pick.k === 'coins') o['ledger/' + newId() + 'm'] = { u: win.u, amt: pick.n, why: 'Caja misteriosa', t: DB.now() };
-      if (pick.k === 'refund') o['ledger/' + newId() + 'r'] = { u: win.u, amt: win.a, why: 'Caja misteriosa: reembolso', t: DB.now() };
-      eff = ['double', 'shield', 'steal'].includes(pick.k) ? pick.k : null;
-      if (pick.k === 'rubber') o[`effects/${win.u}/rubber`] = true;
-      if (pick.k === 'hat') { const h = HATS[Math.floor(Math.random() * HATS.length)]; o[`effects/${win.u}/hats/${newId()}`] = { h, t: DB.now() }; res.note = `La caja tenía un sombrero: ${HAT_NAMES[h] || h}`; }
-      if (pick.k === 'emoji') {
-        const free = SPECIAL_EMOJIS.filter(e => !takenEmojis().includes(e));
-        if (free.length) { const e = free[Math.floor(Math.random() * free.length)]; o[`effects/${win.u}/emoji`] = e; res.note = `La caja tenía un emoji exclusivo: ${e}. Nadie más lo puede usar.`; }
-        else { o['ledger/' + newId() + 'e'] = { u: win.u, amt: 30, why: 'Caja misteriosa', t: DB.now() }; res.note = 'Se acabaron los emojis exclusivos. Le tocan 30 monedas.'; }
-      }
-    }
-    if (eff === 'double') {
-      const nx = nextVoteCatAfter(catId);
-      if (nx) { o[`effects/${win.u}/double`] = nx; res.note = res.note || `Su voto vale doble en "${getCat(nx).title}".`; }
-      else res.note = res.note || 'Ya no quedan votaciones. Pésima inversión.';
-    }
-    if (eff === 'shield') { o[`effects/${win.u}/inv/${newId()}`] = { k: 'shield', ch: SHOP.shield.ch, t: DB.now() }; res.note = res.note || `Escudo con ${SHOP.shield.ch} cargas en su inventario.`; }
-    if (eff === 'steal') { o[`effects/${win.u}/pending/steal`] = { type: 'steal', item: it.name || '' }; res.note = res.note || 'Ahora elige a quién robarle 30 monedas.'; }
-    if (eff === 'vandal') { o[`effects/${win.u}/pending/vandal`] = { type: 'vandal', item: it.name || '' }; res.note = 'Ahora elige a quién le dibuja encima del avatar.'; }
+    if (eff === 'mystery') { o[`effects/${win.u}/inv/${newId()}`] = { k: 'mystery', paid: win.a, t: DB.now() }; res.note = 'Se la guarda cerrada en su inventario. La abre cuando quiera.'; eff = null; }
+    const toInv = { double: ['double', 'Voto doble guardado en su inventario. Lo activa cuando quiera.'], triple: ['triple', 'Voto triple guardado en su inventario. Lo activa cuando quiera.'], shield: ['shield', `Escudo con ${SHOP.shield.ch} cargas en su inventario.`], steal: ['steal_a', 'Robo de 30 monedas guardado en su inventario.'], steal_p: ['steal_p', 'Atraco del 25% guardado en su inventario.'], steal_p50: ['steal_p50', 'Gran atraco del 50% guardado en su inventario.'], vandal: ['vandal', 'Vandalismo guardado en su inventario. Lo usa cuando quiera.'] };
+    if (toInv[eff]) { const [k, note] = toInv[eff]; o[`effects/${win.u}/inv/${newId()}`] = { k, ...(k === 'shield' ? { ch: SHOP.shield.ch } : {}), t: DB.now() }; res.note = note; }
     if (eff === 'hat') { o[`effects/${win.u}/pending/hat`] = { type: 'hat' }; res.note = 'Ahora elige su sombrero.'; }
     if (eff === 'emoji') { o[`effects/${win.u}/pending/emoji`] = { type: 'emoji' }; res.note = 'Ahora elige su emoji exclusivo.'; }
     if (eff === 'patron') { o[`hall/${S.config.year || new Date().getFullYear()}/patron`] = { title: 'Mecenas de los Pollo Awards', nominees: [], winner: playerName(win.u), img: '', order: 99999 }; res.note = 'Su nombre queda para siempre en el Salón de la Fama.'; }
@@ -624,19 +606,27 @@ const SHOP = {
   shield: { name: 'Escudo', desc: 'Bloquea 3 robos o sabotajes. Cuando bloquea, el atacante pierde lo que pagó.', base: 50, per: 0.3, slot: true, ch: 3 },
   steal_s: { name: 'Carterista', desc: 'Roba 15 monedas a quien elijas.', base: 20, per: 0.45, slot: true, amt: 15 },
   steal_m: { name: 'Asalto', desc: 'Roba 40 monedas a quien elijas.', base: 45, per: 0.3, slot: true, amt: 40 },
-  steal_p: { name: 'Atraco', desc: 'Roba el 25% de las monedas de quien elijas. Nadie sabe cuánto se llevó.', base: 70, per: 0.18, slot: true, pct: 25 },
-  double: { name: 'Voto doble', desc: 'Tu voto vale doble en la votación abierta o en la siguiente.', base: 35, per: 0.25, slot: true },
+  double: { name: 'Voto doble', desc: 'Guardalo y activalo cuando quieras: tu voto vale doble en la votación abierta o en la próxima.', base: 35, per: 0.25, slot: true },
   hat: { name: 'Sombrero', desc: 'Se apila encima de tu torre de sombreros. Se puede comprar varias veces.', base: 15, per: 1, keep: true },
   emoji: { name: 'Emoji exclusivo', desc: 'Un emoji de reacción que nadie más puede usar.', base: 40, per: 0.12 },
   sab_hat: { name: 'Sombrero ridículo', desc: 'Le ponés a alguien un sombrero ridículo encima de su torre. No se lo puede quitar.', base: 15, per: 0.6, sab: true },
   sab_flip: { name: 'De cabeza', desc: 'Le volteás el avatar a alguien durante 8 minutos.', base: 20, per: 0.4, sab: true },
   kaiju: { name: 'Colecta: Batalla de Kaijus', desc: 'Pozo entre todos. Cuando se llena, los dos más ricos pelean con kaijus y sueltan monedas.', base: 0, per: 1, pool: true },
-  sab_nick: { name: 'Apodo', desc: 'Le cambiás el nombre a alguien durante 8 minutos. Sale así en todas partes.', base: 25, per: 0.3, sab: true }
+  sab_nick: { name: 'Apodo', desc: 'Le cambiás el nombre a alguien durante 8 minutos. Sale así en todas partes.', base: 25, per: 0.3, sab: true },
+  // only won in auctions: they go to the inventory like the rest and are used whenever the owner wants
+  triple: { name: 'Voto triple', desc: 'Activalo cuando quieras: tu voto vale triple en la votación abierta o en la próxima.', slot: true, auction: true },
+  steal_p: { name: 'Atraco', desc: 'Roba el 25% de las monedas de quien elijas. Nadie sabe cuánto se llevó.', slot: true, pct: 25, auction: true },
+  steal_p50: { name: 'Gran atraco', desc: 'Roba el 50% de las monedas de quien elijas. Nadie sabe cuánto se llevó.', slot: true, pct: 50, auction: true },
+  steal_a: { name: 'Robo', desc: 'Roba 30 monedas a quien elijas.', slot: true, amt: 30, auction: true },
+  vandal: { name: 'Vandalismo', desc: 'Le dibujás encima del avatar a quien elijas. Se va borrando solo.', slot: true, auction: true },
+  mystery: { name: 'Caja misteriosa', desc: 'Abrila cuando quieras. Nadie sabe qué hay adentro.', slot: true, auction: true }
 };
+// what the shop can sell (auction exclusives never show up there)
+const SHOP_SALE = Object.keys(SHOP).filter(k => !SHOP[k].auction);
 const SILLY_HATS = ['🪣', '🍉', '🐔', '🍝', '🧻', '🥫', '🪴', '🦆'];
 const SAB_MS = 8 * 60 * 1000;
-const SHOP_ICON = { shield: 'ESC', steal_s: 'R15', steal_m: 'R40', steal_p: '25%', double: 'x2', hat: 'SOM', emoji: 'EMO', sab_hat: 'RID', sab_flip: 'INV', sab_nick: 'APO', kaiju: 'KJ' };
-const isSteal = k => k === 'steal_s' || k === 'steal_m' || k === 'steal_p';
+const SHOP_ICON = { shield: 'ESC', steal_s: 'R15', steal_m: 'R40', steal_p: '25%', double: 'x2', hat: 'SOM', emoji: 'EMO', sab_hat: 'RID', sab_flip: 'INV', sab_nick: 'APO', kaiju: 'KJ', triple: 'x3', steal_p50: '50%', steal_a: 'R30', vandal: 'VAN', mystery: '?' };
+const isSteal = k => String(k).startsWith('steal');
 function invOf(uid) { const inv = (S.effects && S.effects[uid] && S.effects[uid].inv) || {}; return Object.entries(inv).filter(([, v]) => v && v.k).map(([id, v]) => ({ id, ...v })).sort((a, b) => (a.t || 0) - (b.t || 0)); }
 function inPlay(k) {
   if (k === 'hat') return Object.keys(S.players || {}).reduce((n, u) => n + hatsOf(u).length, 0);
@@ -662,7 +652,7 @@ function shopStock(k) { return (S.shop && S.shop.items && S.shop.items[k] && S.s
 function logItem(e) { return DB.set('itemlog/' + newId(), { ...e, t: DB.now() }); }
 async function dropTanda(cat) {
   if (S.shop && S.shop.cat === cat.id) return; // already dropped for this step
-  const pick = cat.items && Object.keys(cat.items).filter(k => cat.items[k] && SHOP[k]).length ? Object.keys(cat.items).filter(k => cat.items[k] && SHOP[k]) : Object.keys(SHOP);
+  const pick = cat.items && Object.keys(cat.items).filter(k => cat.items[k] && SHOP_SALE.includes(k)).length ? Object.keys(cat.items).filter(k => cat.items[k] && SHOP_SALE.includes(k)) : SHOP_SALE;
   const o = { cat: cat.id, t: DB.now(), tanda: ((S.shop && S.shop.tanda) || 0) + 1, list: pick };
   pick.forEach(k => { const add = tandaStock(k); o[`items/${k}/stock`] = shopStock(k) + add; o[`items/${k}/last`] = add; });
   await DB.update('shop', o);
@@ -716,13 +706,47 @@ async function dropItem(slotId) {
   await DB.remove(`effects/${DB.uid}/inv/${slotId}`); await logItem({ u: DB.uid, k: it.k, a: 'drop' });
 }
 async function useDouble(slotId) {
-  const st = S.stage || {}, cat = curCat();
+  const it = invOf(DB.uid).find(i => i.id === slotId); if (!it) return;
+  if (activeMult(DB.uid)) return toast('Ya tenés un voto doble o triple activo. No se combinan.', 3500);
+  const st = S.stage || {}, cat = curCat(), x = it.k === 'triple' ? 3 : 2;
   const open = cat && (cat.type === 'classic' || cat.type === 'draw') && !(S.results && S.results[cat.id]) ? cat.id : null;
   const target = open || nextVoteCatAfter(st.cat || (catsSorted()[0] || {}).id) || ((catsSorted().find(c => (c.type === 'classic' || c.type === 'draw') && !(S.results && S.results[c.id])) || {}).id);
   if (!target) return toast('Ya no quedan votaciones');
-  await DB.update(`effects/${DB.uid}`, { double: target, [`inv/${slotId}`]: null });
-  await logItem({ u: DB.uid, k: 'double', a: 'use', cat: target });
-  toast(`Tu voto vale doble en "${getCat(target).title}"`, 3500);
+  await DB.update(`effects/${DB.uid}`, { mult: { x, cat: target, t: DB.now() }, [`inv/${slotId}`]: null });
+  await logItem({ u: DB.uid, k: it.k, a: 'use', cat: target });
+  // the next category is never named, so nobody learns what comes next
+  toast(`Tu voto vale ${x === 3 ? 'triple' : 'doble'} ${open ? 'en esta votación' : 'en la próxima votación'}`, 3500);
+}
+async function useVandal(slotId) {
+  const it = invOf(DB.uid).find(i => i.id === slotId); if (!it) return;
+  await DB.update(`effects/${DB.uid}`, { [`inv/${slotId}`]: null, 'pending/vandal': { type: 'vandal', item: 'Vandalismo' } });
+  toast('Elegí a quién le dibujás encima, arriba de todo');
+}
+// the mystery box stays closed in the inventory until its owner opens it
+async function openMystery(slotId) {
+  const me = DB.uid, it = invOf(me).find(i => i.id === slotId); if (!it) return;
+  const pool = [
+    { k: 'coins', note: 'tenía 60 monedas' }, { k: 'refund', note: 'le devolvió todo lo que pagó' },
+    { k: 'double', note: 'tenía un voto doble' }, { k: 'triple', note: 'tenía un voto triple' }, { k: 'shield', note: 'tenía un escudo' },
+    { k: 'steal_a', note: 'tenía un robo de 30 monedas' }, { k: 'rubber', note: 'tenía un pollo de hule que va a cargar debajo del avatar' },
+    { k: 'hat', note: 'tenía un sombrero' }, { k: 'emoji', note: 'tenía un emoji exclusivo' }, { k: 'none', note: 'tenía una nota que dice "gracias por participar"' }
+  ];
+  const pick = pool[Math.floor(Math.random() * pool.length)], o = { [`effects/${me}/inv/${slotId}`]: null };
+  let note = pick.note;
+  if (pick.k === 'coins') o['ledger/' + newId()] = { u: me, amt: 60, why: 'Caja misteriosa', t: DB.now() };
+  if (pick.k === 'refund') o['ledger/' + newId()] = { u: me, amt: it.paid || 0, why: 'Caja misteriosa: reembolso', t: DB.now() };
+  if (['double', 'triple', 'shield', 'steal_a'].includes(pick.k)) o[`effects/${me}/inv/${newId()}`] = { k: pick.k, ...(pick.k === 'shield' ? { ch: SHOP.shield.ch } : {}), t: DB.now() };
+  if (pick.k === 'rubber') o[`effects/${me}/rubber`] = true;
+  if (pick.k === 'hat') { const h = HATS[Math.floor(Math.random() * HATS.length)]; o[`effects/${me}/hats/${newId()}`] = { h, t: DB.now() }; }
+  if (pick.k === 'emoji') {
+    const free = SPECIAL_EMOJIS.filter(e => !takenEmojis().includes(e));
+    if (free.length) { const e = free[Math.floor(Math.random() * free.length)]; o[`effects/${me}/emoji`] = e; note = `tenía un emoji exclusivo: ${e}`; }
+    else { o['ledger/' + newId()] = { u: me, amt: 30, why: 'Caja misteriosa', t: DB.now() }; note = 'tenía 30 monedas'; }
+  }
+  await DB.update('', o);
+  await logItem({ u: me, k: 'mystery', a: 'use' });
+  announce(`${playerName(me)} abrió su caja misteriosa: ${note}`);
+  toast(`Tu caja ${note}`, 4500);
 }
 async function useSteal(slotId, target) {
   const me = DB.uid; const it0 = invOf(me).find(i => i.id === slotId); if (!it0 || !target || target === me) return;
@@ -860,8 +884,8 @@ function rankingHTML(sub) {
     <div class="inplay-row"><span class="kicker" style="font-size:20px">En juego ahora</span>${itemsInPlaySummary() || '<span class="inplay">Nada todavía</span>'}</div></div>`;
 }
 function shopDropHTML(cat) {
-  const list = (S.shop && S.shop.list) || Object.keys(SHOP);
-  const all = Object.keys(SHOP).filter(k => list.includes(k) || shopStock(k) > 0);
+  const list = (S.shop && S.shop.list) || SHOP_SALE;
+  const all = SHOP_SALE.filter(k => list.includes(k) || shopStock(k) > 0);
   const feed = Object.values(S.itemlog || {}).filter(l => l && l.a === 'buy' && S.shop && l.t >= S.shop.t).sort((a, b) => b.t - a.t).slice(0, 5)
     .map(l => `<div class="feed-row">${l.k === 'hat' || l.k === 'emoji' ? esc(playerName(l.u)) : 'Alguien'} compró <b>${esc(SHOP[l.k].name)}</b></div>`).join('');
   return `<div class="sc sc-shop"><div class="kicker">Tanda ${(S.shop && S.shop.tanda) || 1} en la tienda</div><h1 class="cat-title" style="font-size:72px">${esc(cat.title || 'Llegó mercancía')}</h1>${cat.subtitle ? `<p class="cat-sub">${esc(cat.subtitle)}</p>` : ''}
@@ -2449,15 +2473,15 @@ function patchBid(el, cat, idx) {
 function buildShop(el, view) {
   const me = DB.uid, inv = invOf(me), coins = coinsOf(me);
   const others = Object.keys(S.players || {}).filter(u => u !== me).sort((a, b) => playerName(a).localeCompare(playerName(b)));
-  const slots = range(INV_SLOTS).map(i => {
+  const slots = range(Math.max(INV_SLOTS, inv.length)).map(i => {
     const it = inv[i];
     if (!it) return '<div class="slot empty"><span>Espacio vacío</span></div>';
     const d = SHOP[it.k], using = view.shopUse === it.id;
-    const action = isSteal(it.k) ? `<button class="btn small red" data-use="${it.id}">Usar</button>` : it.k === 'double' ? `<button class="btn small gold" data-dbl="${it.id}">Usar</button>` : '<span class="muted" style="font-size:12px">Activo</span>';
+    const action = isSteal(it.k) ? `<button class="btn small red" data-use="${it.id}">Usar</button>` : it.k === 'double' || it.k === 'triple' ? `<button class="btn small gold" data-dbl="${it.id}">Activar</button>` : it.k === 'mystery' ? `<button class="btn small gold" data-box="${it.id}">Abrir</button>` : it.k === 'vandal' ? `<button class="btn small red" data-vd="${it.id}">Usar</button>` : '<span class="muted" style="font-size:12px">Activo</span>';
     return `<div class="slot k-${isSteal(it.k) ? 'steal' : it.k}"><div class="sico">${SHOP_ICON[it.k]}</div><div class="grow"><b>${esc(d.name)}</b>${it.ch ? `<div class="muted" style="font-size:12px">${it.ch} carga${it.ch === 1 ? '' : 's'}</div>` : ''}</div>${action}<button class="mini-btn" data-drop="${it.id}">Tirar</button>
       ${using ? `<div class="use-box"><select id="useT"><option value="">Elegí a tu víctima</option>${others.map(u => `<option value="${u}">${esc(playerName(u))}</option>`).join('')}</select><button class="btn red" id="useGo">${esc(d.name)}</button><button class="mini-btn" id="useX">Cancelar</button></div>` : ''}</div>`;
   }).join('');
-  const sale = Object.keys(SHOP).filter(k => shopStock(k) > 0 || (S.shop && (S.shop.list || []).includes(k)));
+  const sale = SHOP_SALE.filter(k => shopStock(k) > 0 || (S.shop && (S.shop.list || []).includes(k)));
   const extra = k => {
     if (view.shopPick !== k) return '';
     if (k === 'hat') return `<div class="pick-row">${HATS.map(h => `<button class="pick" data-pk="${esc(h)}">${normHat(h).startsWith('svg:') ? `<img src="${hatURL(normHat(h))}" style="width:34px" alt="">` : esc(h)}</button>`).join('')}</div>`;
@@ -2474,8 +2498,8 @@ function buildShop(el, view) {
   }).join('');
   const ef = (S.effects && S.effects[me]) || {};
   const html = `<div class="shop-head"><div>${avatarHTML(me, 54)}</div><div class="grow"><div class="p-title" style="margin:0">Tienda</div><div class="muted">Tenés ${coinHTML(coins, 's')} (solo vos lo ves)</div></div></div>
-    <div class="section-label">Tu inventario (${inv.length}/${INV_SLOTS})</div><div class="slots">${slots}</div>
-    ${ef.double && getCat(ef.double) && !(S.results && S.results[ef.double]) ? `<div class="status-ok">Voto doble activo en "${esc(getCat(ef.double).title)}"</div>` : ''}
+    <div class="section-label">Tu inventario (${inv.length}/${INV_SLOTS})</div>${inv.length > INV_SLOTS ? '<div class="hint">Te pasaste de espacios por lo que ganaste en la subasta. No podés comprar objetos que ocupen espacio hasta que uses o tires algo.</div>' : ''}<div class="slots">${slots}</div>
+    ${activeMult(me) ? `<div class="status-ok">${multText(activeMult(me))}</div>` : ''}
     <div class="section-label">Duelo de piedra, papel o tijera</div>
     ${myDuel() ? '<div class="hint">Tenés un duelo en curso arriba.</div>' : `<div class="duel-box"><div class="row" style="gap:6px"><select id="duelT" class="grow"><option value="">A quién retás</option>${others.map(u => `<option value="${u}">${esc(playerName(u))}</option>`).join('')}</select><input type="number" id="duelAmt" min="10" step="5" value="20" style="width:84px"></div><button class="btn red small" style="width:100%;margin-top:8px" id="duelGo">Retar a duelo</button><div class="muted" style="font-size:12px;margin-top:6px">Los dos ponen lo mismo y el que gana se lleva todo. Tres empates seguidos y nadie pierde.</div></div>`}
     <div class="section-label">A la venta${S.shop && S.shop.tanda ? ` (tanda ${S.shop.tanda})` : ''}</div>
@@ -2499,6 +2523,8 @@ function buildShop(el, view) {
     if (b.dataset.pk) { const k = view.shopPick; view.shopPick = null; return run(() => buyItem(k, b.dataset.pk)); }
     if (b.dataset.drop) { if (!confirm('¿Tirar este objeto? No te devuelven nada.')) return; return run(() => dropItem(b.dataset.drop)); }
     if (b.dataset.dbl) return run(() => useDouble(b.dataset.dbl));
+    if (b.dataset.box) return run(() => openMystery(b.dataset.box));
+    if (b.dataset.vd) return run(() => useVandal(b.dataset.vd));
     if (b.dataset.use) { view.shopUse = b.dataset.use; el._shopH = null; return scheduleRender(); }
     if (b.id === 'useX') { view.shopUse = null; el._shopH = null; return scheduleRender(); }
     if (b.id === 'useGo') { const t = $('#useT').value; view.useT = ''; if (!t) return toast('Elegí a alguien'); const id = view.shopUse; view.shopUse = null; return run(() => useSteal(id, t)); }
@@ -2644,11 +2670,12 @@ function buildVoting(el, cat) {
       const own = cat.type === 'draw' && c.id === DB.uid;
       return `<div class="cand" data-id="${esc(c.id)}"><div class="ci">${imgBox(himg(c)[0], c.name, cardFit(himg(c)[1]))}</div><div class="cn">${esc(own ? 'Tu dibujo' : candLabel(cat, c, false))}</div>
         <div class="cb"><button data-act="pick" ${own ? 'disabled' : ''}>Mi voto</button><button data-act="predict">Va a ganar</button></div></div>`;
-    }).join('') || '<div class="muted">No hay nominados.</div>'}</div><div data-bind="vstatus"></div>
+    }).join('') || '<div class="muted">No hay nominados.</div>'}</div><div data-bind="vstatus"></div><div data-bind="vmult"></div>
     <div class="bet-box"><div class="section-label" style="margin-top:0">Apuesta de monedas (opcional)</div>
       <div class="muted" style="font-size:12.5px">El pozo se lo reparten los que le atinen al ganador, según cuánto apostó cada uno. Mientras menos gente le apueste al ganador, más paga.</div>
       <div class="row" style="gap:6px;margin-top:8px"><select id="betPick" class="grow">${cs.map(c => `<option value="${esc(c.id)}">${esc(cat.type === 'draw' && c.id === DB.uid ? 'Tu dibujo' : candLabel(cat, c, false))}</option>`).join('')}</select><input type="number" id="betAmt" min="5" step="5" value="10" style="width:84px"></div>
       <div class="row" style="gap:6px;margin-top:8px"><button class="btn gold small grow" id="betGo">Apostar</button><button class="btn small" id="betX">Quitar apuesta</button></div><div data-bind="betstatus"></div></div>`;
+  el.addEventListener('click', e => { const b = e.target.closest('[data-vm]'); if (b && !b.disabled) { b.disabled = true; useDouble(b.dataset.vm).finally(() => { b.disabled = false; }); } });
   $('#betGo', el).onclick = () => placeBet(cat, $('#betPick', el).value, $('#betAmt', el).value);
   $('#betX', el).onclick = () => cancelBet(cat);
   $('.cands', el).onclick = e => {
@@ -2666,6 +2693,8 @@ function patchVoting(el, cat) {
   });
   const msg = v.pick && v.predict ? 'Listo. Voto y quiniela guardados. Podés cambiarlos hasta que cierre.' : v.pick ? 'Voto guardado. Te falta la quiniela.' : v.predict ? 'Quiniela guardada. Te falta votar.' : '';
   setBind(el, 'vstatus', msg ? `<div class="status-ok">${msg}</div>` : '');
+  { const m = activeMult(DB.uid), mine = invOf(DB.uid).filter(i => i.k === 'double' || i.k === 'triple');
+    setBind(el, 'vmult', m ? `<div class="status-ok">${multText(m)}</div>` : mine.length ? `<div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">${mine.map(i => `<button class="btn small gold grow" data-vm="${i.id}">Usar ${i.k === 'triple' ? 'voto triple' : 'voto doble'} aquí</button>`).join('')}</div>` : ''); }
   const bt = betsOf(cat.id)[DB.uid], bc = bt && candidates(cat).find(c => c.id === bt.pick);
   setBind(el, 'betstatus', `<div class="muted" style="margin-top:8px;font-size:13px">${bt ? `Apostaste <b>${bt.a}</b> a <b>${esc(bc ? bc.name : '')}</b>. ` : ''}Pozo actual: <b>${betPot(cat.id)}</b> monedas de ${Object.keys(betsOf(cat.id)).length} apostadores.</div>`);
 }
@@ -2871,7 +2900,7 @@ function buildCatsTab(el) {
     }
     if (type === 'auction') {
       base.seconds = 20; base.nominees = {};
-      [['Voto doble', 'Tu voto cuenta doble en la próxima votación', 'double'], ['Caja misteriosa', 'Nadie sabe qué hay adentro. Ni nosotros.', 'mystery'], ['Escudo', 'Nadie te puede robar el resto de la noche', 'shield'],
+      [['Voto triple', 'Tu voto vale triple en la votación que elijas', 'triple'], ['Gran atraco', 'Le robás el 50% de las monedas a quien quieras', 'steal_p50'], ['Caja misteriosa', 'Nadie sabe qué hay adentro. Ni nosotros.', 'mystery'], ['Escudo', 'Nadie te puede robar el resto de la noche', 'shield'],
        ['Sombrero', 'Un sombrero sobre tu avatar el resto de la noche, en todas las pantallas', 'hat'], ['Emoji exclusivo', 'Una reacción que solo vos podés mandar', 'emoji']]
         .forEach(([name, comment, effect], k) => { base.nominees['i' + k + newId()] = { name, comment, effect, img: '', order: (k + 1) * 10 }; });
     }
@@ -2984,7 +3013,7 @@ function buildCatEditor() {
       <label class="field" style="max-width:200px"><span>Segundos</span><input type="number" min="15" max="900" data-f="seconds"></label>` : ''}
     ${cat.type === 'pool' ? '<div class="row"><label class="field" style="max-width:200px"><span>Rondas</span><input type="number" min="1" max="10" data-f="rounds"></label><label class="field" style="max-width:220px"><span>Segundos para apuntar</span><input type="number" min="5" max="120" data-f="seconds"></label></div>' : ''}
     ${cat.type === 'shopdrop' ? `<div class="section-label">Qué trae esta tanda</div><p class="muted" style="font-size:13px;margin:0 0 8px">El stock y el precio se calculan solos según cuánta gente hay, cuántos de cada objeto ya están en juego y qué tan ricos andan todos. Si no marcás nada, trae de todo.</p>
-      <div class="row" style="flex-wrap:wrap;gap:8px">${Object.keys(SHOP).map(k => `<label class="row ichk"><input type="checkbox" data-item="${k}" ${cat.items && cat.items[k] ? 'checked' : ''}> ${esc(SHOP[k].name)}</label>`).join('')}</div>` : ''}
+      <div class="row" style="flex-wrap:wrap;gap:8px">${SHOP_SALE.map(k => `<label class="row ichk"><input type="checkbox" data-item="${k}" ${cat.items && cat.items[k] ? 'checked' : ''}> ${esc(SHOP[k].name)}</label>`).join('')}</div>` : ''}
     ${cat.type === 'collab' ? `<div class="section-label">La obra</div><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn small gold" id="cGif">Descargar GIF del proceso</button><button class="btn small" id="cPng">Descargar imagen final</button></div>
       <p class="muted" style="font-size:13px">El GIF repite todo lo que se fue dibujando, en orden. Se guarda mientras no uses "Limpiar pizarra" ni "Reiniciar show".</p>` : ''}
     ${cat.type === 'auction' ? '<label class="field" style="max-width:220px"><span>Segundos para ofertar</span><input type="number" min="5" max="300" data-f="seconds"></label>' : ''}
@@ -3338,7 +3367,7 @@ function renderPlayersTab(el) {
     <span class="inv-mini">${invOf(u).map(i => `<span class="ichip k-${isSteal(i.k) ? 'steal' : i.k}" title="${esc(SHOP[i.k].name)}">${esc(SHOP[i.k].name)}${i.ch ? ` ${i.ch}` : ''}</span>`).join('')}${hatsOf(u).length ? `<span class="ichip">${hatsOf(u).length} sombr.</span>` : ''}</span>
     <span class="muted">Quiniela ${oracleScores()[u] || 0} / Detective ${detectiveScores()[u] || 0}</span>${coinHTML(coinsOf(u), 's')}<button class="mini-btn" data-kick="${u}">Quitar</button></div>`).join('') || '<p class="muted">Nadie ha entrado todavía.</p>'}</div>
     <div class="card" style="margin-top:14px"><div class="now-label" style="margin-bottom:8px">Tienda y objetos</div>
-      <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:10px">${Object.keys(SHOP).map(k => `<span class="ichip">${esc(SHOP[k].name)}: ${shopStock(k)} en tienda, ${inPlay(k)} en juego, ${shopPrice(k)} c/u</span>`).join('')}</div>
+      <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:10px">${SHOP_SALE.map(k => `<span class="ichip">${esc(SHOP[k].name)}: ${shopStock(k)} en tienda, ${inPlay(k)} en juego, ${shopPrice(k)} c/u</span>`).join('')}</div>
       <div class="itemlog">${Object.values(S.itemlog || {}).filter(Boolean).sort((a, b) => b.t - a.t).slice(0, 60).map(l => `<div><span class="muted">${new Date(l.t).toLocaleTimeString('es-CR', { hour: '2-digit', minute: '2-digit' })}</span> ${esc(itemLogText(l))}</div>`).join('') || '<p class="muted">Todavía nadie ha comprado nada.</p>'}</div></div>`;
   if (el._h !== html) { el._h = html; el.innerHTML = html; $$('[data-kick]', el).forEach(b => b.onclick = () => { if (confirm(`¿Quitar a ${playerName(b.dataset.kick)}? Puede volver a entrar.`)) DB.remove('players/' + b.dataset.kick); }); }
 }
