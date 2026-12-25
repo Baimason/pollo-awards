@@ -311,10 +311,11 @@ const TYPE_LABEL = {
   raid: 'Raid contra el Kaiju',
   race: 'Carrera de pollos',
   ranking: 'Ranking de monedas',
-  countdown: 'Cuenta regresiva'
+  countdown: 'Cuenta regresiva',
+  credits: 'Créditos'
 };
-const TYPE_SHORT = { pool: 'Billar', auction: 'Subasta', classic: 'Votación', draw: 'Dibujo', guess: 'Adiviná', collab: 'Pizarra', memoriam: 'Memoriam', slide: 'Diapositiva', shopdrop: 'Tienda', ranking: 'Ranking', kaiju: 'Kaijus', pinata: 'Piñata', raid: 'Raid', race: 'Carrera', countdown: 'Cuenta' };
-const KIND_OF = { classic: 'award', draw: 'game', guess: 'game', collab: 'game', pool: 'game', auction: 'shop', shopdrop: 'shop', ranking: 'shop', kaiju: 'game', pinata: 'game', raid: 'game', race: 'game', slide: 'slide', countdown: 'slide', memoriam: 'memo' };
+const TYPE_SHORT = { pool: 'Billar', auction: 'Subasta', classic: 'Votación', draw: 'Dibujo', guess: 'Adiviná', collab: 'Pizarra', memoriam: 'Memoriam', slide: 'Diapositiva', shopdrop: 'Tienda', ranking: 'Ranking', kaiju: 'Kaijus', pinata: 'Piñata', raid: 'Raid', race: 'Carrera', countdown: 'Cuenta', credits: 'Créditos' };
+const KIND_OF = { classic: 'award', draw: 'game', guess: 'game', collab: 'game', pool: 'game', auction: 'shop', shopdrop: 'shop', ranking: 'shop', kaiju: 'game', pinata: 'game', raid: 'game', race: 'game', slide: 'slide', countdown: 'slide', credits: 'game', memoriam: 'memo' };
 const KIND_INFO = {
   award: { label: 'Premio', plural: 'premios', icon: '<path d="M7 3h10v5a5 5 0 0 1-10 0V3z"/><path d="M7 5H4v1a3 3 0 0 0 3 3M17 5h3v1a3 3 0 0 1-3 3"/><path d="M12 13v4M8 21h8M9 17h6v4H9z"/>' },
   game: { label: 'Actividad', plural: 'actividades', icon: '<rect x="2.5" y="7" width="19" height="11" rx="5.5"/><path d="M7.5 10.5v4M5.5 12.5h4"/><circle cx="15.5" cy="11.5" r=".9" fill="currentColor"/><circle cx="18" cy="13.8" r=".9" fill="currentColor"/>' },
@@ -360,6 +361,7 @@ function catSteps(cat) {
     case 'kaiju': return [s('kaiju')];
     case 'pinata': case 'raid': case 'race': return [s('mg')];
     case 'countdown': return [s('countdown')];
+    case 'credits': return [s('credits')];
     default: return [s('slide')];
   }
 }
@@ -391,6 +393,7 @@ function stepLabel(st) {
     case 'memoriam': { const n = nomineesOf(cat)[st.idx]; return `En memoria de: ${n ? n.name : ''}`; }
     case 'slide': return 'Mostrar diapositiva';
     case 'countdown': return 'Mostrar la cuenta regresiva';
+    case 'credits': return 'Pasar los créditos';
     case 'auctionBid': { const n = nomineesOf(cat)[st.idx]; return `Abrir ofertas: ${n ? n.name : ''}`; }
     case 'poolAim': return `Ronda ${st.idx}: a apuntar (arranca el tiempo)`;
     case 'poolShot': return `Ronda ${st.idx}: disparar`;
@@ -506,7 +509,16 @@ function hatHTML(h, px, i = 0) {
 }
 const HAT_IMGS = {};
 function hatImg(h) { if (!HAT_IMGS[h]) { HAT_IMGS[h] = new Image(); HAT_IMGS[h].src = hatURL(h); } return HAT_IMGS[h]; }
-const SPECIAL_EMOJIS = ['🍗', '🦄', '💀', '🥚', '🌮', '🦖', '👽', '🍍', '🎺', '🐸', '🦆', '🧀', '🪿', '🫠', '🗿', '🦩'];
+/* Emojis: the exclusive ones (bought in the shop) and everyone's reactions, both editable in Ajustes,
+   each one with an optional sound that plays on the stage when it flies */
+const EMOJI_SOUNDS = { '': 'Sin sonido', quack: 'Cuac (pato)', honk: 'Graznido (ganso)', cluck: 'Cacareo (gallina)', ribbit: 'Croac (rana)', roar: 'Rugido', toot: 'Trompeta', boing: 'Boing', pop: 'Pop', alien: 'Ovni', spooky: 'Fantasma', fart: 'Pedorreta', moo: 'Muu (vaca)', meow: 'Miau (gato)', bark: 'Guau (perro)' };
+const DEFAULT_EXCLUSIVE = [['🍗', 'cluck'], ['🦄', 'boing'], ['💀', 'spooky'], ['🥚', 'pop'], ['🌮', ''], ['🦖', 'roar'], ['👽', 'alien'], ['🍍', ''], ['🎺', 'toot'], ['🐸', 'ribbit'], ['🦆', 'quack'], ['🧀', ''], ['🪿', 'honk'], ['🫠', ''], ['🗿', ''], ['🦩', '']].map(([e, s]) => ({ e, s }));
+const DEFAULT_REACTIONS = [['😂', ''], ['👏', ''], ['🔥', ''], ['😮', ''], ['😭', ''], ['❤️', ''], ['🐔', 'cluck'], ['🤡', 'boing']].map(([e, s]) => ({ e, s }));
+function emojiSet(kind) { const v = S.config && S.config.emojiSet && S.config.emojiSet[kind]; const list = Array.isArray(v) ? v : v && typeof v === 'object' ? Object.values(v) : null; return (list && list.length ? list : kind === 'reactions' ? DEFAULT_REACTIONS : DEFAULT_EXCLUSIVE).filter(x => x && x.e); }
+function exclusiveEmojis() { return emojiSet('exclusive').map(x => x.e); }
+function reactionEmojis() { return emojiSet('reactions').map(x => x.e); }
+function emojiSoundOf(e, exclusive) { const L = exclusive ? [...emojiSet('exclusive'), ...emojiSet('reactions')] : [...emojiSet('reactions'), ...emojiSet('exclusive')]; const f = L.find(x => x.e === e); return f ? f.s || '' : ''; }
+function firstEmoji(t) { t = String(t || '').trim(); if (!t) return ''; try { return [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(t)][0].segment; } catch { return [...t][0]; } }
 function takenEmojis() { return Object.values(S.effects || {}).map(e => e && e.emoji).filter(Boolean); }
 // A rubber chicken drawn on the fly: it replaces the profile picture of whoever gets it
 let RUBBER_URL = null;
@@ -739,7 +751,7 @@ async function openMystery(slotId) {
   if (pick.k === 'rubber') o[`effects/${me}/rubber`] = true;
   if (pick.k === 'hat') { const h = HATS[Math.floor(Math.random() * HATS.length)]; o[`effects/${me}/hats/${newId()}`] = { h, t: DB.now() }; }
   if (pick.k === 'emoji') {
-    const free = SPECIAL_EMOJIS.filter(e => !takenEmojis().includes(e));
+    const free = exclusiveEmojis().filter(e => !takenEmojis().includes(e));
     if (free.length) { const e = free[Math.floor(Math.random() * free.length)]; o[`effects/${me}/emoji`] = e; note = `tenía un emoji exclusivo: ${e}`; }
     else { o['ledger/' + newId()] = { u: me, amt: 30, why: 'Caja misteriosa', t: DB.now() }; note = 'tenía 30 monedas'; }
   }
@@ -1465,6 +1477,28 @@ const SFX = {
   sad() { if (!this.on) return; const t = this.ctx.currentTime; [220, 261.6, 329.6, 293.7, 246.9].forEach((f, i) => this.tone(f, t + i * 0.55, 1.4, 'sine', 0.14)); },
   tick() { if (!this.on) return; this.tone(1200, this.ctx.currentTime, 0.06, 'square', 0.05); },
   go() { if (!this.on) return; const t = this.ctx.currentTime; this.tone(880, t, 0.15, 'square', 0.06); this.tone(1320, t + 0.18, 0.3, 'square', 0.06); },
+  // emoji sounds, all synthesized
+  emoji(name, pan = 0) {
+    if (!this.on || !this.ctx) return; const c = this.ctx, t = c.currentTime + 0.01, out = this._out(pan);
+    const osc = (type, f0, f1, t0, dur, vol, filt) => { const o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.setValueAtTime(f0, t0); if (f1) o.frequency.exponentialRampToValueAtTime(f1, t0 + dur); g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(vol, t0 + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur); let n = o.connect(g); if (filt) { const fl = c.createBiquadFilter(); fl.type = filt[0]; fl.frequency.value = filt[1]; fl.Q.value = filt[2] || 1; n = n.connect(fl); } n.connect(out); o.start(t0); o.stop(t0 + dur + 0.05); return o; };
+    const lfo = (o, rate, depth, t0, dur) => { const l = c.createOscillator(), lg = c.createGain(); l.frequency.value = rate; lg.gain.value = depth; l.connect(lg).connect(o.frequency); l.start(t0); l.stop(t0 + dur + 0.05); };
+    switch (name) {
+      case 'quack': for (let i = 0; i < 2; i++) osc('sawtooth', 620, 360, t + i * 0.2, 0.16, 0.35, ['bandpass', 1300, 3]); break;
+      case 'honk': for (let i = 0; i < 2; i++) { const o = osc('square', 340, 290, t + i * 0.32, 0.26, 0.3, ['bandpass', 950, 2.5]); lfo(o, 28, 12, t + i * 0.32, 0.26); } break;
+      case 'cluck': for (let i = 0; i < 3; i++) osc('square', 800 - i * 60, 380, t + i * 0.09, 0.07, 0.22, ['bandpass', 1400, 2]); osc('square', 950, 500, t + 0.32, 0.22, 0.25, ['bandpass', 1500, 2]); break;
+      case 'ribbit': for (let i = 0; i < 2; i++) { const o = osc('sawtooth', 190, 150, t + i * 0.18, 0.14, 0.35, ['lowpass', 900]); lfo(o, 45, 40, t + i * 0.18, 0.14); } break;
+      case 'roar': { const o = osc('sawtooth', 120, 60, t, 0.9, 0.45, ['lowpass', 700]); lfo(o, 18, 20, t, 0.9); this._burst(t, 0.8, 0.3, out, 'lowpass', 500); break; }
+      case 'toot': { const o = osc('square', 466, 0, t, 0.5, 0.2, ['lowpass', 2400]); lfo(o, 6, 8, t, 0.5); osc('square', 349, 0, t + 0.52, 0.3, 0.18, ['lowpass', 2400]); break; }
+      case 'boing': { const o = osc('sine', 180, 620, t, 0.45, 0.4); lfo(o, 22, 60, t, 0.45); break; }
+      case 'pop': osc('sine', 900, 160, t, 0.12, 0.5); break;
+      case 'alien': { const o = osc('sine', 700, 1100, t, 0.8, 0.25); lfo(o, 9, 180, t, 0.8); break; }
+      case 'spooky': { const o = osc('sine', 330, 220, t, 1.1, 0.25); lfo(o, 5, 25, t, 1.1); osc('triangle', 495, 330, t + 0.05, 1, 0.1); break; }
+      case 'fart': { const o = osc('sawtooth', 95, 70, t, 0.55, 0.45, ['lowpass', 380]); lfo(o, 32, 25, t, 0.55); break; }
+      case 'moo': { const o = osc('sawtooth', 150, 110, t, 0.9, 0.35, ['lowpass', 600]); lfo(o, 5, 6, t, 0.9); break; }
+      case 'meow': osc('triangle', 600, 900, t, 0.18, 0.3, ['bandpass', 1600, 1.5]); osc('triangle', 900, 520, t + 0.18, 0.3, 0.3, ['bandpass', 1400, 1.5]); break;
+      case 'bark': for (let i = 0; i < 2; i++) { osc('sawtooth', 420, 220, t + i * 0.22, 0.12, 0.4, ['bandpass', 900, 1.5]); this._burst(t + i * 0.22, 0.08, 0.2, out, 'bandpass', 1200, 2); } break;
+    }
+  },
   // billiards: everything is synthesized, panned by table position and scaled by impact speed
   _out(pan) {
     const c = this.ctx; if (!this.bus) { this.bus = c.createDynamicsCompressor(); this.bus.threshold.value = -18; this.bus.ratio.value = 6; const mg = c.createGain(); mg.gain.value = 0.75; this.bus.connect(mg).connect(c.destination); }
@@ -1616,6 +1650,7 @@ function stageContent() {
         <div class="lbs" style="margin-top:12px">Cada punto vale 3 ${esc(COIN())}. Bonus de 50, 30 y 20 para el podio.</div></div></div></div>`;
     }
     case 'countdown': return countdownHTML(cat);
+    case 'credits': return creditsStageHTML(cat);
     case 'slide':
       if (ytParse(cat.video)) return `<div class="sc sc-intro" style="padding-top:30px">${vidSlot('slide-vid', cat.video, cat.img ? `<img ${srcAttr(cat.img)} alt="">` : `<img src="${ytThumb(cat.video)}" alt="">`)}
         <h1 class="cat-title" style="font-size:54px;margin-top:18px">${esc(cat.title)}</h1>${cat.subtitle ? `<p class="cat-sub" style="font-size:28px;margin-top:8px">${esc(cat.subtitle)}</p>` : ''}</div>`;
@@ -1790,6 +1825,7 @@ function setBind(root, k, html) {
 function patchStage(root) {
   const st = S.stage || {}; const cat = curCat();
   applyStageBg(root);
+  if (cat && cat.type === 'credits' && root.querySelector('[data-bind="crlist"]')) setBind(root, 'crlist', creditsListHTML(cat, st.t));
   if (root.querySelector('[data-bind="crowd"]')) {
     const uids = Object.keys(S.players || {}).sort((a, b) => (S.players[a].t || 0) - (S.players[b].t || 0));
     setBind(root, 'crowd', uids.map(u => `<div class="who ${isOnline(u) ? '' : 'off'}">${avatarHTML(u, 64)}<span>${esc(playerName(u))}</span></div>`).join(''));
@@ -2156,6 +2192,10 @@ const StageView = {
       el.innerHTML = `<div class="rx-w" style="animation-duration:${(0.9 + Math.random() * 0.6).toFixed(2)}s"><div class="rx-e">${esc(r.txt)}</div>
         ${count >= 3 ? `<div class="rx-n">x${count}</div>` : `<div class="rx-name" style="background:${uidColor(r.u)}">${esc(playerName(r.u))}</div>`}</div>`;
       layer.appendChild(el); setTimeout(() => el.remove(), dur * 1000 + 200);
+      // sounds are throttled per emoji and overall so a reaction storm never turns into noise
+      const snd = emojiSoundOf(r.txt, exclusive);
+      if (snd && SFX.on) { this.sndAt = this.sndAt || {}; this.sndWin = (this.sndWin || []).filter(x => now - x < 1000);
+        if (now - (this.sndAt[r.txt] || 0) > (exclusive ? 250 : 500) && this.sndWin.length < 5) { this.sndAt[r.txt] = now; this.sndWin.push(now); SFX.emoji(snd, parseFloat(el.style.left) / 780 - 1); } }
     }
   },
   cleanup() {
@@ -2251,12 +2291,12 @@ const PlayerView = {
     const ph = (S.stage || {}).phase;
     const appeal = ['closed', 'reveal', 'guessReveal', 'guessScores'].includes(ph);
     const doodle = S.config.allowDoodle !== false;
-    const k = JSON.stringify([appeal, doodle, this.doodleOn, S.effects && S.effects[DB.uid] && S.effects[DB.uid].emoji]);
+    const k = JSON.stringify([appeal, doodle, this.doodleOn, S.effects && S.effects[DB.uid] && S.effects[DB.uid].emoji, reactionEmojis()]);
     const bar = $('#pbar');
     if (bar._k !== k) {
       bar._k = k;
       const mine = S.effects && S.effects[DB.uid] && S.effects[DB.uid].emoji;
-      bar.innerHTML = `<div class="emo-row">${mine ? `<button class="react emo exclusive" data-r="${esc(mine)}" title="Tu emoji exclusivo">${esc(mine)}</button>` : ''}${REACTIONS.map(r => `<button class="react emo" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>`
+      bar.innerHTML = `<div class="emo-row">${mine ? `<button class="react emo exclusive" data-r="${esc(mine)}" title="Tu emoji exclusivo">${esc(mine)}</button>` : ''}${reactionEmojis().map(r => `<button class="react emo" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>`
         + (appeal ? '<button class="btn red small" data-a="appeal">Apelar resultado</button>' : '')
         + (doodle ? `<button class="btn small ${this.doodleOn ? 'gold' : ''}" data-a="doodle">Garabatear</button>` : '');
       bar.onclick = e => {
@@ -2341,7 +2381,7 @@ const PlayerView = {
       intro: 'Nueva categoría', nominee: 'Conociendo a los nominados', summary: 'Ya casi se vota...',
       closed: 'Votación cerrada. <b>Mirá la pantalla.</b>', reveal: 'Revelando resultados', gallery: 'La galería',
       guessReveal: '¿Le atinaste?', guessScores: 'Resultados de la ronda', collabDone: 'Obra terminada',
-      memoriam: 'Un momento de silencio', countdown: '', poolScores: 'Resultados del billar', ranking: '¿Cómo vas? Tu saldo lo ves solo vos, en tu chip de arriba.', auctionReveal: 'Abriendo las ofertas', intro: 'Nueva categoría', slide: '', oracle: 'Premios especiales', hall: 'Salón de la Fama', end: 'Fin de la ceremonia'
+      memoriam: 'Un momento de silencio', countdown: '', credits: 'Mirá la pantalla. En la tienda podés comprar tu lugar en los créditos.', poolScores: 'Resultados del billar', ranking: '¿Cómo vas? Tu saldo lo ves solo vos, en tu chip de arriba.', auctionReveal: 'Abriendo las ofertas', intro: 'Nueva categoría', slide: '', oracle: 'Premios especiales', hall: 'Salón de la Fama', end: 'Fin de la ceremonia'
     };
     el.innerHTML = `<div class="hint">${hints[p] || ''}</div><div id="pmirror"></div><div id="pextra"></div>`;
     this.mirror = makeMirror($('#pmirror'));
@@ -2486,7 +2526,7 @@ function buildShop(el, view) {
     if (view.shopPick !== k) return '';
     if (k === 'hat') return `<div class="pick-row">${HATS.map(h => `<button class="pick" data-pk="${esc(h)}">${normHat(h).startsWith('svg:') ? `<img src="${hatURL(normHat(h))}" style="width:34px" alt="">` : esc(h)}</button>`).join('')}</div>`;
     if (SHOP[k].sab) return `<div class="use-box"><select id="sabT"><option value="">Elegí a tu víctima</option>${others.map(u => `<option value="${u}">${esc(playerName(u))}</option>`).join('')}</select>${k === 'sab_nick' ? '<input type="text" id="sabTxt" maxlength="22" placeholder="El apodo">' : ''}<button class="btn red" id="sabGo">${esc(SHOP[k].name)}</button></div>${k === 'sab_hat' ? `<div class="pick-row">${SILLY_HATS.map(h => `<button class="pick ${view.sabHat === h ? 'on' : ''}" data-sh="${esc(h)}">${esc(h)}</button>`).join('')}</div>` : ''}`;
-    if (k === 'emoji') { const free = SPECIAL_EMOJIS.filter(e => !takenEmojis().includes(e)); return `<div class="pick-row">${free.map(e => `<button class="pick" data-pk="${esc(e)}">${esc(e)}</button>`).join('') || '<span class="muted">Ya no quedan emojis libres</span>'}</div>`; }
+    if (k === 'emoji') { const free = exclusiveEmojis().filter(e => !takenEmojis().includes(e)); return `<div class="pick-row">${free.map(e => `<button class="pick" data-pk="${esc(e)}">${esc(e)}</button>`).join('') || '<span class="muted">Ya no quedan emojis libres</span>'}</div>`; }
     return '';
   };
   const kjCard = sale.includes('kaiju') && typeof Kaiju !== 'undefined' ? Kaiju.shopCard() : '';
@@ -2500,6 +2540,9 @@ function buildShop(el, view) {
   const html = `<div class="shop-head"><div>${avatarHTML(me, 54)}</div><div class="grow"><div class="p-title" style="margin:0">Tienda</div><div class="muted">Tenés ${coinHTML(coins, 's')} (solo vos lo ves)</div></div></div>
     <div class="section-label">Tu inventario (${inv.length}/${INV_SLOTS})</div>${inv.length > INV_SLOTS ? '<div class="hint">Te pasaste de espacios por lo que ganaste en la subasta. No podés comprar objetos que ocupen espacio hasta que uses o tires algo.</div>' : ''}<div class="slots">${slots}</div>
     ${activeMult(me) ? `<div class="status-ok">${multText(activeMult(me))}</div>` : ''}
+    ${catsSorted().some(c => c.type === 'credits') ? `<div class="section-label">Salí en los créditos</div><div class="duel-box"><input type="text" id="crRole" maxlength="40" placeholder="Cargo (por ejemplo: Aguatero oficial)">
+      <input type="text" id="crName" maxlength="40" placeholder="Nombre" style="margin-top:6px"><button class="btn gold" id="crGo" style="width:100%;margin-top:8px" ${coins < creditPrice() ? 'disabled' : ''}>${coins < creditPrice() ? 'No te alcanza' : `Comprar por ${creditPrice()}`}</button>
+      <div class="muted" style="font-size:12px;margin-top:6px">Sin límite: cada crédito cuesta ${creditPrice()}. Sale mezclado con los oficiales.</div></div>` : ''}
     <div class="section-label">Duelo de piedra, papel o tijera</div>
     ${myDuel() ? '<div class="hint">Tenés un duelo en curso arriba.</div>' : `<div class="duel-box"><div class="row" style="gap:6px"><select id="duelT" class="grow"><option value="">A quién retás</option>${others.map(u => `<option value="${u}">${esc(playerName(u))}</option>`).join('')}</select><input type="number" id="duelAmt" min="10" step="5" value="20" style="width:84px"></div><button class="btn red small" style="width:100%;margin-top:8px" id="duelGo">Retar a duelo</button><div class="muted" style="font-size:12px;margin-top:6px">Los dos ponen lo mismo y el que gana se lleva todo. Tres empates seguidos y nadie pierde.</div></div>`}
     <div class="section-label">A la venta${S.shop && S.shop.tanda ? ` (tanda ${S.shop.tanda})` : ''}</div>
@@ -2511,11 +2554,13 @@ function buildShop(el, view) {
   const dt = $('#duelT', el); if (dt) { dt.value = view.duelT || ''; dt.onchange = () => { view.duelT = dt.value; }; }
   const st_ = $('#sabT', el); if (st_) { st_.value = view.sabT || ''; st_.onchange = () => { view.sabT = st_.value; }; }
   const sx = $('#sabTxt', el); if (sx) { sx.value = view.sabTxt || ''; sx.oninput = () => { view.sabTxt = sx.value; }; }
+  for (const k of ['crRole', 'crName']) { const i = $('#' + k, el); if (i) { i.value = view[k] || ''; i.oninput = () => { view[k] = i.value; }; } }
   let busy = false;
   el.onclick = async e => {
     const b = e.target.closest('button'); if (!b || busy) return;
     const run = async f => { busy = true; b.disabled = true; try { await f(); } finally { busy = false; el._shopH = null; scheduleRender(); } };
     if (b.dataset.kpot) return run(() => Kaiju.contribute(+b.dataset.kpot));
+    if (b.id === 'crGo') return run(async () => { if (await buyCredit(view.crRole, view.crName)) { view.crRole = ''; view.crName = ''; } });
     if (b.id === 'duelGo') { const to = $('#duelT').value, a = $('#duelAmt').value; view.duelT = ''; return run(() => challenge(to, a)); }
     if (b.dataset.sh) { view.sabHat = b.dataset.sh; el._shopH = null; return scheduleRender(); }
     if (b.id === 'sabGo') { const to = $('#sabT').value; if (!to) return toast('Elegí a alguien'); const k = view.shopPick, txt = ($('#sabTxt') || {}).value || ''; view.shopPick = null; view.sabT = ''; view.sabTxt = ''; return run(() => buyItem(k, { to, txt, h: view.sabHat })); }
@@ -2565,7 +2610,7 @@ function renderPending() {
   const opts = others.map(u => `<option value="${esc(u)}">${esc(playerName(u))}</option>`).join('');
   if (pend.type === 'hat' || pend.type === 'emoji') {
     const isHat = pend.type === 'hat';
-    const list = isHat ? HATS : SPECIAL_EMOJIS.filter(e => !takenEmojis().includes(e));
+    const list = isHat ? HATS : exclusiveEmojis().filter(e => !takenEmojis().includes(e));
     box.innerHTML = `<div class="card pend"><div class="p-title">${isHat ? 'Elegí tu sombrero' : 'Elegí tu emoji exclusivo'}</div>
       <div class="p-sub">${isHat ? 'Lo vas a llevar encima de tu avatar toda la noche, en todas las pantallas.' : 'Solo vos lo vas a poder mandar como reacción. Los que ya tienen dueño no aparecen.'}</div>
       <div class="pick-grid">${list.map(e => `<button class="react emo" data-pick="${esc(e)}">${e.startsWith('svg:') ? `<img src="${hatURL(e)}" style="height:36px;pointer-events:none" alt="">` : esc(e)}</button>`).join('')}</div></div>`;
@@ -2838,6 +2883,7 @@ const HostView = {
       + (st.cat && st.phase === 'voting' ? '<button class="btn small" data-q="resetv">Reiniciar votos de esta categoría</button>' : '')
       + (st.cat && st.phase === 'collab' ? '<button class="btn small" data-q="clearc">Limpiar pizarra</button>' : '')
       + (st.cat && st.phase === 'collabDone' ? '<button class="btn small gold" data-q="cgif">Descargar GIF de la obra</button>' : '')
+      + (st.cat && st.phase === 'credits' ? `<button class="btn small" data-q="crrev">Revisar créditos comprados (${Object.values(S.credits || {}).filter(e => e && crFlagged(e) && !e.cens).length} marcados)</button>` : '')
       + (typeof MG !== 'undefined' && MG.meta() ? '<button class="btn small gold" data-q="mg-skip">Minijuego: saltar al final</button><button class="btn small" data-q="mg-cancel">Cancelar minijuego</button>' : '<button class="btn small" data-q="mg-pinata">Piñata</button><button class="btn small" data-q="mg-raid">Raid</button><button class="btn small" data-q="mg-race">Carrera de pollos</button>')
       + (typeof Kaiju !== 'undefined' && Kaiju.meta() ? '<button class="btn small gold" data-q="kj-final">Kaijus: ir al choque final</button><button class="btn small" data-q="kj-cancel">Cancelar la batalla</button>' : '<button class="btn small" data-q="kj-start">Batalla de Kaijus</button>')
       + (st.cat && st.phase === 'poolShot' ? '<button class="btn small gold" data-q="rp-slow">Repetir en cámara lenta</button><button class="btn small" data-q="rp-norm">Repetir a velocidad normal</button>' : '')
@@ -2850,6 +2896,7 @@ const HostView = {
       if (b.dataset.q === 'plus') DB.update('stage', { endsAt: Math.max(s.endsAt || 0, DB.now()) + 30000 });
       if (b.dataset.q === 'stop') DB.update('stage', { endsAt: DB.now() });
       if (b.dataset.q === 'resetv' && confirm('¿Borrar todos los votos de esta categoría?')) DB.remove('votes/' + s.cat);
+      if (b.dataset.q === 'crrev') { const c = getCat(s.cat); const tb = document.querySelector('.h-tabs button[data-t=cats]'); if (tb) tb.click(); if (c) { HostView.edSel = c.id; renderCatList(); buildCatEditor(); } }
       if (b.dataset.q === 'cgif') { const c = getCat(s.cat); if (c) collabGif(c).catch(err => { console.error(err); toast('No se pudo armar el GIF'); }); }
       if (b.dataset.q === 'clearc' && confirm('¿Borrar todo lo dibujado en la pizarra?')) DB.remove('collab/' + s.cat);
       if (b.dataset.q === 'doodle') { await DB.update('config', { allowDoodle: S.config.allowDoodle === false }); }
@@ -2894,6 +2941,7 @@ function buildCatsTab(el) {
     const base = { type, title: { pool: 'Billar de avatares', auction: 'Subasta de ' + COIN(), classic: 'Nueva categoría', draw: 'Dibujá...', guess: 'Adiviná quién dibujó', collab: 'Pizarra colaborativa', memoriam: 'In Memoriam', slide: 'Categoría patrocinada por' }[type] || TYPE_LABEL[type] || 'Nueva categoría', subtitle: '', proposer: '', order: max + 10 };
     if (['draw', 'guess', 'collab'].includes(type)) { base.prompt = ''; base.seconds = type === 'collab' ? 120 : 90; }
     if (type === 'pool') { base.rounds = 3; base.seconds = 15; }
+    if (type === 'credits') Object.assign(base, { title: 'Créditos', creditLines: CREDITS_TEMPLATE, price: 10, speed: 'm', autoCensor: true });
     if (type === 'countdown') {
       const ny = new Date(new Date().getFullYear() + 1, 0, 1, 0, 0, 0), pad = n => String(n).padStart(2, '0');
       Object.assign(base, { title: 'Cuenta regresiva para el año nuevo', target: `${ny.getFullYear()}-01-01T00:00`, targetTs: ny.getTime(), endText: '¡Feliz año nuevo!', font: '', color: '', size: 'l', showSec: true }); void pad;
@@ -3008,7 +3056,7 @@ function buildCatEditor() {
   el.innerHTML = `<div class="row"><div class="display grow" style="color:var(--gold);font-size:20px">${esc(TYPE_LABEL[cat.type])}</div><button class="btn small red" id="delCat">Eliminar categoría</button></div>
     <label class="field"><span>Título</span><input type="text" data-f="title"></label>
     <label class="field"><span>${cat.type === 'memoriam' ? 'Subtítulo solemne' : cat.type === 'countdown' ? 'Texto debajo de la cuenta (opcional)' : 'Comentario o chiste de la categoría'}</span><input type="text" data-f="subtitle"></label>
-    ${!['slide', 'countdown'].includes(cat.type) ? '<label class="field"><span>Propuesta por</span><input type="text" data-f="proposer" placeholder="Quién se inventó esto"></label>' : ''}
+    ${!['slide', 'countdown', 'credits'].includes(cat.type) ? '<label class="field"><span>Propuesta por</span><input type="text" data-f="proposer" placeholder="Quién se inventó esto"></label>' : ''}
     ${live ? `<label class="field"><span>${cat.type === 'collab' ? 'Tema de la pizarra' : 'Qué hay que dibujar'}</span><input type="text" data-f="prompt"></label>
       <label class="field" style="max-width:200px"><span>Segundos</span><input type="number" min="15" max="900" data-f="seconds"></label>` : ''}
     ${cat.type === 'pool' ? '<div class="row"><label class="field" style="max-width:200px"><span>Rondas</span><input type="number" min="1" max="10" data-f="rounds"></label><label class="field" style="max-width:220px"><span>Segundos para apuntar</span><input type="number" min="5" max="120" data-f="seconds"></label></div>' : ''}
@@ -3017,6 +3065,12 @@ function buildCatEditor() {
     ${cat.type === 'collab' ? `<div class="section-label">La obra</div><div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn small gold" id="cGif">Descargar GIF del proceso</button><button class="btn small" id="cPng">Descargar imagen final</button></div>
       <p class="muted" style="font-size:13px">El GIF repite todo lo que se fue dibujando, en orden. Se guarda mientras no uses "Limpiar pizarra" ni "Reiniciar show".</p>` : ''}
     ${cat.type === 'auction' ? '<label class="field" style="max-width:220px"><span>Segundos para ofertar</span><input type="number" min="5" max="300" data-f="seconds"></label>' : ''}
+    ${cat.type === 'credits' ? `<label class="field"><span>Créditos oficiales (uno por línea: Cargo | Nombre)</span><textarea data-f="creditLines" rows="10"></textarea></label>
+      <div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end"><label class="field" style="max-width:200px"><span>Precio por crédito</span><input type="number" min="1" data-f="price"></label>
+      <label class="field"><span>Velocidad</span><select data-f="speed"><option value="s">Lenta</option><option value="m">Normal</option><option value="f">Rápida</option></select></label></div>
+      <label class="row" style="margin:4px 0 10px"><input type="checkbox" id="crAuto" ${cat.autoCensor === false ? '' : 'checked'}> Censurar solas las posibles groserías con emojis (igual podés cambiarlo en cada una)</label>
+      <div class="section-label">Créditos comprados</div><p class="muted" style="font-size:13px">Se compran en la tienda del teléfono y salen mezclados al azar con los oficiales. Los que se compran mientras pasan los créditos aparecen al final.</p>
+      <div id="crRev">${creditsReviewHTML(cat)}</div>` : ''}
     ${cat.type === 'countdown' ? `<div class="row" style="gap:10px;flex-wrap:wrap"><label class="field"><span>Fecha y hora</span><input type="datetime-local" data-f="target"></label>
       <label class="field grow"><span>Mensaje al llegar a cero</span><input type="text" data-f="endText" placeholder="¡Feliz año nuevo!"></label></div>
       <div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end"><label class="field grow"><span>Letra de los números</span><select data-f="font"><option value="">La del tema (títulos)</option>${Object.keys(FONTS_DISPLAY).map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join('')}</select></label>
@@ -3035,6 +3089,14 @@ function buildCatEditor() {
     const save = debounce(() => DB.update('cats/' + cat.id, { [f]: inp.type !== 'number' ? inp.value : f === 'rounds' ? Math.min(10, Math.max(1, +inp.value || 3)) : Math.max(['auction', 'pool'].includes(cat.type) ? 5 : 15, +inp.value || (cat.type === 'auction' ? 20 : cat.type === 'pool' ? 15 : 90)) }), 350);
     inp.addEventListener('input', () => { save(); if (f === 'title') setTimeout(renderCatList, 500); });
   });
+  if (cat.type === 'credits') {
+    $('#crAuto').onchange = e => DB.update('cats/' + cat.id, { autoCensor: e.target.checked });
+    $('#crRev').onclick = e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.crc) DB.update('credits/' + b.dataset.crc, { cens: b.dataset.m });
+      if (b.dataset.crd && confirm('¿Borrar este crédito? No se devuelven las monedas.')) DB.remove('credits/' + b.dataset.crd);
+    };
+  }
   if (cat.type === 'collab') { $('#cGif').onclick = async e => { e.target.disabled = true; try { await collabGif(cat); } catch (err) { console.error(err); toast('No se pudo armar el GIF'); } e.target.disabled = false; }; $('#cPng').onclick = () => collabPng(cat); }
   if (cat.type === 'countdown') {
     $('#cdSec').onchange = e => DB.update('cats/' + cat.id, { showSec: e.target.checked });
@@ -3282,6 +3344,101 @@ setInterval(() => {
     el._live = 1; if (done) el._done = 1;
   });
 }, 250);
+/* ---------- credits: a movie-style roll; players buy their own lines in the shop ---------- */
+const CREDITS_TEMPLATE = [
+  'Dirección general | Javier Baimason', 'Desarrollado por | Baimason', 'Producción ejecutiva | El café de la oficina',
+  'Guion | Nadie, todo fue improvisado', 'Catering | Las galletas de la reunión de las 3', 'Departamento legal | Un primo que vio Suits',
+  'Control de calidad | El que siempre encuentra el bug el viernes', 'Efectos especiales | La conexión a internet',
+  'Seguridad | Un pollo sin cabeza', 'Coordinación de memes | Todo el equipo',
+  'Ningún pollo fue lastimado en esta producción | Bueno, uno', 'Agradecimiento especial | A vos, por quedarte hasta el final'
+].join('\n');
+const CR_SPEED = { s: 45, m: 70, f: 110 };
+const CR_EMOJI = ['🐔', '🙈', '🤐', '🧼', '🐷', '🌶️', '🚫'];
+// light profanity check (Spanish, Costa Rican and English); the host decides what to do with flagged lines
+const crNorm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[0@4]/g, m => ({ 0: 'o', '@': 'a', 4: 'a' })[m]).replace(/[1!]/g, 'i').replace(/3/g, 'e').replace(/\$/g, 's').replace(/[^a-zñ ]/g, '').replace(/(.)\1+/g, '$1');
+const CR_BAD_PART = ['hijueput', 'hijodeput', 'putamadre', 'mierd', 'verga', 'pichaz', 'malparid', 'cabron', 'pendej', 'joput', 'maricon', 'folar', 'fuck', 'shit', 'bitch', 'pusy', 'ashole', 'nig', 'chucha', 'carepicha', 'comemierd'].map(crNorm);
+const CR_BAD_WORD = ['hp', 'puta', 'puto', 'putas', 'putos', 'culo', 'culos', 'cono', 'polla', 'playo', 'zora', 'pera', 'pene', 'tetas', 'mamon', 'picha', 'ass', 'cock', 'dick', 'mierda'].map(crNorm);
+function crBadWord(w) { const n = crNorm(w); if (!n) return false; return CR_BAD_WORD.includes(n) || CR_BAD_PART.some(p => p.length >= 4 && n.includes(p)); }
+function crFlagged(e) { return [e.role, e.name].some(t => String(t || '').split(/\s+/).some(crBadWord)); }
+function crCensorText(t, seed) { let i = 0; return String(t || '').split(/(\s+)/).map(w => crBadWord(w) ? CR_EMOJI[(seed + i++) % CR_EMOJI.length] : w).join(''); }
+function crShown(e, id, cat) {
+  const mode = e.cens || (crFlagged(e) && cat.autoCensor !== false ? 'emoji' : 'none');
+  if (mode === 'cochino') return { role: 'Censurado por la gerencia', name: 'No seas cochino 🐷' };
+  if (mode === 'emoji') { const sd = [...id].reduce((a, c) => a + c.charCodeAt(0), 0); return { role: crCensorText(e.role, sd), name: crCensorText(e.name, sd + 3) }; }
+  return { role: e.role, name: e.name };
+}
+function crHash(id) { let h = 2166136261; for (const c of String(id)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+// official lines with the bought ones mixed in; lines bought after the roll started go at the end, so people see them appear
+function creditsEntries(cat, t0) {
+  const off = String(cat.creditLines || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [r, ...n] = l.split('|'); return { role: (r || '').trim(), name: n.join('|').trim() }; });
+  const bought = Object.entries(S.credits || {}).filter(([, e]) => e && (e.role || e.name)).sort((a, b) => (a[1].t || 0) - (b[1].t || 0));
+  const out = off.slice(), late = [];
+  for (const [id, e] of bought) {
+    const sh = { ...crShown(e, id, cat), bought: true };
+    if (t0 && (e.t || 0) > t0) late.push(sh); else out.splice(crHash(id) % (out.length + 1), 0, sh);
+  }
+  return out.concat(late);
+}
+function creditsListHTML(cat, t0) {
+  return creditsEntries(cat, t0).map(e => `<div class="cr-it">${e.role ? `<div class="cr-role">${esc(e.role)}</div>` : ''}${e.name ? `<div class="cr-name">${esc(e.name)}</div>` : ''}</div>`).join('');
+}
+function creditsStageHTML(cat) {
+  const st = S.stage || {};
+  return `<div class="sc sc-cr"><div class="cr-track" data-crt="${st.t || DB.now()}" data-sp="${CR_SPEED[cat.speed] || CR_SPEED.m}">
+    <div class="cr-head">${esc(cat.title || 'Créditos')}</div><div data-bind="crlist"></div><div class="cr-fin">FIN</div></div>
+    <div class="cr-buy">Comprá tu lugar en los créditos en la tienda: ${coinHTML(creditPrice(), 's')}</div></div>`;
+}
+function creditPrice() { const c = catsSorted().find(x => x.type === 'credits'); return Math.max(1, +(c && c.price) || 10); }
+// the roll moves with the clock, so a re-render or a late joiner lands exactly where everyone else is
+(function crLoop() {
+  document.querySelectorAll('[data-crt]').forEach(tr => {
+    const box = tr.parentElement, H = box.offsetHeight || 1080, el = (DB.now() - +tr.dataset.crt) / 1000;
+    const fin = tr.querySelector('.cr-fin'), stop = fin ? -(fin.offsetTop - H / 2 + fin.offsetHeight / 2) : -tr.offsetHeight;
+    tr.style.transform = `translateY(${Math.max(stop, H - el * (+tr.dataset.sp || 70))}px)`;
+  });
+  requestAnimationFrame(crLoop);
+})();
+async function buyCredit(role, name) {
+  role = String(role || '').trim().slice(0, 40); name = String(name || '').trim().slice(0, 40);
+  if (!role || !name) return toast('Poné el cargo y el nombre');
+  const price = creditPrice(); if (coinsOf(DB.uid) < price) return toast('No te alcanza');
+  const id = newId();
+  await DB.update('', { ['ledger/' + newId()]: { u: DB.uid, amt: -price, why: 'Créditos: ' + role, t: DB.now() }, ['credits/' + id]: { role, name, u: DB.uid, t: DB.now() } });
+  announce(`${playerName(DB.uid)} compró un lugar en los créditos`);
+  toast('Listo, salís en los créditos');
+  return true;
+}
+function creditsReviewHTML(cat) {
+  const list = Object.entries(S.credits || {}).filter(([, e]) => e).sort((a, b) => (b[1].t || 0) - (a[1].t || 0));
+  if (!list.length) return '<p class="muted">Todavía nadie compró créditos.</p>';
+  const lab = { none: 'Tal cual', emoji: 'Con emojis', cochino: 'No seas cochino' };
+  return list.map(([id, e]) => {
+    const fl = crFlagged(e), sh = crShown(e, id, cat), mode = e.cens || (fl && cat.autoCensor !== false ? 'emoji' : 'none');
+    return `<div class="cr-rev ${fl ? 'flag' : ''}"><div class="grow"><div><b>${esc(e.role)}</b>: ${esc(e.name)} <span class="muted">(${esc(playerName(e.u))})</span>${fl ? ' <span class="cr-flag">Posible grosería</span>' : ''}</div>
+      ${mode !== 'none' ? `<div class="muted" style="font-size:12.5px">En pantalla: ${esc(sh.role)}: ${esc(sh.name)}</div>` : ''}</div>
+      <div class="row" style="gap:4px;flex-wrap:wrap">${['none', 'emoji', 'cochino'].map(m => `<button class="mini-btn ${mode === m ? 'on' : ''}" data-crc="${id}" data-m="${m}">${lab[m]}</button>`).join('')}<button class="mini-btn" data-crd="${id}">Borrar</button></div></div>`;
+  }).join('');
+}
+function buildEmojiEditor() {
+  const box = $('#emoEd'); if (!box) return;
+  const opts = sel => Object.entries(EMOJI_SOUNDS).map(([k, v]) => `<option value="${k}" ${sel === k ? 'selected' : ''}>${esc(v)}</option>`).join('');
+  const sec = (kind, title, hint) => `<div class="section-label">${title}</div><p class="muted" style="font-size:12.5px;margin-top:-4px">${hint}</p>
+    <div class="emo-list">${emojiSet(kind).map((x, i) => `<div class="emo-ed" data-k="${kind}" data-i="${i}"><input type="text" class="emo-in" value="${esc(x.e)}" maxlength="16"><select class="emo-snd">${opts(x.s || '')}</select><button class="mini-btn" data-play="${i}" title="Escuchar">Escuchar</button><button class="mini-btn" data-del="${i}">Quitar</button></div>`).join('')}</div>
+    <div class="row" style="gap:6px;margin:6px 0 14px"><button class="mini-btn" data-add="${kind}">Agregar emoji</button><button class="mini-btn" data-reset="${kind}">Volver a los de fábrica</button></div>`;
+  box.innerHTML = sec('exclusive', 'Emojis exclusivos', 'Se compran en la tienda o salen en la caja misteriosa. Cada uno lo puede tener una sola persona.')
+    + sec('reactions', 'Reacciones de todos', 'Los botones que todos tienen en el teléfono para reaccionar.');
+  const read = kind => [...box.querySelectorAll(`.emo-ed[data-k="${kind}"]`)].map(r => ({ e: firstEmoji($('.emo-in', r).value), s: $('.emo-snd', r).value })).filter(x => x.e);
+  const save = kind => DB.update('config/emojiSet', { [kind]: read(kind) });
+  box.oninput = debounce(e => { const r = e.target.closest('.emo-ed'); if (r && e.target.classList.contains('emo-in')) save(r.dataset.k); }, 500);
+  box.onchange = e => { const r = e.target.closest('.emo-ed'); if (!r) return; if (e.target.classList.contains('emo-in')) e.target.value = firstEmoji(e.target.value); save(r.dataset.k); if (e.target.classList.contains('emo-snd')) { SFX.enable(); SFX.emoji(e.target.value); } };
+  box.onclick = async e => {
+    const b = e.target.closest('button'); if (!b) return; const r = b.closest('.emo-ed');
+    if (b.dataset.play !== undefined) { SFX.enable(); return SFX.emoji($('.emo-snd', r).value); }
+    if (b.dataset.del !== undefined) { const k = r.dataset.k, list = read(k); list.splice(+r.dataset.i, 1); if (!list.length) return toast('Dejá al menos uno'); await DB.update('config/emojiSet', { [k]: list }); return setTimeout(buildEmojiEditor, 80); }
+    if (b.dataset.add) { const k = b.dataset.add, list = read(k); list.push({ e: k === 'reactions' ? '🎉' : '🐙', s: '' }); await DB.update('config/emojiSet', { [k]: list }); return setTimeout(buildEmojiEditor, 80); }
+    if (b.dataset.reset && confirm('¿Volver a los emojis y sonidos de fábrica en esta lista?')) { await DB.update('config/emojiSet', { [b.dataset.reset]: null }); return setTimeout(buildEmojiEditor, 80); }
+  };
+}
 function champsModal(cat) {
   const es = hallEntries().filter(e => e.winner && e.winner !== 'Nadie');
   const bg = document.createElement('div'); bg.className = 'modal-bg';
@@ -3414,6 +3571,10 @@ function buildSettings(el) {
     <label class="field"><span>Link para entrar que se muestra en pantalla y en el QR (opcional)</span><input type="text" data-c="joinUrl" placeholder="Vacío = el link de esta página"></label>
     <p>Jugadores: <b>${esc(joinURL())}</b></p><p>Pantalla para compartir en Meet: <b>${esc(viewURL('stage'))}</b></p>
     <p class="muted">Tip: en Meet compartí la <b>pestaña</b> de la pantalla (no la ventana) y marcá "Compartir también el audio de la pestaña" para que suenen el redoble y la fanfarria. Tocá "Activar sonido" una vez.</p></div>
+    <details class="card fold" id="emoCard"><summary class="now-label">Emojis y sonidos <span class="muted fold-hint">tocá para abrir</span></summary>
+      <p class="muted" style="font-size:13px">Los sonidos suenan en la pantalla compartida cuando alguien manda ese emoji (con el sonido activado). Para cambiar un emoji, borrá el que está y pegá otro.</p>
+      <div id="emoEd"></div>
+    </details>
     <details class="card fold"><summary class="now-label">Noticias de la Batalla de Kaijus <span class="muted fold-hint">tocá para abrir</span></summary>
       <p class="muted" style="font-size:13px">Lo que sale en la barra de ÚLTIMA HORA. Una opción por línea: si hay varias, sale una al azar. Si borrás todo el texto de una caja, vuelven las de fábrica.</p>
       ${typeof KX_NEWS !== 'undefined' ? KX_NEWS.map(n => `<label class="field"><span>${esc(n.label)}${n.vars ? ` <span class="muted">(${esc(n.vars)})</span>` : ''}</span><textarea data-c="news_${n.k}" data-def="${esc(n.def.join('\n'))}" rows="${Math.min(9, Math.max(2, n.def.length))}"></textarea></label>`).join('') : ''}
@@ -3478,6 +3639,7 @@ function buildSettings(el) {
     $('#thTitle').oninput = e => saveCol('title', e.target.value);
     $('#thAcc').oninput = e => saveCol('accent', e.target.value);
     $('#thReset').onclick = async () => { await DB.update('config', { theme: { name: th().name || 'clasico' } }); setTimeout(fill, 80); }; }
+  buildEmojiEditor();
   const dimSave = debounce(v => DB.update('config', { bgDim: v }), 250);
   $('#bgDim').oninput = e => { $('#dimVal').textContent = e.target.value; dimSave(+e.target.value); };
   { const prev = () => { const sl = eventSlug($('#evName').value); $('#evPrev').innerHTML = sl ? `Link de jugadores: <b>${esc(viewURL('', sl))}</b>` : ''; };
@@ -3499,7 +3661,7 @@ function buildSettings(el) {
   if ($('#seedH')) $('#seedH').onclick = async () => { await seedHall(); toast('Historial cargado'); };
   $('#resetShow').onclick = async () => {
     if (!confirm('¿Reiniciar el show? Se borran votos, dibujos y resultados.')) return;
-    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, bids: null, auction: null, ledger: null, effects: null, announce: null, pool: null, shop: null, itemlog: null, overlay: null, bets: null, betres: null, duels: null, rain: null, kaiju: null, kpos: null, kcoins: null, kctl: null, ktap: null, kmash: null, kstat: null, kair: null, kaijuPot: null, mg: null, mgpos: null, mgin: null, mgcoins: null, mgstat: null, mgbet: null, mgmash: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
+    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, bids: null, auction: null, ledger: null, effects: null, announce: null, pool: null, shop: null, itemlog: null, overlay: null, bets: null, betres: null, duels: null, rain: null, kaiju: null, kpos: null, kcoins: null, kctl: null, ktap: null, kmash: null, kstat: null, kair: null, kaijuPot: null, credits: null, mg: null, mgpos: null, mgin: null, mgcoins: null, mgstat: null, mgbet: null, mgmash: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
     toast('Show reiniciado');
   };
   $('#wipe').onclick = async () => {
@@ -3552,6 +3714,7 @@ async function main() {
   sub('ktap', 'ktap', {});
   sub('kmash', 'kmash', {});
   sub('kair', 'kair', {});
+  sub('credits', 'credits', {});
   sub('kstat', 'kstat', {});
   sub('kaijuPot', 'kaijuPot', null);
   sub('mg', 'mg', null);
