@@ -18,6 +18,7 @@
   --ongold: #1a1200;
   --glow: #3a1f55;
   --dim: 11,7,20;
+  --oncomb: #fff;
   --display: 'Bungee', 'Impact', system-ui, sans-serif;
   --body: 'Outfit', system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
@@ -136,7 +137,7 @@ body.stage-view { overflow: hidden; background: #000; }
 .cat-sub { font-size: 36px; color: var(--text); margin: 22px 0 0; max-width: 1200px; }
 .byline { margin-top: 26px; font-size: 26px; color: var(--muted); }
 .byline b { color: var(--text); }
-.badge { display: inline-block; margin-top: 26px; background: var(--comb); color: #fff; padding: 10px 20px; border-radius: 12px; font-weight: 800; font-size: 24px; text-transform: uppercase; letter-spacing: .06em; }
+.badge { display: inline-block; margin-top: 26px; background: var(--comb); color: var(--oncomb); padding: 10px 20px; border-radius: 12px; font-weight: 800; font-size: 24px; text-transform: uppercase; letter-spacing: .06em; }
 .sc-lobby .join { display: flex; align-items: center; gap: 30px; margin-top: 36px; background: #0007; border: 2px solid var(--line); border-radius: 22px; padding: 20px 30px; text-align: left; }
 .qr { background: #fff; padding: 10px; border-radius: 12px; width: 200px; height: 200px; display: grid; place-items: center; color: #000; font-size: 14px; }
 .qr img, .qr canvas { width: 180px !important; height: 180px !important; }
@@ -261,7 +262,7 @@ body.stage-view { overflow: hidden; background: #000; }
 .h-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
 .h-tabs button { background: transparent; border: 2px solid var(--line); border-radius: 10px; padding: 8px 14px; font-weight: 600; color: var(--muted); }
 .h-tabs button.on { border-color: var(--gold); color: var(--gold); }
-.demo-banner { background: var(--comb); color: #fff; padding: 8px 14px; border-radius: 10px; font-weight: 700; font-size: 14px; margin-bottom: 12px; }
+.demo-banner { background: var(--comb); color: var(--oncomb); padding: 8px 14px; border-radius: 10px; font-weight: 700; font-size: 14px; margin-bottom: 12px; }
 .h-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; }
 @media (max-width: 1000px) { .h-grid { grid-template-columns: 1fr; } }
 .now-card .now-label { font-size: 13px; color: var(--muted); text-transform: uppercase; font-weight: 800; letter-spacing: .06em; }
@@ -360,9 +361,9 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .bidrow.win { font-size: 30px; border-color: var(--gold); background: #f5c51826; padding: 8px 14px; box-shadow: 0 0 40px #f5c51855; }
 .bidrow .tagw { font-family: var(--display); color: var(--comb); font-size: 24px; }
 @keyframes bidIn { from { opacity: 0; transform: translateX(-40px) scale(.95); } to { opacity: 1; transform: none; } }
-.auc-note { margin-top: 14px; font-size: 26px; font-weight: 700; color: var(--text); background: var(--comb); padding: 10px 18px; border-radius: 14px; display: inline-block; animation: bidIn .5s ease both; }
+.auc-note { margin-top: 14px; font-size: 26px; font-weight: 700; color: var(--oncomb); background: var(--comb); padding: 10px 18px; border-radius: 14px; display: inline-block; animation: bidIn .5s ease both; }
 .announce-slot { position: absolute; left: 0; right: 0; top: 24px; display: flex; justify-content: center; z-index: 25; pointer-events: none; }
-.announce { background: var(--comb); color: #fff; font-family: var(--display); font-size: 30px; padding: 12px 28px; border-radius: 16px; box-shadow: 0 10px 40px #000a; animation: rxPop .5s cubic-bezier(.3,1.7,.5,1) both; }
+.announce { background: var(--comb); color: var(--oncomb); font-family: var(--display); font-size: 30px; padding: 12px 28px; border-radius: 16px; box-shadow: 0 10px 40px #000a; animation: rxPop .5s cubic-bezier(.3,1.7,.5,1) both; }
 .pend { border-color: var(--comb); margin-bottom: 12px; }
 .board { flex-wrap: wrap; justify-content: center; gap: 30px; }
 .board .lb { width: 460px; }
@@ -644,7 +645,7 @@ input[type=datetime-local] { color-scheme: dark; }
 .cr-buy { position: absolute; bottom: 22px; right: 30px; background: rgba(0,0,0,.55); border: 1px solid var(--line); border-radius: 999px; padding: 10px 20px; font-size: 22px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
 .cr-rev { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 6px; }
 .cr-rev.flag { border-color: #e0452c; background: rgba(224,69,44,.08); }
-.cr-flag { background: #e0452c; color: #fff; font-size: 11px; font-weight: 800; border-radius: 6px; padding: 2px 6px; margin-left: 4px; }
+.cr-flag { white-space: nowrap; background: #e0452c; color: #fff; font-size: 11px; font-weight: 800; border-radius: 6px; padding: 2px 6px; margin-left: 4px; }
 .mini-btn.on { background: var(--gold); color: var(--ongold); border-color: var(--gold); }
 
 .emo-ed { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }

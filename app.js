@@ -116,12 +116,12 @@ function refreshFonts() {
 /* Color themes: each one overrides the CSS variables of styles.css; the host can also pick the title and accent colors */
 const THEMES = {
   clasico: { name: 'Clásico (morado y dorado)', dim: '11,7,20' },
-  plata: { name: 'Plata y negro', dim: '8,9,11', v: { bg: '#0d0e11', bg2: '#16181d', panel: '#1f2229', line: '#3b404b', gold: '#e6ebf1', gold2: '#ffffff', goldsh: '#5d6573', ongold: '#101216', comb: '#9fb4cc', blue: '#7cc7ff', text: '#f2f4f7', muted: '#9aa3b1', field: '#0b0c0f', deep: '#111317', deeper: '#07080a', panel2: '#191b20', glow: '#2b2f38' } },
-  dorado: { name: 'Negro y oro', dim: '10,8,4', v: { bg: '#0c0a06', bg2: '#17130b', panel: '#221c10', line: '#4a3c1c', gold: '#f2c14e', gold2: '#ffe08a', goldsh: '#7a5a12', ongold: '#1a1200', comb: '#e8e2d0', blue: '#e9c46a', text: '#fbf5e6', muted: '#c2b48f', field: '#0a0805', deep: '#110e08', deeper: '#070604', panel2: '#1a150c', glow: '#3a2a0e' } },
+  plata: { name: 'Plata y negro', dim: '8,9,11', v: { bg: '#0d0e11', bg2: '#16181d', panel: '#1f2229', line: '#3b404b', gold: '#e6ebf1', gold2: '#ffffff', goldsh: '#5d6573', ongold: '#101216', comb: '#9fb4cc', oncomb: '#0d0e11', blue: '#7cc7ff', text: '#f2f4f7', muted: '#9aa3b1', field: '#0b0c0f', deep: '#111317', deeper: '#07080a', panel2: '#191b20', glow: '#2b2f38' } },
+  dorado: { name: 'Negro y oro', dim: '10,8,4', v: { bg: '#0c0a06', bg2: '#17130b', panel: '#221c10', line: '#4a3c1c', gold: '#f2c14e', gold2: '#ffe08a', goldsh: '#7a5a12', ongold: '#1a1200', comb: '#e8e2d0', oncomb: '#1a1408', blue: '#e9c46a', text: '#fbf5e6', muted: '#c2b48f', field: '#0a0805', deep: '#110e08', deeper: '#070604', panel2: '#1a150c', glow: '#3a2a0e' } },
   navidad: { name: 'Navidad (verde y rojo)', dim: '6,14,10', v: { bg: '#0b1410', bg2: '#13211a', panel: '#1b2e24', line: '#2f4a3b', gold: '#f4d35e', gold2: '#fff0a8', goldsh: '#8a6d10', ongold: '#1a1200', comb: '#e63946', blue: '#8ecae6', text: '#f7f3e8', muted: '#a9c2b4', field: '#08110c', deep: '#0e1a14', deeper: '#060c09', panel2: '#15251d', glow: '#1f3d2c' } },
-  medianoche: { name: 'Azul medianoche', dim: '5,8,18', v: { bg: '#070b18', bg2: '#0f1630', panel: '#16203f', line: '#2a3a68', gold: '#7fd8ff', gold2: '#c4efff', goldsh: '#2b5f86', ongold: '#04101c', comb: '#ff6fb1', blue: '#a78bfa', text: '#eef4ff', muted: '#97a6cc', field: '#060a16', deep: '#0b1124', deeper: '#04070f', panel2: '#111a36', glow: '#1c2c5c' } }
+  medianoche: { name: 'Azul medianoche', dim: '5,8,18', v: { bg: '#070b18', bg2: '#0f1630', panel: '#16203f', line: '#2a3a68', gold: '#7fd8ff', gold2: '#c4efff', goldsh: '#2b5f86', ongold: '#04101c', comb: '#ff6fb1', oncomb: '#1a0612', blue: '#a78bfa', text: '#eef4ff', muted: '#97a6cc', field: '#060a16', deep: '#0b1124', deeper: '#04070f', panel2: '#111a36', glow: '#1c2c5c' } }
 };
-const THEME_VARS = ['bg', 'bg2', 'panel', 'line', 'gold', 'gold2', 'goldsh', 'ongold', 'comb', 'blue', 'text', 'muted', 'field', 'deep', 'deeper', 'panel2', 'glow'];
+const THEME_VARS = ['bg', 'bg2', 'panel', 'line', 'gold', 'gold2', 'goldsh', 'ongold', 'comb', 'oncomb', 'blue', 'text', 'muted', 'field', 'deep', 'deeper', 'panel2', 'glow'];
 function themeOf() { const t = (S.config && S.config.theme) || {}; return { t, P: THEMES[t.name] || THEMES.clasico }; }
 let themeKey = null;
 function refreshTheme() {
@@ -130,7 +130,7 @@ function refreshTheme() {
   THEME_VARS.forEach(v => r.removeProperty('--' + v));
   for (const [v, c] of Object.entries(P.v || {})) r.setProperty('--' + v, c);
   if (t.title) { r.setProperty('--gold', t.title); r.setProperty('--gold2', t.title); }
-  if (t.accent) r.setProperty('--comb', t.accent);
+  if (t.accent) { r.setProperty('--comb', t.accent); const h = t.accent.replace('#', ''), lum = (parseInt(h.slice(0, 2), 16) * 299 + parseInt(h.slice(2, 4), 16) * 587 + parseInt(h.slice(4, 6), 16) * 114) / 1000; r.setProperty('--oncomb', lum > 150 ? '#111' : '#fff'); }
   r.setProperty('--dim', P.dim);
   document.querySelectorAll('.stage-canvas').forEach(sc => { sc._bg = null; applyStageBg(sc.parentNode || document); });
 }
