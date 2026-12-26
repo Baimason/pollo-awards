@@ -3384,13 +3384,13 @@ function creditsEntries(cat, t0) {
   const bought = Object.entries(S.credits || {}).filter(([, e]) => e && (e.role || e.name)).sort((a, b) => (a[1].t || 0) - (b[1].t || 0));
   const out = off.slice(), late = [];
   for (const [id, e] of bought) {
-    const sh = { ...crShown(e, id, cat), bought: true };
+    const sh = { ...crShown(e, id, cat), bought: true, censBy: crMode(e, cat) !== 'none' ? e.u : null };
     if (t0 && (e.t || 0) > t0) late.push(sh); else out.splice(crHash(id) % (out.length + 1), 0, sh);
   }
   return out.concat(late);
 }
 function creditsListHTML(cat, t0) {
-  return creditsEntries(cat, t0).map(e => `<div class="cr-it">${e.role ? `<div class="cr-role">${esc(e.role)}</div>` : ''}${e.name ? `<div class="cr-name">${esc(e.name)}</div>` : ''}</div>`).join('');
+  return creditsEntries(cat, t0).map(e => `<div class="cr-it">${e.censBy ? `<div class="cr-cens">(Se le censuró este crédito a ${esc(realName(e.censBy))})</div>` : ''}${e.role ? `<div class="cr-role">${esc(e.role)}</div>` : ''}${e.name ? `<div class="cr-name">${esc(e.name)}</div>` : ''}</div>`).join('');
 }
 function creditsStageHTML(cat) {
   const st = S.stage || {};
