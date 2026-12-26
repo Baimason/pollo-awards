@@ -2941,7 +2941,7 @@ function buildCatsTab(el) {
     const base = { type, title: { pool: 'Billar de avatares', auction: 'Subasta de ' + COIN(), classic: 'Nueva categoría', draw: 'Dibujá...', guess: 'Adiviná quién dibujó', collab: 'Pizarra colaborativa', memoriam: 'In Memoriam', slide: 'Categoría patrocinada por' }[type] || TYPE_LABEL[type] || 'Nueva categoría', subtitle: '', proposer: '', order: max + 10 };
     if (['draw', 'guess', 'collab'].includes(type)) { base.prompt = ''; base.seconds = type === 'collab' ? 120 : 90; }
     if (type === 'pool') { base.rounds = 3; base.seconds = 15; }
-    if (type === 'credits') Object.assign(base, { title: 'Créditos', creditLines: CREDITS_TEMPLATE, price: 10, speed: 'm', autoCensor: true });
+    if (type === 'credits') Object.assign(base, { title: 'Créditos', creditLines: CREDITS_TEMPLATE, price: 10, speed: 's', loop: true, autoCensor: true });
     if (type === 'countdown') {
       const ny = new Date(new Date().getFullYear() + 1, 0, 1, 0, 0, 0), pad = n => String(n).padStart(2, '0');
       Object.assign(base, { title: 'Cuenta regresiva para el año nuevo', target: `${ny.getFullYear()}-01-01T00:00`, targetTs: ny.getTime(), endText: '¡Feliz año nuevo!', font: '', color: '', size: 'l', showSec: true }); void pad;
@@ -3067,8 +3067,11 @@ function buildCatEditor() {
     ${cat.type === 'auction' ? '<label class="field" style="max-width:220px"><span>Segundos para ofertar</span><input type="number" min="5" max="300" data-f="seconds"></label>' : ''}
     ${cat.type === 'credits' ? `<label class="field"><span>Créditos oficiales (uno por línea: Cargo | Nombre)</span><textarea data-f="creditLines" rows="10"></textarea></label>
       <div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end"><label class="field" style="max-width:200px"><span>Precio por crédito</span><input type="number" min="1" data-f="price"></label>
-      <label class="field"><span>Velocidad</span><select data-f="speed"><option value="s">Lenta</option><option value="m">Normal</option><option value="f">Rápida</option></select></label></div>
-      <label class="row" style="margin:4px 0 10px"><input type="checkbox" id="crAuto" ${cat.autoCensor === false ? '' : 'checked'}> Censurar solas las posibles groserías con emojis (igual podés cambiarlo en cada una)</label>
+      <label class="field"><span>Velocidad</span><select data-f="speed"><option value="xs">Muy lenta</option><option value="s">Lenta</option><option value="m">Normal</option><option value="f">Rápida</option></select></label>
+      <label class="field"><span>Al llegar al final</span><select id="crLoop"><option value="1" ${cat.loop === false ? '' : 'selected'}>Volver a empezar</option><option value="0" ${cat.loop === false ? 'selected' : ''}>Quedarse en FIN</option></select></label></div>
+      <p class="muted" style="font-size:13px;margin-top:-4px">Con "Volver a empezar" los créditos se repiten hasta que pases al siguiente paso, así da tiempo de que la gente compre y se vea.</p>
+      <label class="field"><span>Censura automática de posibles groserías</span><select id="crAuto"><option value="emoji" ${crAuto(cat) === 'emoji' ? 'selected' : ''}>Cambiar las palabras por emojis</option><option value="phrase" ${crAuto(cat) === 'rand' ? 'selected' : ''}>Cambiar todo por una frase al azar</option><option value="off" ${crAuto(cat) === 'off' ? 'selected' : ''}>Apagada (las reviso yo)</option></select></label>
+      <label class="field"><span>Frases de censura (una por línea: Cargo | Nombre)</span><textarea data-f="censorLines" data-def="${esc(CENSOR_TEMPLATE)}" rows="6"></textarea></label>
       <div class="section-label">Créditos comprados</div><p class="muted" style="font-size:13px">Se compran en la tienda del teléfono y salen mezclados al azar con los oficiales. Los que se compran mientras pasan los créditos aparecen al final.</p>
       <div id="crRev">${creditsReviewHTML(cat)}</div>` : ''}
     ${cat.type === 'countdown' ? `<div class="row" style="gap:10px;flex-wrap:wrap"><label class="field"><span>Fecha y hora</span><input type="datetime-local" data-f="target"></label>
@@ -3083,14 +3086,16 @@ function buildCatEditor() {
       ${cat.type === 'classic' ? '<button class="btn small" id="champs">Traer campeones del Salón de la Fama</button>' : ''}<button class="btn small gold" id="addNom">Agregar</button></div>
       <p class="muted" style="font-size:13px;margin:6px 0 10px">Imagen: clic para subir, arrastrá un archivo, o seleccioná el cuadro y pegá (Ctrl+V) una imagen o un link.</p><div id="noms"></div>` : ''}`;
   $$('[data-f]', el).forEach(inp => {
-    const f = inp.dataset.f; inp.value = cat[f] ?? '';
+    const f = inp.dataset.f; inp.value = cat[f] ?? (inp.dataset.def || '');
     if (f === 'color' && !cat.color) inp.value = (getComputedStyle(document.documentElement).getPropertyValue('--gold').trim() || '#f5c518');
     if (f === 'target') { inp.addEventListener('input', debounce(() => { const ts = new Date(inp.value).getTime(); if (ts) DB.update('cats/' + cat.id, { target: inp.value, targetTs: ts }); }, 350)); return; }
     const save = debounce(() => DB.update('cats/' + cat.id, { [f]: inp.type !== 'number' ? inp.value : f === 'rounds' ? Math.min(10, Math.max(1, +inp.value || 3)) : Math.max(['auction', 'pool'].includes(cat.type) ? 5 : 15, +inp.value || (cat.type === 'auction' ? 20 : cat.type === 'pool' ? 15 : 90)) }), 350);
     inp.addEventListener('input', () => { save(); if (f === 'title') setTimeout(renderCatList, 500); });
   });
   if (cat.type === 'credits') {
-    $('#crAuto').onchange = e => DB.update('cats/' + cat.id, { autoCensor: e.target.checked });
+    $('#crAuto').onchange = e => DB.update('cats/' + cat.id, { autoCensor: e.target.value === 'off' ? false : e.target.value === 'phrase' ? 'phrase' : true });
+    $('#crLoop').onchange = e => DB.update('cats/' + cat.id, { loop: e.target.value === '1' });
+    $('#crRev').onchange = e => { const sl = e.target.closest('select[data-crp]'); if (sl) DB.update('credits/' + sl.dataset.crp, { cens: sl.value }); };
     $('#crRev').onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.crc) DB.update('credits/' + b.dataset.crc, { cens: b.dataset.m });
@@ -3352,7 +3357,9 @@ const CREDITS_TEMPLATE = [
   'Seguridad | Un pollo sin cabeza', 'Coordinación de memes | Todo el equipo',
   'Ningún pollo fue lastimado en esta producción | Bueno, uno', 'Agradecimiento especial | A vos, por quedarte hasta el final'
 ].join('\n');
-const CR_SPEED = { s: 45, m: 70, f: 110 };
+const CR_SPEED = { xs: 28, s: 40, m: 55, f: 85 };
+const CENSOR_TEMPLATE = ['Censurado por la gerencia | No seas cochino 🐷', 'Recursos Humanos | Ya te estamos buscando', 'El departamento legal | Prefiere no comentar', 'Este crédito | Fue lavado con jabón 🧼', 'Tu mamá | Vos no hablás así', 'Aviso | Este es un programa familiar 🐔'].join('\n');
+function censorPhrases(cat) { const L = String(!String(cat.censorLines || '').trim() ? CENSOR_TEMPLATE : cat.censorLines).split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [r, ...n] = l.split('|'); return { role: (r || '').trim(), name: n.join('|').trim() }; }); return L.length ? L : [{ role: 'Censurado por la gerencia', name: 'No seas cochino 🐷' }]; }
 const CR_EMOJI = ['🐔', '🙈', '🤐', '🧼', '🐷', '🌶️', '🚫'];
 // light profanity check (Spanish, Costa Rican and English); the host decides what to do with flagged lines
 const crNorm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[0@4]/g, m => ({ 0: 'o', '@': 'a', 4: 'a' })[m]).replace(/[1!]/g, 'i').replace(/3/g, 'e').replace(/\$/g, 's').replace(/[^a-zñ ]/g, '').replace(/(.)\1+/g, '$1');
@@ -3361,9 +3368,12 @@ const CR_BAD_WORD = ['hp', 'puta', 'puto', 'putas', 'putos', 'culo', 'culos', 'c
 function crBadWord(w) { const n = crNorm(w); if (!n) return false; return CR_BAD_WORD.includes(n) || CR_BAD_PART.some(p => p.length >= 4 && n.includes(p)); }
 function crFlagged(e) { return [e.role, e.name].some(t => String(t || '').split(/\s+/).some(crBadWord)); }
 function crCensorText(t, seed) { let i = 0; return String(t || '').split(/(\s+)/).map(w => crBadWord(w) ? CR_EMOJI[(seed + i++) % CR_EMOJI.length] : w).join(''); }
+function crAuto(cat) { return cat.autoCensor === false ? 'off' : cat.autoCensor === 'phrase' ? 'rand' : 'emoji'; }
+function crMode(e, cat) { return e.cens === 'cochino' ? 'rand' : e.cens || (crFlagged(e) && crAuto(cat) !== 'off' ? crAuto(cat) : 'none'); }
 function crShown(e, id, cat) {
-  const mode = e.cens || (crFlagged(e) && cat.autoCensor !== false ? 'emoji' : 'none');
-  if (mode === 'cochino') return { role: 'Censurado por la gerencia', name: 'No seas cochino 🐷' };
+  const mode = crMode(e, cat);
+  // a phrase picked by the host, or one chosen at random (always the same one for the same credit)
+  if (mode === 'rand' || String(mode).startsWith('p:')) { const P = censorPhrases(cat), i = mode === 'rand' ? crHash(id) % P.length : Math.min(P.length - 1, +mode.slice(2) || 0); return P[i]; }
   if (mode === 'emoji') { const sd = [...id].reduce((a, c) => a + c.charCodeAt(0), 0); return { role: crCensorText(e.role, sd), name: crCensorText(e.name, sd + 3) }; }
   return { role: e.role, name: e.name };
 }
@@ -3384,7 +3394,7 @@ function creditsListHTML(cat, t0) {
 }
 function creditsStageHTML(cat) {
   const st = S.stage || {};
-  return `<div class="sc sc-cr"><div class="cr-track" data-crt="${st.t || DB.now()}" data-sp="${CR_SPEED[cat.speed] || CR_SPEED.m}">
+  return `<div class="sc sc-cr"><div class="cr-track" data-crt="${st.t || DB.now()}" data-sp="${CR_SPEED[cat.speed] || CR_SPEED.s}" data-loop="${cat.loop === false ? 0 : 1}">
     <div class="cr-head">${esc(cat.title || 'Créditos')}</div><div data-bind="crlist"></div><div class="cr-fin">FIN</div></div>
     <div class="cr-buy">Comprá tu lugar en los créditos en la tienda: ${coinHTML(creditPrice(), 's')}</div></div>`;
 }
@@ -3393,8 +3403,10 @@ function creditPrice() { const c = catsSorted().find(x => x.type === 'credits');
 (function crLoop() {
   document.querySelectorAll('[data-crt]').forEach(tr => {
     const box = tr.parentElement, H = box.offsetHeight || 1080, el = (DB.now() - +tr.dataset.crt) / 1000;
-    const fin = tr.querySelector('.cr-fin'), stop = fin ? -(fin.offsetTop - H / 2 + fin.offsetHeight / 2) : -tr.offsetHeight;
-    tr.style.transform = `translateY(${Math.max(stop, H - el * (+tr.dataset.sp || 70))}px)`;
+    const fin = tr.querySelector('.cr-fin'), stop = fin ? -(fin.offsetTop - H / 2 + fin.offsetHeight / 2) : -tr.offsetHeight, sp = +tr.dataset.sp || 40;
+    // with "volver a empezar" the roll holds FIN for 6 seconds and starts again, so people keep buying until the host moves on
+    const run = (H - stop) / sp, tt = tr.dataset.loop === '1' ? el % (run + 6) : el;
+    tr.style.transform = `translateY(${Math.max(stop, H - tt * sp)}px)`;
   });
   requestAnimationFrame(crLoop);
 })();
@@ -3411,12 +3423,14 @@ async function buyCredit(role, name) {
 function creditsReviewHTML(cat) {
   const list = Object.entries(S.credits || {}).filter(([, e]) => e).sort((a, b) => (b[1].t || 0) - (a[1].t || 0));
   if (!list.length) return '<p class="muted">Todavía nadie compró créditos.</p>';
-  const lab = { none: 'Tal cual', emoji: 'Con emojis', cochino: 'No seas cochino' };
+  const lab = { none: 'Tal cual', emoji: 'Con emojis' };
   return list.map(([id, e]) => {
-    const fl = crFlagged(e), sh = crShown(e, id, cat), mode = e.cens || (fl && cat.autoCensor !== false ? 'emoji' : 'none');
+    const fl = crFlagged(e), sh = crShown(e, id, cat), mode = crMode(e, cat), P = censorPhrases(cat), isP = mode === 'rand' || String(mode).startsWith('p:');
     return `<div class="cr-rev ${fl ? 'flag' : ''}"><div class="grow"><div><b>${esc(e.role)}</b>: ${esc(e.name)} <span class="muted">(${esc(playerName(e.u))})</span>${fl ? ' <span class="cr-flag">Posible grosería</span>' : ''}</div>
       ${mode !== 'none' ? `<div class="muted" style="font-size:12.5px">En pantalla: ${esc(sh.role)}: ${esc(sh.name)}</div>` : ''}</div>
-      <div class="row" style="gap:4px;flex-wrap:wrap">${['none', 'emoji', 'cochino'].map(m => `<button class="mini-btn ${mode === m ? 'on' : ''}" data-crc="${id}" data-m="${m}">${lab[m]}</button>`).join('')}<button class="mini-btn" data-crd="${id}">Borrar</button></div></div>`;
+      <div class="row" style="gap:4px;flex-wrap:wrap;align-items:center">${['none', 'emoji'].map(m => `<button class="mini-btn ${mode === m ? 'on' : ''}" data-crc="${id}" data-m="${m}">${lab[m]}</button>`).join('')}
+        <select class="cr-psel ${isP ? 'on' : ''}" data-crp="${id}"><option value="" disabled ${isP ? '' : 'selected'}>Frase de censura</option><option value="rand" ${mode === 'rand' ? 'selected' : ''}>Una al azar</option>${P.map((x, i) => `<option value="p:${i}" ${mode === 'p:' + i ? 'selected' : ''}>${esc(x.name || x.role)}</option>`).join('')}</select>
+        <button class="mini-btn" data-crd="${id}">Borrar</button></div></div>`;
   }).join('');
 }
 function buildEmojiEditor() {

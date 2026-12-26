@@ -635,12 +635,12 @@ input[type=datetime-local] { color-scheme: dark; }
 
 /* credits roll */
 .sc-cr { overflow: hidden; justify-content: flex-start; padding: 0; }
-.cr-track { position: absolute; left: 0; right: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 56px; will-change: transform; }
-.cr-head { font-family: var(--display); color: var(--gold); font-size: 110px; margin-bottom: 40px; text-shadow: 0 8px 0 rgba(0,0,0,.35); }
+.cr-track { position: absolute; left: 0; right: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 96px; will-change: transform; padding: 0 120px; }
+.cr-head { font-family: var(--display); color: var(--gold); font-size: 110px; margin-bottom: 70px; text-shadow: 0 8px 0 rgba(0,0,0,.35); }
 .cr-it { text-align: center; }
-.cr-role { font-size: 26px; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
-.cr-name { font-family: var(--display); font-size: 58px; color: var(--text); line-height: 1.1; margin-top: 4px; }
-.cr-fin { font-family: var(--display); color: var(--gold); font-size: 140px; margin: 120px 0 0; }
+.cr-role { font-size: 26px; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); font-weight: 700; margin-bottom: 14px; }
+.cr-name { font-family: var(--display); font-size: 58px; color: var(--text); line-height: 1.2; max-width: 1500px; }
+.cr-fin { font-family: var(--display); color: var(--gold); font-size: 140px; margin: 160px 0 0; }
 .cr-buy { position: absolute; bottom: 22px; right: 30px; background: rgba(0,0,0,.55); border: 1px solid var(--line); border-radius: 999px; padding: 10px 20px; font-size: 22px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
 .cr-rev { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 6px; }
 .cr-rev.flag { border-color: #e0452c; background: rgba(224,69,44,.08); }
@@ -650,3 +650,6 @@ input[type=datetime-local] { color-scheme: dark; }
 .emo-ed { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
 .emo-ed .emo-in { width: 64px; text-align: center; font-size: 24px; padding: 4px; }
 .emo-ed .emo-snd { flex: 1; min-width: 0; }
+.cr-psel { padding: 4px 8px; font-size: 12.5px; border-radius: 8px; max-width: 220px; }
+.cr-psel.on { border-color: var(--gold); color: var(--gold); }
+.cr-track > [data-bind="crlist"] { display: flex; flex-direction: column; align-items: center; gap: 90px; }
