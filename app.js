@@ -620,6 +620,8 @@ const SHOP = {
   shield: { name: 'Escudo', desc: 'Bloquea 3 robos o sabotajes. Cuando bloquea, el atacante pierde lo que pagó.', base: 50, per: 0.3, slot: true, ch: 3 },
   steal_s: { name: 'Carterista', desc: 'Roba 15 monedas a quien elijas.', base: 20, per: 0.45, slot: true, amt: 15 },
   steal_m: { name: 'Asalto', desc: 'Roba 40 monedas a quien elijas.', base: 45, per: 0.3, slot: true, amt: 40 },
+  gsteal: { name: 'Robo de regalo', desc: 'Le quitás a alguien un regalo de verdad que todavía no le entregaron. El escudo lo protege.', base: 70, per: 0.3, slot: true },
+  gswap: { name: 'Regalo cruzado', desc: 'Elegís el regalo de alguien y a quién se lo das (no a vos). Puro caos. El escudo lo protege.', base: 35, per: 0.3, slot: true },
   double: { name: 'Voto doble', desc: 'Guardalo y activalo cuando quieras: tu voto vale doble en la votación abierta o en la próxima.', base: 35, per: 0.25, slot: true },
   hat: { name: 'Sombrero', desc: 'Se apila encima de tu torre de sombreros. Se puede comprar varias veces.', base: 15, per: 1, keep: true },
   emoji: { name: 'Emoji exclusivo', desc: 'Un emoji de reacción que nadie más puede usar.', base: 40, per: 0.12 },
@@ -637,9 +639,10 @@ const SHOP = {
 };
 // what the shop can sell (auction exclusives never show up there)
 const SHOP_SALE = Object.keys(SHOP).filter(k => !SHOP[k].auction);
+const GIFT_ITEMS = ['gsteal', 'gswap'];
 const SILLY_HATS = ['🪣', '🍉', '🐔', '🍝', '🧻', '🥫', '🪴', '🦆'];
 const SAB_MS = 8 * 60 * 1000;
-const SHOP_ICON = { shield: 'ESC', steal_s: 'R15', steal_m: 'R40', steal_p: '25%', double: 'x2', hat: 'SOM', emoji: 'EMO', sab_hat: 'RID', sab_flip: 'INV', sab_nick: 'APO', kaiju: 'KJ', triple: 'x3', steal_p50: '50%', steal_a: 'R30', vandal: 'VAN', mystery: '?' };
+const SHOP_ICON = { shield: 'ESC', steal_s: 'R15', steal_m: 'R40', steal_p: '25%', double: 'x2', hat: 'SOM', emoji: 'EMO', sab_hat: 'RID', sab_flip: 'INV', sab_nick: 'APO', kaiju: 'KJ', gsteal: 'R🎁', gswap: '🔀', triple: 'x3', steal_p50: '50%', steal_a: 'R30', vandal: 'VAN', mystery: '?' };
 const isSteal = k => String(k).startsWith('steal');
 function invOf(uid) { const inv = (S.effects && S.effects[uid] && S.effects[uid].inv) || {}; return Object.entries(inv).filter(([, v]) => v && v.k).map(([id, v]) => ({ id, ...v })).sort((a, b) => (a.t || 0) - (b.t || 0)); }
 function inPlay(k) {
@@ -2525,11 +2528,12 @@ function buildShop(el, view) {
     const it = inv[i];
     if (!it) return '<div class="slot empty"><span>Espacio vacío</span></div>';
     const d = SHOP[it.k], using = view.shopUse === it.id;
-    const action = isSteal(it.k) ? `<button class="btn small red" data-use="${it.id}">Usar</button>` : it.k === 'double' || it.k === 'triple' ? `<button class="btn small gold" data-dbl="${it.id}">Activar</button>` : it.k === 'mystery' ? `<button class="btn small gold" data-box="${it.id}">Abrir</button>` : it.k === 'vandal' ? `<button class="btn small red" data-vd="${it.id}">Usar</button>` : '<span class="muted" style="font-size:12px">Activo</span>';
+    const action = isSteal(it.k) ? `<button class="btn small red" data-use="${it.id}">Usar</button>` : it.k === 'double' || it.k === 'triple' ? `<button class="btn small gold" data-dbl="${it.id}">Activar</button>` : it.k === 'mystery' ? `<button class="btn small gold" data-box="${it.id}">Abrir</button>` : it.k === 'vandal' ? `<button class="btn small red" data-vd="${it.id}">Usar</button>` : it.k === 'gsteal' || it.k === 'gswap' ? `<button class="btn small red" data-gs="${it.id}">Usar</button>` : '<span class="muted" style="font-size:12px">Activo</span>';
     return `<div class="slot k-${isSteal(it.k) ? 'steal' : it.k}"><div class="sico">${SHOP_ICON[it.k]}</div><div class="grow"><b>${esc(d.name)}</b>${it.ch ? `<div class="muted" style="font-size:12px">${it.ch} carga${it.ch === 1 ? '' : 's'}</div>` : ''}</div>${action}<button class="mini-btn" data-drop="${it.id}">Tirar</button>
       ${using ? `<div class="use-box"><select id="useT"><option value="">Elegí a tu víctima</option>${others.map(u => `<option value="${u}">${esc(playerName(u))}</option>`).join('')}</select><button class="btn red" id="useGo">${esc(d.name)}</button><button class="mini-btn" id="useX">Cancelar</button></div>` : ''}</div>`;
   }).join('');
-  const sale = SHOP_SALE.filter(k => shopStock(k) > 0 || (S.shop && (S.shop.list || []).includes(k)));
+  // the gift robberies only show up when the event has physical gifts
+  const sale = SHOP_SALE.filter(k => (shopStock(k) > 0 || (S.shop && (S.shop.list || []).includes(k))) && (!GIFT_ITEMS.includes(k) || giftList().length));
   const extra = k => {
     if (view.shopPick !== k) return '';
     if (k === 'hat') return `<div class="pick-row">${HATS.map(h => `<button class="pick" data-pk="${esc(h)}">${normHat(h).startsWith('svg:') ? `<img src="${hatURL(normHat(h))}" style="width:34px" alt="">` : esc(h)}</button>`).join('')}</div>`;
@@ -2580,6 +2584,7 @@ function buildShop(el, view) {
     if (b.dataset.dbl) return run(() => useDouble(b.dataset.dbl));
     if (b.dataset.box) return run(() => openMystery(b.dataset.box));
     if (b.dataset.vd) return run(() => useVandal(b.dataset.vd));
+    if (b.dataset.gs) return giftStealModal(b.dataset.gs);
     if (b.dataset.use) { view.shopUse = b.dataset.use; el._shopH = null; return scheduleRender(); }
     if (b.id === 'useX') { view.shopUse = null; el._shopH = null; return scheduleRender(); }
     if (b.id === 'useGo') { const t = $('#useT').value; view.useT = ''; if (!t) return toast('Elegí a alguien'); const id = view.shopUse; view.shopUse = null; return run(() => useSteal(id, t)); }
@@ -2830,6 +2835,48 @@ async function buyGift(id) {
   await DB.update('', { ['ledger/' + newId()]: { u: DB.uid, amt: -(+g.price), why: 'Regalo: ' + g.name, t: DB.now() }, ['giftlog/' + newId()]: { u: DB.uid, gift: g.id, name: g.name, img: g.img || '', src: 'tienda', t: DB.now() } });
   announce(`${playerName(DB.uid)} compró un regalo de verdad: ${g.name}`);
   toast('¡Es tuyo! Reclamalo con el host');
+}
+// gifts that can still be stolen: won but not handed out yet
+function stealableGifts() { return Object.entries(S.giftlog || {}).filter(([, x]) => x && !x.done && x.u).map(([id, x]) => ({ id, ...x })); }
+function giftStealModal(slotId) {
+  const me = DB.uid, it = invOf(me).find(i => i.id === slotId); if (!it) return;
+  const swap = it.k === 'gswap', list = stealableGifts().filter(g => g.u !== me);
+  if (!list.length) return toast('Nadie tiene regalos sin entregar para robar. Guardalo para después.', 4000);
+  const others = Object.keys(S.players || {}).filter(u => u !== me);
+  const bg = document.createElement('div'); bg.className = 'modal-bg';
+  bg.innerHTML = `<div class="modal" style="max-width:440px"><div class="display" style="color:var(--gold);font-size:22px">${swap ? 'Regalo cruzado' : 'Robo de regalo'}</div>
+    <p class="muted">${swap ? 'Elegí qué regalo se mueve y quién se lo queda.' : 'Elegí qué regalo te llevás.'}</p>
+    <label class="field"><span>Regalo</span><select id="gsGift">${list.map(g => `<option value="${g.id}">${esc(g.name)}, de ${esc(realName(g.u))}</option>`).join('')}</select></label>
+    ${swap ? `<label class="field"><span>Se lo das a</span><select id="gsTo"></select></label>` : ''}
+    <div class="row" style="justify-content:flex-end;gap:8px;margin-top:10px"><button class="btn" data-x>Cancelar</button><button class="btn red" data-ok>${swap ? 'Cruzar regalo' : 'Robarlo'}</button></div></div>`;
+  document.body.appendChild(bg);
+  const fillTo = () => { const sel = $('#gsTo', bg); if (!sel) return; const g = list.find(x => x.id === $('#gsGift', bg).value); sel.innerHTML = others.filter(u => u !== g.u).map(u => `<option value="${u}">${esc(realName(u))}</option>`).join(''); };
+  fillTo(); $('#gsGift', bg).onchange = fillTo;
+  bg.onclick = async e => {
+    if (e.target === bg || e.target.dataset.x !== undefined) return bg.remove();
+    if (e.target.dataset.ok === undefined) return;
+    const gid = $('#gsGift', bg).value, to = swap ? $('#gsTo', bg).value : me;
+    if (!to) return toast('Elegí a quién se lo das');
+    e.target.disabled = true; bg.remove();
+    await useGiftSteal(slotId, gid, to);
+  };
+}
+async function useGiftSteal(slotId, gid, to) {
+  const me = DB.uid, it = invOf(me).find(i => i.id === slotId); if (!it) return;
+  const g = (S.giftlog || {})[gid]; if (!g || g.done) return toast('Ese regalo ya no se puede robar');
+  const from = g.u; if (from === to) return;
+  await DB.remove(`effects/${me}/inv/${slotId}`);
+  const sh = await tryShield(from);
+  if (sh) {
+    await logItem({ u: me, k: it.k, a: 'block', to: from });
+    return announce(`${playerName(me)} quiso ${it.k === 'gswap' ? 'cruzar' : 'robarse'} el regalo de ${playerName(from)}, pero su escudo lo protegió${sh.left == null ? '' : sh.left ? ` (le quedan ${sh.left})` : ' (se rompió)'}`);
+  }
+  // a transaction on the owner, so two thieves at once never both get it
+  const r = await DB.txn(`giftlog/${gid}/u`, cur => cur === from ? to : undefined);
+  if (!(r && r.committed)) return toast('Alguien se te adelantó con ese regalo');
+  await logItem({ u: me, k: it.k, a: 'use', to: from });
+  announce(it.k === 'gswap' ? `¡Caos! ${playerName(me)} le quitó "${g.name}" a ${playerName(from)} y se lo dio a ${playerName(to)}` : `${playerName(me)} le robó "${g.name}" a ${playerName(from)}`);
+  toast(it.k === 'gswap' ? 'Regalo cruzado' : '¡Ahora el regalo es tuyo!');
 }
 function giftShopHTML(coins) {
   const sale = giftsFor('shop'), mine = Object.values(S.giftlog || {}).filter(x => x && x.u === DB.uid);
