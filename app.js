@@ -482,6 +482,7 @@ const EFFECTS = {
   patron: 'Mecenas del Salón de la Fama',
   hat: 'Sombrero para tu avatar',
   emoji: 'Emoji exclusivo',
+  gift: 'Regalo físico (se entrega en persona)',
   custom: 'Premio libre'
 };
 const HATS = ['🎩', '👑', 'svg:cowboy', '🎓', '🧢', 'svg:party', '👒', '⛑️'];
@@ -594,6 +595,7 @@ async function resolveAuction(catId, idx) {
     if (eff === 'emoji') { o[`effects/${win.u}/pending/emoji`] = { type: 'emoji' }; res.note = 'Ahora elige su emoji exclusivo.'; }
     if (eff === 'patron') { o[`hall/${S.config.year || new Date().getFullYear()}/patron`] = { title: 'Mecenas de los Pollo Awards', nominees: [], winner: playerName(win.u), img: '', order: 99999 }; res.note = 'Su nombre queda para siempre en el Salón de la Fama.'; }
     if (eff === 'custom') res.note = it.comment || '';
+    if (eff === 'gift') { o['giftlog/' + newId()] = { u: win.u, name: it.name || 'Regalo', img: it.img || '', src: 'subasta', t: DB.now() }; res.note = 'Es un regalo de verdad: se lo entregan en persona.'; }
   }
   o[`auction/${catId}/${it.id}`] = res;
   await DB.update('', o);
@@ -743,8 +745,14 @@ async function openMystery(slotId) {
     { k: 'steal_a', note: 'tenía un robo de 30 monedas' }, { k: 'rubber', note: 'tenía un pollo de hule que va a cargar debajo del avatar' },
     { k: 'hat', note: 'tenía un sombrero' }, { k: 'emoji', note: 'tenía un emoji exclusivo' }, { k: 'none', note: 'tenía una nota que dice "gracias por participar"' }
   ];
+  if (giftsFor('box').length) pool.push({ k: 'gift' }, { k: 'gift' });
   const pick = pool[Math.floor(Math.random() * pool.length)], o = { [`effects/${me}/inv/${slotId}`]: null };
   let note = pick.note;
+  if (pick.k === 'gift') {
+    const g = await takeGift(giftsFor('box'));
+    if (g) { o['giftlog/' + newId()] = { u: me, gift: g.id, name: g.name, img: g.img || '', src: 'caja', t: DB.now() }; note = `tenía un regalo de verdad: ${g.name}`; }
+    else { o['ledger/' + newId()] = { u: me, amt: 60, why: 'Caja misteriosa', t: DB.now() }; note = 'tenía 60 monedas'; }
+  }
   if (pick.k === 'coins') o['ledger/' + newId()] = { u: me, amt: 60, why: 'Caja misteriosa', t: DB.now() };
   if (pick.k === 'refund') o['ledger/' + newId()] = { u: me, amt: it.paid || 0, why: 'Caja misteriosa: reembolso', t: DB.now() };
   if (['double', 'triple', 'shield', 'steal_a'].includes(pick.k)) o[`effects/${me}/inv/${newId()}`] = { k: pick.k, ...(pick.k === 'shield' ? { ch: SHOP.shield.ch } : {}), t: DB.now() };
@@ -2540,6 +2548,7 @@ function buildShop(el, view) {
   const html = `<div class="shop-head"><div>${avatarHTML(me, 54)}</div><div class="grow"><div class="p-title" style="margin:0">Tienda</div><div class="muted">Tenés ${coinHTML(coins, 's')} (solo vos lo ves)</div></div></div>
     <div class="section-label">Tu inventario (${inv.length}/${INV_SLOTS})</div>${inv.length > INV_SLOTS ? '<div class="hint">Te pasaste de espacios por lo que ganaste en la subasta. No podés comprar objetos que ocupen espacio hasta que uses o tires algo.</div>' : ''}<div class="slots">${slots}</div>
     ${activeMult(me) ? `<div class="status-ok">${multText(activeMult(me))}</div>` : ''}
+    ${giftShopHTML(coins)}
     ${catsSorted().some(c => c.type === 'credits') ? `<div class="section-label">Salí en los créditos</div><div class="duel-box"><input type="text" id="crRole" maxlength="40" placeholder="Cargo (por ejemplo: Aguatero oficial)">
       <input type="text" id="crName" maxlength="40" placeholder="Nombre" style="margin-top:6px"><button class="btn gold" id="crGo" style="width:100%;margin-top:8px" ${coins < creditPrice() ? 'disabled' : ''}>${coins < creditPrice() ? 'No te alcanza' : `Comprar por ${creditPrice()}`}</button>
       <div class="muted" style="font-size:12px;margin-top:6px">Sin límite: cada crédito cuesta ${creditPrice()}. Sale mezclado con los oficiales.</div></div>` : ''}
@@ -2560,6 +2569,7 @@ function buildShop(el, view) {
     const b = e.target.closest('button'); if (!b || busy) return;
     const run = async f => { busy = true; b.disabled = true; try { await f(); } finally { busy = false; el._shopH = null; scheduleRender(); } };
     if (b.dataset.kpot) return run(() => Kaiju.contribute(+b.dataset.kpot));
+    if (b.dataset.gift) return run(() => buyGift(b.dataset.gift));
     if (b.id === 'crGo') return run(async () => { if (await buyCredit(view.crRole, view.crName)) { view.crRole = ''; view.crName = ''; } });
     if (b.id === 'duelGo') { const to = $('#duelT').value, a = $('#duelAmt').value; view.duelT = ''; return run(() => challenge(to, a)); }
     if (b.dataset.sh) { view.sabHat = b.dataset.sh; el._shopH = null; return scheduleRender(); }
@@ -2799,6 +2809,76 @@ function playerHallHTML() {
 }
 
 /* =====================================================================
+   PHYSICAL GIFTS: real presents handed out in person. They can be sold in the shop,
+   come out of the mystery box, or be an auction item (effect "Regalo físico").
+   ===================================================================== */
+function giftList() { return Object.entries(S.gifts || {}).filter(([, g]) => g && g.name).map(([id, g]) => ({ id, ...g, left: g.left == null ? +g.qty || 0 : +g.left })).sort((a, b) => (a.t || 0) - (b.t || 0)); }
+function giftsFor(where) { return giftList().filter(g => g.left > 0 && (where === 'box' ? g.box : +g.price > 0)); }
+// takes one unit with a transaction so two people never get the last one
+async function takeGift(cands) {
+  for (const g of cands.slice().sort(() => Math.random() - 0.5)) {
+    const r = await DB.txn(`gifts/${g.id}/left`, v => { const n = v == null ? +g.qty || 0 : +v; return n > 0 ? n - 1 : undefined; });
+    if (r && r.committed) return g;
+  }
+  return null;
+}
+async function buyGift(id) {
+  const g = giftList().find(x => x.id === id); if (!g || !(+g.price > 0)) return;
+  if (coinsOf(DB.uid) < +g.price) return toast('No te alcanza');
+  if (!confirm(`¿Comprar "${g.name}" por ${g.price} monedas? Es un regalo de verdad y te lo entregan en persona.`)) return;
+  const got = await takeGift([g]); if (!got) return toast('Se acabó, alguien te ganó el último');
+  await DB.update('', { ['ledger/' + newId()]: { u: DB.uid, amt: -(+g.price), why: 'Regalo: ' + g.name, t: DB.now() }, ['giftlog/' + newId()]: { u: DB.uid, gift: g.id, name: g.name, img: g.img || '', src: 'tienda', t: DB.now() } });
+  announce(`${playerName(DB.uid)} compró un regalo de verdad: ${g.name}`);
+  toast('¡Es tuyo! Reclamalo con el host');
+}
+function giftShopHTML(coins) {
+  const sale = giftsFor('shop'), mine = Object.values(S.giftlog || {}).filter(x => x && x.u === DB.uid);
+  if (!sale.length && !mine.length) return '';
+  return `${mine.length ? `<div class="section-label">Tus regalos</div>${mine.map(x => `<div class="gift-mine">${x.img ? `<img ${srcAttr(x.img)} alt="">` : '<span class="gift-ico">🎁</span>'}<div class="grow"><b>${esc(x.name)}</b><div class="muted" style="font-size:12.5px">${x.done ? 'Ya te lo entregaron' : 'Pendiente: reclamalo con el host'}</div></div></div>`).join('')}` : ''}
+    ${sale.length ? `<div class="section-label">Regalos de verdad</div><div class="gift-grid">${sale.map(g => `<div class="gift-item">${g.img ? `<img class="gift-img" ${srcAttr(g.img)} alt="">` : '<div class="gift-ico big">🎁</div>'}<b>${esc(g.name)}</b>${g.desc ? `<div class="muted" style="font-size:12.5px">${esc(g.desc)}</div>` : ''}
+      <div class="muted" style="font-size:12px">${g.left === 1 ? 'Queda 1' : `Quedan ${g.left}`}</div><button class="btn small gold" data-gift="${g.id}" ${coins < +g.price ? 'disabled' : ''}>${coinHTML(g.price, 's')}</button></div>`).join('')}</div>` : ''}`;
+}
+function renderGiftsTab(el, fresh) {
+  const k = JSON.stringify([V.gifts, V.giftlog, V.players]);
+  if (!fresh && el._k === k) return;
+  if (!fresh && el.contains(document.activeElement) && document.activeElement.matches('input[type=text],input[type=number],textarea')) return;
+  el._k = k;
+  const L = giftList(), log = Object.entries(S.giftlog || {}).filter(([, x]) => x).map(([id, x]) => ({ id, ...x })).sort((a, b) => (a.t || 0) - (b.t || 0));
+  const src = { tienda: 'Tienda', subasta: 'Subasta', caja: 'Caja misteriosa' };
+  el.innerHTML = `<div class="card"><div class="now-label">Regalos físicos</div>
+      <p class="muted" style="font-size:13px">Regalos de verdad que se entregan en persona. Si les ponés precio aparecen en la tienda del teléfono; si marcás "Caja misteriosa", pueden salir ahí mientras queden. Para subastar uno, en la subasta elegí el efecto "Regalo físico" en ese objeto.</p>
+      <div id="giftCat">${L.map(g => `<div class="gift-ed" data-id="${g.id}">
+        <label class="gift-ph">${g.img ? `<img ${srcAttr(g.img)} alt="">` : '<span>Foto</span>'}<input type="file" accept="image/*" data-gph hidden></label>
+        <div class="grow"><div class="row" style="gap:8px;flex-wrap:wrap"><input type="text" data-gf="name" value="${esc(g.name)}" placeholder="Nombre del regalo" class="grow">
+          <label class="gift-num">Cantidad<input type="number" min="0" data-gf="qty" value="${+g.qty || 0}"></label><label class="gift-num">Precio en tienda<input type="number" min="0" data-gf="price" value="${+g.price || ''}" placeholder="No se vende"></label></div>
+          <input type="text" data-gf="desc" value="${esc(g.desc || '')}" placeholder="Descripción (opcional)" style="margin-top:6px">
+          <div class="row" style="gap:12px;margin-top:6px;flex-wrap:wrap;align-items:center"><label class="row" style="gap:6px"><input type="checkbox" data-gf="box" ${g.box ? 'checked' : ''}> Puede salir en la caja misteriosa</label>
+          <span class="muted" style="font-size:13px">Quedan ${g.left} de ${+g.qty || 0}</span><button class="mini-btn" data-gdel>Quitar</button></div></div></div>`).join('') || '<p class="muted">Todavía no hay regalos.</p>'}</div>
+      <button class="btn small gold" id="giftAdd" style="margin-top:8px">Agregar regalo</button></div>
+    <div class="card"><div class="now-label">Por entregar (${log.filter(x => !x.done).length})</div>
+      ${log.length ? log.map(x => `<div class="gift-log ${x.done ? 'done' : ''}"><div class="grow"><b>${esc(x.name)}</b> para <b>${esc(realName(x.u))}</b> <span class="muted">(${src[x.src] || x.src}, ${new Date(x.t || 0).toLocaleTimeString('es-CR', { hour: 'numeric', minute: '2-digit' })})</span></div>
+        <label class="row" style="gap:6px"><input type="checkbox" data-gdone="${x.id}" ${x.done ? 'checked' : ''}> Entregado</label></div>`).join('') : '<p class="muted">Nadie ganó regalos todavía.</p>'}</div>`;
+  // one pending save per field, so typing in several boxes quickly never loses one
+  const timers = el._gt || (el._gt = {}), save = (id, f, v) => { clearTimeout(timers[id + f]); timers[id + f] = setTimeout(() => DB.update('gifts/' + id, { [f]: v }), 400); };
+  el.oninput = e => {
+    const r = e.target.closest('.gift-ed'), f = e.target.dataset.gf; if (!r || !f || e.target.type === 'checkbox') return;
+    const g = (S.gifts || {})[r.dataset.id] || {};
+    if (f === 'qty') { const q = Math.max(0, Math.floor(+e.target.value || 0)), used = Math.max(0, (+g.qty || 0) - (g.left == null ? +g.qty || 0 : +g.left)), id = r.dataset.id; clearTimeout(timers[id + 'qty']); timers[id + 'qty'] = setTimeout(() => DB.update('gifts/' + id, { qty: q, left: Math.max(0, q - used) }), 400); return; }
+    save(r.dataset.id, f, f === 'price' ? Math.max(0, Math.floor(+e.target.value || 0)) : e.target.value);
+  };
+  el.onchange = async e => {
+    const r = e.target.closest('.gift-ed');
+    if (e.target.dataset.gdone) return DB.update('giftlog/' + e.target.dataset.gdone, { done: e.target.checked });
+    if (r && e.target.dataset.gf === 'box') return DB.update('gifts/' + r.dataset.id, { box: e.target.checked });
+    if (r && e.target.dataset.gph !== undefined && e.target.files[0]) { const img = await storeImage(await fileToDataURL(e.target.files[0], 640, 0.8)); await DB.update('gifts/' + r.dataset.id, { img }); el._k = null; }
+  };
+  el.onclick = async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.id === 'giftAdd') { await DB.set('gifts/' + newId(), { name: 'Regalo nuevo', desc: '', qty: 1, left: 1, price: 0, box: false, img: '', t: DB.now() }); el._k = null; return; }
+    if (b.dataset.gdel !== undefined && confirm('¿Quitar este regalo del catálogo? Los que ya se ganaron siguen en la lista de entregas.')) { await DB.remove('gifts/' + b.closest('.gift-ed').dataset.id); el._k = null; }
+  };
+}
+/* =====================================================================
    PROPOSALS: a public form where anyone sends a category with its nominees and photos;
    the host accepts (it becomes a category) or rejects each one
    ===================================================================== */
@@ -2903,7 +2983,7 @@ const HostView = {
     if (sessionStorage.getItem('pollo_host' + (EVENT ? '_' + EVENT : '')) !== String(S.config.pin)) return this.renderGate();
     if (!this._reg) { this._reg = 1; DB.regEv({ name: EVENT ? eventLabel() : 'Evento principal', t: DB.now() }).catch(() => {}); }
     if (!this.built) this.buildShell();
-    { const n = Object.values(S.proposals || {}).filter(p => p && (p.status || 'pending') === 'pending').length, b = $('#propN'); if (b) b.textContent = n ? ` (${n})` : ''; }
+    { const n = Object.values(S.proposals || {}).filter(p => p && (p.status || 'pending') === 'pending').length, b = $('#propN'); if (b) b.textContent = n ? ` (${n})` : ''; const g = Object.values(S.giftlog || {}).filter(x => x && !x.done).length, gb = $('#giftN'); if (gb) gb.textContent = g ? ` (${g})` : ''; }
     this.renderTab(false);
   },
   renderGate() {
@@ -2921,7 +3001,7 @@ const HostView = {
     app.innerHTML = `<div class="h-wrap"><div class="h-head">${logoSVG(46)}<h1>${esc(S.config.title || 'Pollo Awards')}</h1><span class="ev-badge ${EVENT ? 'side' : ''}">${EVENT ? 'Evento: ' + esc(eventLabel()) : 'Evento principal'}</span><div class="grow"></div>
       <a class="btn small" href="${viewURL('stage')}" target="_blank">Abrir pantalla para compartir</a><a class="btn small ghost" href="${viewURL('')}" target="_blank">Abrir vista de jugador</a></div>
       ${DEMO ? '<div class="demo-banner">MODO DEMO: los datos viven solo en este navegador. Para el evento real configurá Firebase en config.js (ver README).</div>' : ''}
-      <div class="h-tabs" style="margin-bottom:14px"><button data-t="show">Show</button><button data-t="cats">Categorías</button><button data-t="hall">Salón de la Fama</button><button data-t="players">Jugadores</button><button data-t="props">Propuestas<span class="tab-n" id="propN"></span></button><button data-t="settings">Ajustes</button></div>
+      <div class="h-tabs" style="margin-bottom:14px"><button data-t="show">Show</button><button data-t="cats">Categorías</button><button data-t="hall">Salón de la Fama</button><button data-t="players">Jugadores</button><button data-t="gifts">Regalos<span class="tab-n" id="giftN"></span></button><button data-t="props">Propuestas<span class="tab-n" id="propN"></span></button><button data-t="settings">Ajustes</button></div>
       <div id="htab"></div></div>`;
     $$('.h-tabs button').forEach(b => b.onclick = () => { this.tab = b.dataset.t; this.renderTab(true); });
     this.renderTab(true);
@@ -2935,6 +3015,7 @@ const HostView = {
     if (this.tab === 'hall') { if (fresh) buildHallEditor(el); return; }
     if (this.tab === 'players') return renderPlayersTab(el);
     if (this.tab === 'props') return renderPropsTab(el, fresh);
+    if (this.tab === 'gifts') return renderGiftsTab(el, fresh);
     if (this.tab === 'settings') { if (fresh) buildSettings(el); }
   },
   renderShow(el) {
@@ -3608,6 +3689,8 @@ async function optimizeImages() {
     for (const [nid, n] of Object.entries(c.nominees || {})) { visit(`cats/${cid}/nominees/${nid}/img`, n.img); visit(`cats/${cid}/nominees/${nid}/imgV`, n.imgV); }
   }
   for (const [y, m] of Object.entries(all.hall || {})) for (const [id, e] of Object.entries(m || {})) visit(`hall/${y}/${id}/img`, e.img);
+  for (const [gid, g] of Object.entries(all.gifts || {})) visit(`gifts/${gid}/img`, g && g.img);
+  for (const [gl, x] of Object.entries(all.giftlog || {})) visit(`giftlog/${gl}/img`, x && x.img);
   for (const [pid, pr] of Object.entries(all.proposals || {})) for (const [nid, n] of Object.entries((pr && pr.nominees) || {})) visit(`proposals/${pid}/nominees/${nid}/img`, n && n.img);
   for (const id of Object.keys(all.images || {})) if (!used.has(id)) { o['images/' + id] = null; removed++; }
   if (Object.keys(o).length) await DB.update('', o);
@@ -3773,7 +3856,7 @@ function buildSettings(el) {
   if ($('#seedH')) $('#seedH').onclick = async () => { await seedHall(); toast('Historial cargado'); };
   $('#resetShow').onclick = async () => {
     if (!confirm('¿Reiniciar el show? Se borran votos, dibujos y resultados.')) return;
-    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, bids: null, auction: null, ledger: null, effects: null, announce: null, pool: null, shop: null, itemlog: null, overlay: null, bets: null, betres: null, duels: null, rain: null, kaiju: null, kpos: null, kcoins: null, kctl: null, ktap: null, kmash: null, kstat: null, kair: null, kaijuPot: null, credits: null, mg: null, mgpos: null, mgin: null, mgcoins: null, mgstat: null, mgbet: null, mgmash: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
+    await DB.update('', { votes: null, drawings: null, guesses: null, results: null, collab: null, respects: null, ink: null, cursors: null, reactions: null, appeals: null, bids: null, auction: null, ledger: null, effects: null, announce: null, pool: null, shop: null, itemlog: null, overlay: null, bets: null, betres: null, duels: null, rain: null, kaiju: null, kpos: null, kcoins: null, kctl: null, ktap: null, kmash: null, kstat: null, kair: null, kaijuPot: null, credits: null, giftlog: null, ...Object.fromEntries(Object.entries(S.gifts || {}).map(([id, g]) => [`gifts/${id}/left`, +(g && g.qty) || 0])), mg: null, mgpos: null, mgin: null, mgcoins: null, mgstat: null, mgbet: null, mgmash: null, stage: { phase: 'lobby', cat: null, idx: 0, t: DB.now(), endsAt: null } });
     toast('Show reiniciado');
   };
   $('#wipe').onclick = async () => {
@@ -3827,6 +3910,8 @@ async function main() {
   sub('kmash', 'kmash', {});
   sub('kair', 'kair', {});
   sub('proposals', 'proposals', {});
+  sub('gifts', 'gifts', {});
+  sub('giftlog', 'giftlog', {});
   sub('credits', 'credits', {});
   sub('kstat', 'kstat', {});
   sub('kaijuPot', 'kaijuPot', null);

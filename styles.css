@@ -671,3 +671,20 @@ input[type=datetime-local] { color-scheme: dark; }
 .prop-nom img { width: 96px; height: 96px; object-fit: cover; border-radius: 10px; background: var(--field); display: block; margin-bottom: 4px; }
 .prop-qr { background: #fff; padding: 6px; border-radius: 10px; width: 132px; height: 132px; }
 .tab-n { color: var(--gold); }
+
+/* physical gifts */
+.gift-ed { display: flex; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 8px; }
+.gift-ph { width: 84px; height: 84px; flex: none; border-radius: 12px; border: 1px dashed var(--line); display: grid; place-items: center; cursor: pointer; overflow: hidden; background: var(--field); color: var(--muted); font-size: 12px; font-weight: 700; }
+.gift-ph img { width: 100%; height: 100%; object-fit: cover; }
+.gift-num { display: flex; flex-direction: column; font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; gap: 2px; }
+.gift-num input { width: 120px; }
+.gift-log { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 6px; }
+.gift-log.done { opacity: .5; }
+.gift-mine { display: flex; gap: 10px; align-items: center; padding: 8px; border: 1px solid var(--gold); border-radius: 12px; margin-bottom: 6px; }
+.gift-mine img { width: 48px; height: 48px; object-fit: cover; border-radius: 8px; }
+.gift-ico { font-size: 30px; }
+.gift-ico.big { font-size: 46px; text-align: center; }
+.gift-img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; margin-bottom: 6px; }
+.gift-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.gift-item { display: flex; flex-direction: column; gap: 4px; padding: 10px; border-radius: 14px; background: var(--panel2); border: 1px solid #ffffff1a; }
+.gift-item .btn { margin-top: auto; }
