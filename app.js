@@ -13,7 +13,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const range = n => Array.from({ length: Math.max(0, n) }, (_, i) => i);
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const params = new URLSearchParams(location.search);
-const VIEW = ['stage', 'host'].includes(params.get('view')) ? params.get('view') : 'play';
+const VIEW = ['stage', 'host', 'propose'].includes(params.get('view')) ? params.get('view') : 'play';
 // ?evento=nombre keeps a whole separate event (its own categories, players, coins, hall) next to the main one
 function eventSlug(v) { return String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40); }
 const EVENT = eventSlug(params.get('evento'));
@@ -2799,6 +2799,101 @@ function playerHallHTML() {
 }
 
 /* =====================================================================
+   PROPOSALS: a public form where anyone sends a category with its nominees and photos;
+   the host accepts (it becomes a category) or rejects each one
+   ===================================================================== */
+const PROP_MIN = 4, PROP_MAX = 12;
+const ProposeView = {
+  built: false, rows: [],
+  render() {
+    const open = S.config.proposalsOpen !== false, st = open ? 'open' : 'closed';
+    if (this.done || this.built === st) return;
+    this.built = st;
+    app.innerHTML = `<div class="prop-page"><div class="prop-head"><div class="kicker">${esc(S.config.title || 'Pollo Awards')}</div><h1 class="display">Proponé una categoría</h1>
+      <p class="muted">Poné el nombre de la categoría y al menos ${PROP_MIN} nominados, con foto si podés. El host revisa todas las propuestas y elige cuáles entran a la premiación.</p></div>
+      ${open ? `<div class="card prop-form">
+        <label class="field"><span>Nombre de la categoría</span><input type="text" id="pTitle" maxlength="80" placeholder="Por ejemplo: Mejor excusa para no prender la cámara"></label>
+        <label class="field"><span>Descripción o chiste (opcional)</span><input type="text" id="pSub" maxlength="140"></label>
+        <label class="field"><span>Tu nombre (opcional)</span><input type="text" id="pBy" maxlength="40" placeholder="Si no lo ponés, queda como anónimo"></label>
+        <div class="section-label">Nominados</div><div id="pRows"></div>
+        <button class="btn small" id="pAdd" style="width:100%">Agregar otro nominado</button>
+        <button class="btn gold" id="pSend" style="width:100%;margin-top:14px">Mandar propuesta</button></div>`
+      : '<div class="card" style="text-align:center"><b>Las propuestas están cerradas por ahora.</b></div>'}</div>`;
+    if (!open) return;
+    if (!this.rows.length) this.rows = range(PROP_MIN).map(() => ({ name: '', img: '' }));
+    this.drawRows();
+    $('#pAdd').onclick = () => { if (this.rows.length >= PROP_MAX) return toast(`Máximo ${PROP_MAX} nominados`); this.rows.push({ name: '', img: '' }); this.drawRows(); };
+    $('#pSend').onclick = () => this.send();
+  },
+  drawRows() {
+    $('#pRows').innerHTML = this.rows.map((r, i) => `<div class="prop-row" data-i="${i}">
+      <label class="prop-ph">${r.img ? `<img src="${esc(r.img)}">` : '<span>Foto</span>'}<input type="file" accept="image/*" data-ph="${i}" hidden></label>
+      <input type="text" data-nm="${i}" maxlength="60" placeholder="Nominado ${i + 1}" value="${esc(r.name)}">
+      ${this.rows.length > PROP_MIN ? `<button class="mini-btn" data-rm="${i}">Quitar</button>` : ''}</div>`).join('');
+    const box = $('#pRows');
+    box.oninput = e => { const i = e.target.dataset.nm; if (i !== undefined) this.rows[+i].name = e.target.value; };
+    box.onchange = async e => {
+      const i = e.target.dataset.ph; if (i === undefined || !e.target.files[0]) return;
+      try { this.rows[+i].img = await fileToDataURL(e.target.files[0], 640, 0.8); this.drawRows(); } catch { toast('No se pudo leer esa imagen'); }
+    };
+    box.onclick = e => { const b = e.target.closest('[data-rm]'); if (b) { this.rows.splice(+b.dataset.rm, 1); this.drawRows(); } };
+  },
+  async send() {
+    const title = $('#pTitle').value.trim(), sub = $('#pSub').value.trim(), by = $('#pBy').value.trim();
+    const noms = this.rows.filter(r => r.name.trim());
+    if (!title) return toast('Ponele nombre a la categoría');
+    if (noms.length < PROP_MIN) return toast(`Faltan nominados: tienen que ser al menos ${PROP_MIN}`);
+    const btn = $('#pSend'); btn.disabled = true; btn.textContent = 'Mandando...';
+    try {
+      const nominees = {};
+      for (const [k, r] of noms.entries()) nominees['n' + newId()] = { name: r.name.trim().slice(0, 60), img: r.img ? await storeImage(r.img) : '', order: (k + 1) * 10 };
+      await DB.set('proposals/' + newId(), { title: title.slice(0, 80), sub: sub.slice(0, 140), by: by.slice(0, 40), nominees, status: 'pending', u: DB.uid, t: DB.now() });
+      this.done = true; this.rows = [];
+      app.innerHTML = `<div class="prop-page"><div class="card" style="text-align:center;margin-top:40px"><div class="display" style="font-size:34px;color:var(--gold)">¡Propuesta enviada!</div>
+        <p class="muted">El host la va a revisar. Si entra, la vas a ver en la premiación.</p><button class="btn gold" id="pMore">Mandar otra</button></div></div>`;
+      $('#pMore').onclick = () => { this.done = false; this.built = null; this.render(); };
+    } catch (err) { console.error(err); toast('No se pudo mandar. Probá otra vez.'); btn.disabled = false; btn.textContent = 'Mandar propuesta'; }
+  }
+};
+function renderPropsTab(el, fresh) {
+  const k = JSON.stringify([V.proposals, S.config.proposalsOpen]);
+  if (!fresh && el._k === k) return; el._k = k;
+  const all = Object.entries(S.proposals || {}).filter(([, p]) => p && p.title).map(([id, p]) => ({ id, ...p })).sort((a, b) => (b.t || 0) - (a.t || 0));
+  const by = st => all.filter(p => (p.status || 'pending') === st);
+  const open = S.config.proposalsOpen !== false, url = viewURL('propose');
+  const card = p => `<div class="card prop-card ${p.status || 'pending'}"><div class="row" style="justify-content:space-between;align-items:flex-start;gap:10px">
+      <div><div style="font-weight:800;font-size:18px">${esc(p.title)}</div>${p.sub ? `<div class="muted">${esc(p.sub)}</div>` : ''}<div class="muted" style="font-size:12.5px">De ${esc(p.by || 'anónimo')}, ${new Date(p.t || 0).toLocaleString('es-CR', { dateStyle: 'short', timeStyle: 'short' })}</div></div>
+      <div class="row" style="gap:6px;flex-wrap:wrap;justify-content:flex-end">${(p.status || 'pending') === 'pending'
+        ? `<button class="btn small gold" data-pa="${p.id}">Aceptar</button><button class="btn small" data-pr="${p.id}">Rechazar</button>`
+        : `<span class="muted" style="font-size:13px">${p.status === 'accepted' ? 'Aceptada' : 'Rechazada'}</span>${p.status === 'rejected' ? `<button class="mini-btn" data-pu="${p.id}">Volver a pendiente</button>` : ''}`}<button class="mini-btn" data-pd="${p.id}">Borrar</button></div></div>
+    <div class="prop-noms">${nomineesOf(p).map(n => `<div class="prop-nom"><img ${srcAttr(n.img)} alt=""><span>${esc(n.name)}</span></div>`).join('')}</div></div>`;
+  el.innerHTML = `<div class="card"><div class="now-label">Recibir propuestas de categorías</div>
+      <p class="muted" style="font-size:13px">Compartí este link para que cualquiera mande categorías con sus nominados y fotos. Las que aceptes se agregan al final de Categorías como premio de votación, y ahí las podés editar y acomodar.</p>
+      <div class="row" style="gap:14px;align-items:center;flex-wrap:wrap"><div id="propQR" class="prop-qr"></div><div class="grow"><input type="text" readonly value="${esc(url)}" id="propUrl">
+      <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn small" id="propCopy">Copiar link</button><a class="btn small" href="${esc(url)}" target="_blank">Abrir el formulario</a>
+      <label class="row" style="gap:6px"><input type="checkbox" id="propOpen" ${open ? 'checked' : ''}> Recibiendo propuestas</label></div></div></div></div>
+    <div class="section-label">Pendientes (${by('pending').length})</div>${by('pending').map(card).join('') || '<p class="muted">No hay propuestas nuevas.</p>'}
+    ${by('accepted').length ? `<div class="section-label">Aceptadas (${by('accepted').length})</div>${by('accepted').map(card).join('')}` : ''}
+    ${by('rejected').length ? `<div class="section-label">Rechazadas (${by('rejected').length})</div>${by('rejected').map(card).join('')}` : ''}`;
+  const q = $('#propQR', el); if (q && window.QRCode) { try { new QRCode(q, { text: url, width: 120, height: 120, correctLevel: QRCode.CorrectLevel.M }); } catch { q.textContent = ''; } }
+  $('#propCopy', el).onclick = () => { navigator.clipboard && navigator.clipboard.writeText(url).then(() => toast('Link copiado'), () => { $('#propUrl', el).select(); }); };
+  $('#propOpen', el).onchange = e => DB.update('config', { proposalsOpen: e.target.checked });
+  el.onclick = async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.pa) return acceptProposal(b.dataset.pa);
+    if (b.dataset.pr) return DB.update('proposals/' + b.dataset.pr, { status: 'rejected' });
+    if (b.dataset.pu) return DB.update('proposals/' + b.dataset.pu, { status: 'pending' });
+    if (b.dataset.pd && confirm('¿Borrar esta propuesta? No se puede deshacer.')) return DB.remove('proposals/' + b.dataset.pd);
+  };
+}
+async function acceptProposal(id) {
+  const p = (S.proposals || {})[id]; if (!p) return;
+  const max = Math.max(0, ...catsSorted().map(c => c.order || 0)), cid = newId(), nominees = {};
+  for (const n of nomineesOf(p)) nominees['n' + newId()] = { name: n.name, img: n.img || '', comment: '', order: n.order || 0 };
+  await DB.update('', { ['cats/' + cid]: { type: 'classic', title: p.title, subtitle: p.sub || '', by: p.by || '', nominees, order: max + 10 }, [`proposals/${id}/status`]: 'accepted', [`proposals/${id}/cat`]: cid });
+  toast(`"${p.title}" agregada al final de Categorías`);
+}
+/* =====================================================================
    HOST VIEW
    ===================================================================== */
 const HostView = {
@@ -2808,6 +2903,7 @@ const HostView = {
     if (sessionStorage.getItem('pollo_host' + (EVENT ? '_' + EVENT : '')) !== String(S.config.pin)) return this.renderGate();
     if (!this._reg) { this._reg = 1; DB.regEv({ name: EVENT ? eventLabel() : 'Evento principal', t: DB.now() }).catch(() => {}); }
     if (!this.built) this.buildShell();
+    { const n = Object.values(S.proposals || {}).filter(p => p && (p.status || 'pending') === 'pending').length, b = $('#propN'); if (b) b.textContent = n ? ` (${n})` : ''; }
     this.renderTab(false);
   },
   renderGate() {
@@ -2825,7 +2921,7 @@ const HostView = {
     app.innerHTML = `<div class="h-wrap"><div class="h-head">${logoSVG(46)}<h1>${esc(S.config.title || 'Pollo Awards')}</h1><span class="ev-badge ${EVENT ? 'side' : ''}">${EVENT ? 'Evento: ' + esc(eventLabel()) : 'Evento principal'}</span><div class="grow"></div>
       <a class="btn small" href="${viewURL('stage')}" target="_blank">Abrir pantalla para compartir</a><a class="btn small ghost" href="${viewURL('')}" target="_blank">Abrir vista de jugador</a></div>
       ${DEMO ? '<div class="demo-banner">MODO DEMO: los datos viven solo en este navegador. Para el evento real configurá Firebase en config.js (ver README).</div>' : ''}
-      <div class="h-tabs" style="margin-bottom:14px"><button data-t="show">Show</button><button data-t="cats">Categorías</button><button data-t="hall">Salón de la Fama</button><button data-t="players">Jugadores</button><button data-t="settings">Ajustes</button></div>
+      <div class="h-tabs" style="margin-bottom:14px"><button data-t="show">Show</button><button data-t="cats">Categorías</button><button data-t="hall">Salón de la Fama</button><button data-t="players">Jugadores</button><button data-t="props">Propuestas<span class="tab-n" id="propN"></span></button><button data-t="settings">Ajustes</button></div>
       <div id="htab"></div></div>`;
     $$('.h-tabs button').forEach(b => b.onclick = () => { this.tab = b.dataset.t; this.renderTab(true); });
     this.renderTab(true);
@@ -2838,6 +2934,7 @@ const HostView = {
     if (this.tab === 'cats') { if (fresh) buildCatsTab(el); else renderCatList(); return; }
     if (this.tab === 'hall') { if (fresh) buildHallEditor(el); return; }
     if (this.tab === 'players') return renderPlayersTab(el);
+    if (this.tab === 'props') return renderPropsTab(el, fresh);
     if (this.tab === 'settings') { if (fresh) buildSettings(el); }
   },
   renderShow(el) {
@@ -3511,6 +3608,7 @@ async function optimizeImages() {
     for (const [nid, n] of Object.entries(c.nominees || {})) { visit(`cats/${cid}/nominees/${nid}/img`, n.img); visit(`cats/${cid}/nominees/${nid}/imgV`, n.imgV); }
   }
   for (const [y, m] of Object.entries(all.hall || {})) for (const [id, e] of Object.entries(m || {})) visit(`hall/${y}/${id}/img`, e.img);
+  for (const [pid, pr] of Object.entries(all.proposals || {})) for (const [nid, n] of Object.entries((pr && pr.nominees) || {})) visit(`proposals/${pid}/nominees/${nid}/img`, n && n.img);
   for (const id of Object.keys(all.images || {})) if (!used.has(id)) { o['images/' + id] = null; removed++; }
   if (Object.keys(o).length) await DB.update('', o);
   return { moved, removed };
@@ -3688,7 +3786,7 @@ function buildSettings(el) {
 /* =====================================================================
    boot
    ===================================================================== */
-const VIEWS = { stage: StageView, play: PlayerView, host: HostView };
+const VIEWS = { stage: StageView, play: PlayerView, host: HostView, propose: ProposeView };
 async function main() {
   try { await DB.init(); }
   catch (e) { console.error(e); app.innerHTML = `<div class="boot" style="flex-direction:column;text-align:center;padding:20px">No se pudo conectar a Firebase.<br><span class="muted" style="font-family:var(--body);font-size:16px">${esc(e.message || e)}</span></div>`; return; }
@@ -3728,6 +3826,7 @@ async function main() {
   sub('ktap', 'ktap', {});
   sub('kmash', 'kmash', {});
   sub('kair', 'kair', {});
+  sub('proposals', 'proposals', {});
   sub('credits', 'credits', {});
   sub('kstat', 'kstat', {});
   sub('kaijuPot', 'kaijuPot', null);

@@ -655,3 +655,19 @@ input[type=datetime-local] { color-scheme: dark; }
 .cr-psel.on { border-color: var(--gold); color: var(--gold); }
 .cr-track > [data-bind="crlist"] { display: flex; flex-direction: column; align-items: center; gap: 90px; }
 .cr-cens { font-size: 17px; color: var(--muted); opacity: .8; font-style: italic; margin-bottom: 10px; letter-spacing: .02em; }
+
+/* proposals */
+.prop-page { max-width: 640px; margin: 0 auto; padding: 22px 16px 60px; }
+.prop-head h1 { font-size: 40px; color: var(--gold); margin: 4px 0 8px; }
+.prop-row { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+.prop-row input[type=text] { flex: 1; min-width: 0; }
+.prop-ph { width: 64px; height: 64px; flex: none; border-radius: 12px; border: 1px dashed var(--line); display: grid; place-items: center; cursor: pointer; overflow: hidden; background: var(--field); color: var(--muted); font-size: 12px; font-weight: 700; }
+.prop-ph img { width: 100%; height: 100%; object-fit: cover; }
+.prop-card { margin-bottom: 10px; }
+.prop-card.accepted { opacity: .7; }
+.prop-card.rejected { opacity: .45; }
+.prop-noms { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.prop-nom { width: 96px; text-align: center; font-size: 12.5px; }
+.prop-nom img { width: 96px; height: 96px; object-fit: cover; border-radius: 10px; background: var(--field); display: block; margin-bottom: 4px; }
+.prop-qr { background: #fff; padding: 6px; border-radius: 10px; width: 132px; height: 132px; }
+.tab-n { color: var(--gold); }
