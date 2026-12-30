@@ -3658,6 +3658,45 @@ function creditsReviewHTML(cat) {
         <button class="mini-btn" data-crd="${id}">Borrar</button></div></div>`;
   }).join('');
 }
+function buildRaceEditor() {
+  const box = $('#raceEd'); if (!box || typeof raceRoster !== 'function') return;
+  const c = S.config.race || {}, R = raceRoster(), mode = c.music || 'cancan';
+  box.innerHTML = `<p class="muted" style="font-size:13px">De 3 a 8 corredores. Cada uno puede ser un emoji o una foto. Los cambios aplican a la próxima carrera que arranque.</p>
+    ${R.map((r, i) => `<div class="race-ed" data-i="${i}"><label class="race-ph" title="Subir foto">${r.img ? `<img ${srcAttr(r.img)} alt="">` : `<span>${esc(r.e || '🐔')}</span>`}<input type="file" accept="image/*" data-rph hidden></label>
+      <input type="text" class="race-e" value="${esc(r.e || '🐔')}" maxlength="16" title="Emoji" ${r.img ? 'disabled' : ''}>
+      <input type="text" class="race-n grow" value="${esc(r.name)}" maxlength="24" placeholder="Nombre">
+      <input type="color" class="race-c" value="${esc(/^#[0-9a-f]{6}$/i.test(r.col || '') ? r.col : '#ffffff')}">
+      ${r.img ? '<button class="mini-btn" data-rnoimg>Quitar foto</button>' : ''}<button class="mini-btn" data-rdel>Quitar</button></div>`).join('')}
+    <div class="row" style="gap:6px;margin:6px 0 14px"><button class="mini-btn" data-radd>Agregar corredor</button><button class="mini-btn" data-rreset>Volver a los 5 pollos de fábrica</button></div>
+    <div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end"><label class="field grow"><span>Música durante la carrera</span><select id="raceMus">
+      <option value="cancan" ${mode === 'cancan' ? 'selected' : ''}>Galop de carrera (chiptune, viene incluida)</option><option value="custom" ${mode === 'custom' ? 'selected' : ''}>Un archivo de audio mío</option><option value="none" ${mode === 'none' ? 'selected' : ''}>Sin música</option></select></label>
+      ${mode === 'custom' ? `<label class="btn small" style="margin-bottom:14px">${c.musicRef ? 'Cambiar archivo' : 'Subir archivo'}<input type="file" accept="audio/*" id="raceMusFile" hidden></label>` : ''}
+      <button class="mini-btn" id="raceMusTest" style="margin-bottom:14px">Probar 5 segundos</button></div>
+    ${mode === 'custom' ? `<p class="muted" style="font-size:12.5px;margin-top:-6px">${c.musicRef ? 'Archivo cargado. ' : 'Todavía no subiste ningún archivo. '}Máximo 4 MB (un MP3 de unos 3 minutos). Suena solo en la pantalla compartida.</p>` : ''}
+    <label class="row" style="gap:6px"><input type="checkbox" id="raceSlow" ${c.slowmo === false ? '' : 'checked'}> Cámara lenta en la llegada (con zoom a la meta)</label>`;
+  const read = () => [...box.querySelectorAll('.race-ed')].map(r => { const i = +r.dataset.i, o = R[i] || {}; return { name: $('.race-n', r).value.trim() || o.name || 'Pollo', e: firstEmoji($('.race-e', r).value) || '🐔', col: $('.race-c', r).value, img: o.img || '' }; });
+  const save = list => DB.update('config/race', { racers: list }).then(() => setTimeout(buildRaceEditor, 60));
+  box.oninput = debounce(e => { if (e.target.closest('.race-ed') && e.target.type !== 'file') DB.update('config/race', { racers: read() }); }, 500);
+  box.onchange = async e => {
+    const r = e.target.closest('.race-ed');
+    if (r && e.target.dataset.rph !== undefined && e.target.files[0]) { const list = read(); list[+r.dataset.i].img = await storeImage(await fileToDataURL(e.target.files[0], 320, 0.85)); return save(list); }
+    if (e.target.id === 'raceMus') return DB.update('config/race', { music: e.target.value }).then(() => setTimeout(buildRaceEditor, 60));
+    if (e.target.id === 'raceSlow') return DB.update('config/race', { slowmo: e.target.checked });
+    if (e.target.id === 'raceMusFile' && e.target.files[0]) {
+      const f = e.target.files[0]; if (f.size > 4 * 1024 * 1024) return toast('Ese archivo pesa más de 4 MB');
+      const data = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = no; fr.readAsDataURL(f); });
+      toast('Subiendo la música...'); const ref = await storeImage(data); await DB.update('config/race', { musicRef: ref }); toast('Música lista'); return setTimeout(buildRaceEditor, 60);
+    }
+  };
+  box.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return; const r = b.closest('.race-ed');
+    if (b.dataset.radd !== undefined) { const list = read(); if (list.length >= 8) return toast('Máximo 8 corredores'); list.push({ name: 'Pollo ' + (list.length + 1), e: '🐔', col: '#ffffff', img: '' }); return save(list); }
+    if (b.dataset.rdel !== undefined) { const list = read(); if (list.length <= 3) return toast('Tienen que ser al menos 3'); list.splice(+r.dataset.i, 1); return save(list); }
+    if (b.dataset.rnoimg !== undefined) { const list = read(); list[+r.dataset.i].img = ''; return save(list); }
+    if (b.dataset.rreset !== undefined && confirm('¿Volver a los 5 pollos de fábrica?')) return DB.update('config/race', { racers: null }).then(() => setTimeout(buildRaceEditor, 60));
+    if (b.id === 'raceMusTest') { SFX.enable(); RaceMusic.update(true, 1); clearTimeout(RaceMusic.testT); RaceMusic.testT = setTimeout(() => RaceMusic.update(false), 5000); }
+  };
+}
 function buildEmojiEditor() {
   const box = $('#emoEd'); if (!box) return;
   const opts = sel => Object.entries(EMOJI_SOUNDS).map(([k, v]) => `<option value="${k}" ${sel === k ? 'selected' : ''}>${esc(v)}</option>`).join('');
@@ -3817,6 +3856,9 @@ function buildSettings(el) {
       <p class="muted" style="font-size:13px">Los sonidos suenan en la pantalla compartida cuando alguien manda ese emoji (con el sonido activado). Para cambiar un emoji, borrá el que está y pegá otro.</p>
       <div id="emoEd"></div>
     </details>
+    <details class="card fold" id="raceCard"><summary class="now-label">Carrera de pollos <span class="muted fold-hint">tocá para abrir</span></summary>
+      <div id="raceEd"></div>
+    </details>
     <details class="card fold"><summary class="now-label">Noticias de la Batalla de Kaijus <span class="muted fold-hint">tocá para abrir</span></summary>
       <p class="muted" style="font-size:13px">Lo que sale en la barra de ÚLTIMA HORA. Una opción por línea: si hay varias, sale una al azar. Si borrás todo el texto de una caja, vuelven las de fábrica.</p>
       ${typeof KX_NEWS !== 'undefined' ? KX_NEWS.map(n => `<label class="field"><span>${esc(n.label)}${n.vars ? ` <span class="muted">(${esc(n.vars)})</span>` : ''}</span><textarea data-c="news_${n.k}" data-def="${esc(n.def.join('\n'))}" rows="${Math.min(9, Math.max(2, n.def.length))}"></textarea></label>`).join('') : ''}
@@ -3882,6 +3924,7 @@ function buildSettings(el) {
     $('#thAcc').oninput = e => saveCol('accent', e.target.value);
     $('#thReset').onclick = async () => { await DB.update('config', { theme: { name: th().name || 'clasico' } }); setTimeout(fill, 80); }; }
   buildEmojiEditor();
+  buildRaceEditor();
   const dimSave = debounce(v => DB.update('config', { bgDim: v }), 250);
   $('#bgDim').oninput = e => { $('#dimVal').textContent = e.target.value; dimSave(+e.target.value); };
   { const prev = () => { const sl = eventSlug($('#evName').value); $('#evPrev').innerHTML = sl ? `Link de jugadores: <b>${esc(viewURL('', sl))}</b>` : ''; };
