@@ -695,3 +695,6 @@ input[type=datetime-local] { color-scheme: dark; }
 .race-ed .race-e { width: 56px; text-align: center; font-size: 22px; padding: 4px; }
 .race-ed .race-n { flex: 1; min-width: 0; }
 .race-ed .race-c { width: 46px; height: 40px; padding: 2px; }
+
+.mg-ed-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+@media (max-width: 700px) { .mg-ed-grid { grid-template-columns: 1fr; } }

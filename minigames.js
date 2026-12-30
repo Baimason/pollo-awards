@@ -35,6 +35,17 @@ function drawRacer(g, r, x, y, sz) {
   g.restore();
 }
 const RACE_TRAIT_TXT = { veloz: 'era el más veloz', remate: 'tenía remate al final', saltador: 'saltaba los obstáculos', arrancada: 'arrancaba como cohete', loco: 'era impredecible' };
+/* host editable numbers for every minigame (seconds, or plain amounts); each game snapshots them when it starts */
+const MG_CFG = {
+  kaiju: { _t: 'Batalla de Kaijus', fight: { l: 'Duración de la pelea (segundos)', d: 300, min: 30, max: 1200 }, mash: { l: 'Choque final a machacar (segundos)', d: 10, min: 3, max: 40 } },
+  raid: { _t: 'Raid contra el Kaiju', main: { l: 'Duración de la raid (segundos)', d: 120, min: 20, max: 600 }, mash: { l: 'Golpe final a machacar (segundos)', d: 10, min: 3, max: 40 }, hp: { l: 'Vida del Kaiju por jugador', d: 45, min: 5, max: 500 }, reward: { l: 'Premio por jugador si ganan', d: 12, min: 0, max: 500 } },
+  pinata: { _t: 'Piñata del Millonario', main: { l: 'Tiempo para romperla (segundos)', d: 60, min: 15, max: 300 }, collect: { l: 'Tiempo para recoger monedas (segundos)', d: 15, min: 5, max: 60 }, hp: { l: 'Golpes que aguanta por jugador', d: 4, min: 1, max: 50 }, tax: { l: 'Impuesto a los 3 más ricos (%)', d: 15, min: 1, max: 60 } },
+  race: { _t: 'Carrera de pollos', intro: { l: 'Tiempo para apostar (segundos)', d: 30, min: 10, max: 180 }, main: { l: 'Duración máxima de la carrera (segundos)', d: 70, min: 30, max: 240 } }
+};
+function mgCfg(kind, key) {
+  const def = MG_CFG[kind][key], v = S.config && S.config.mg && S.config.mg[kind] && S.config.mg[kind][key];
+  const n = Number(v); return Number.isFinite(n) && v !== '' && v != null ? Math.max(def.min, Math.min(def.max, n)) : def.d;
+}
 const MG_NAMES = { pinata: 'Piñata del Millonario', raid: 'Raid contra el Kaiju', race: 'Carrera de pollos' };
 
 const MG = {
@@ -44,10 +55,11 @@ const MG = {
     raid: { intro: 5000, main: 120000, count: 3500, mash: 10000, collect: 10000, res: 9000 },
     race: { intro: 30000, main: 70000, res: 11000 }
   },
+  Tof(m) { return (m && m.T) || this.T[m.kind]; },
   meta() { const m = S.mg; return m && m.id && !m.over ? m : null; },
   phase(m, now = DB.now()) {
     if (!m) return 'off';
-    const T = this.T[m.kind], t = now - m.t0;
+    const T = this.Tof(m), t = now - m.t0;
     if (m.cancel) return now - (m.endAt || now) < 6000 ? 'res' : 'over';
     if (m.endAt) { const e = now - m.endAt; if (T.collect && e < T.collect) return 'collect'; return e < (T.collect || 0) + T.res ? 'res' : 'over'; }
     if (t < T.intro) return 'intro';
@@ -66,15 +78,16 @@ const MG = {
     const ps = this.players(), bal = coinBalances();
     if (ps.length < 3) { toast('Hacen falta al menos 3 personas'); return false; }
     const m = { id: newId(), kind, t0: DB.now(), seed: Math.floor(Math.random() * 1e9) }, o = {};
+    m.T = { ...this.T[kind] }; for (const k of Object.keys(MG_CFG[kind])) if (k in m.T) m.T[k] = mgCfg(kind, k) * 1000;
     if (kind === 'pinata') {
       const top = ps.slice().sort((a, b) => (bal[b] || 0) - (bal[a] || 0));
-      m.u = top[0]; m.hp = Math.max(8, ps.length * 4); m.tax = {};
-      for (const u of top.slice(0, 3)) { const n = Math.floor(Math.max(0, bal[u] || 0) * 0.15); if (n > 0) { m.tax[u] = n; o['ledger/' + newId() + 't'] = { u, amt: -n, why: 'Piñata del Millonario: impuesto', t: m.t0 }; } }
+      m.u = top[0]; m.hp = Math.max(4, ps.length * mgCfg('pinata', 'hp')); m.tax = {};
+      for (const u of top.slice(0, 3)) { const n = Math.floor(Math.max(0, bal[u] || 0) * mgCfg('pinata', 'tax') / 100); if (n > 0) { m.tax[u] = n; o['ledger/' + newId() + 't'] = { u, amt: -n, why: 'Piñata del Millonario: impuesto', t: m.t0 }; } }
       m.pot = Object.values(m.tax).reduce((a, b) => a + b, 0);
       if (m.pot < 10) { toast('Los ricos no tienen suficientes monedas para llenar la piñata'); return false; }
       m.e = '🪅';
     }
-    if (kind === 'raid') { m.e = KAIJU_EMOJI[Math.floor(Math.random() * KAIJU_EMOJI.length)]; m.hp = Math.max(60, ps.length * 45); m.reward = 12 * ps.length; }
+    if (kind === 'raid') { m.e = KAIJU_EMOJI[Math.floor(Math.random() * KAIJU_EMOJI.length)]; m.hp = Math.max(20, ps.length * mgCfg('raid', 'hp')); m.reward = mgCfg('raid', 'reward') * ps.length; }
     if (kind === 'race') {
       const R = raceRoster(), base = RACE_TRAITS.slice().sort(() => Math.random() - 0.5);
       m.racers = R.map(r => ({ name: String(r.name).slice(0, 24), col: r.col || '#ffffff', e: r.e || '', img: r.img || '' }));
@@ -89,7 +102,7 @@ const MG = {
     return true;
   },
   async cancel() { const m = this.meta(); if (!m) return; await DB.update('mg', { cancel: true, endAt: DB.now() }); },
-  async skipToEnd() { const m = this.meta(); if (!m) return; const T = this.T[m.kind]; if (this.phase(m) === 'intro') return DB.update('mg', { t0: DB.now() - T.intro }); await DB.update('mg', { t0: DB.now() - T.intro - T.main }); },
+  async skipToEnd() { const m = this.meta(); if (!m) return; const T = this.Tof(m); if (this.phase(m) === 'intro') return DB.update('mg', { t0: DB.now() - T.intro }); await DB.update('mg', { t0: DB.now() - T.intro - T.main }); },
 
   sync() {
     const m = this.meta(), ph = this.phase(m);
@@ -237,6 +250,14 @@ const MG = {
       if (f.k === 'conf') { g.translate(f.x, f.y); g.rotate(f.t * 10); g.fillStyle = f.c; g.fillRect(-6, -3, 12, 6); }
       if (f.k === 'bat') { g.translate(f.x, f.y); g.rotate(-1.2 + (1 - f.t / 0.35) * 2.2); g.fillStyle = '#8a5a2b'; g.fillRect(-8, -150, 16, 150); g.fillStyle = '#5a3a1b'; g.fillRect(-11, -40, 22, 40); }
       if (f.k === 'head') { g.translate(f.x, f.y); g.rotate(f.t * 6); Kaiju.drawChickenHead(g, KJ.SIZE * 1.3, 0, 0); }
+      if (f.k === 'pow' && f.t < 0.32 - (f.delay || 0) + 0.0001) {
+        // comic impact: a jagged burst that pops in and shrinks away
+        const life = 1 - f.t / (0.32 - (f.delay || 0)), sc = life < 0.3 ? 0.5 + life / 0.3 * 0.7 : 1.2 - (life - 0.3) * 0.6;
+        g.globalAlpha = Math.min(1, f.t * 6); g.translate(f.x, f.y); g.scale(sc, sc); g.rotate(f.rot || (f.rot = (Math.random() - 0.5) * 0.5));
+        g.beginPath(); for (let i = 0; i < 20; i++) { const a = i / 20 * Math.PI * 2, rr = i % 2 ? 42 : 76; g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr * 0.8); } g.closePath();
+        g.fillStyle = '#ffdf2e'; g.fill(); g.lineWidth = 5; g.strokeStyle = '#000'; g.stroke();
+        g.font = `900 30px ${FD()}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = 6; g.strokeStyle = '#fff'; g.strokeText(f.txt || '¡PAM!', 0, 2); g.fillStyle = '#c0180f'; g.fillText(f.txt || '¡PAM!', 0, 2);
+      }
       if (f.k === 'ring') { g.strokeStyle = f.c || '#ff5a36'; g.lineWidth = 8; g.beginPath(); g.ellipse(f.x, f.y, f.r * (1.4 - f.t), f.r * (1.4 - f.t) / 2.6, 0, 0, Math.PI * 2); g.stroke(); }
       g.restore();
     }
@@ -292,7 +313,7 @@ const MG = {
           if (p.hp <= 0) return this.pinataBreak(st, tnow, true);
         } else { st.fx.push({ k: 'txt', txt: 'aire', x: c.hx, y: p.y + 40, t: 0.6, c: '#aaa', s: 30 }); SFX.kaijuDash && SFX.kaijuDash(c.hx); }
       }
-      if (tnow - m.t0 > this.T.pinata.intro + this.T.pinata.main) this.pinataBreak(st, tnow, false);
+      if (tnow - m.t0 > this.Tof(m).intro + this.Tof(m).main) this.pinataBreak(st, tnow, false);
     }
     if (ph === 'collect') this.tapsPickup(st, tnow, [m.u]);
   },
@@ -349,7 +370,7 @@ const MG = {
     }
   },
   hud_pinata(st, ph, tnow) {
-    const m = st.m, T = this.T.pinata, hp = st.p.hp;
+    const m = st.m, T = this.Tof(m), hp = st.p.hp;
     if (ph === 'intro') return `<div class="kj-title">Piñata del Millonario</div><div class="kj-sub">${esc(playerName(m.u))} es la piñata. Adentro hay ${m.pot} monedas de los más ricos.</div><div class="kj-sub">Tocá la piñata en tu teléfono para pegarle. Un golpe cada segundo y algo.</div>`;
     if (ph === 'main') return `<div class="kj-timer">${this.secs(m.t0 + T.intro + T.main - tnow)}</div><div class="mg-bar"><i style="width:${Math.max(0, hp / m.hp * 100)}%"></i></div><div class="kj-sub">Quedan ${st.potLeft} monedas adentro</div>`;
     if (ph === 'collect') return `<div class="kj-title">${m.broken ? '¡Reventó!' : '¡Aguantó!'}</div><div class="kj-sub">Tocá las monedas del suelo en tu teléfono (${this.secs(m.endAt + T.collect - tnow)} s)</div>`;
@@ -368,7 +389,7 @@ const MG = {
   },
   sim_raid(st, dt, ph, tnow) {
     const b = st.b, m = st.m, inp = S.mgin || {}, hc = inp.host || {};
-    const T = this.T.raid;
+    const T = this.Tof(m);
     // players move towards where they touch; stunned ones cannot
     for (const u of this.players()) {
       const c = inp[u]; let p = st.ps[u];
@@ -379,8 +400,11 @@ const MG = {
       if (ph === 'main' && c && c.atk && c.atk !== p.atkSeen) {
         p.atkSeen = c.atk;
         if (tnow > p.stun && tnow > p.cd) {
-          p.cd = tnow + 700;
-          if (Math.hypot(p.x - b.x, (p.y - b.y) * 1.6) < 260) { this.raidDamage(st, u, 1, p.x, p.y); }
+          p.cd = tnow + 700; p.hitN = (p.hitN || 0) + 1;
+          if (Math.hypot(p.x - b.x, (p.y - b.y) * 1.6) < 260) {
+            this.raidDamage(st, u, 1, p.x, p.y);
+            const dir = b.x > p.x ? 1 : -1; st.fx.push({ k: 'pow', x: p.x + dir * 70, y: p.y - 40, t: 0.32, txt: ['¡PAM!', '¡POW!', '¡TOC!', '¡ZAS!', '¡PUM!'][Math.floor(Math.random() * 5)], delay: 0.08 });
+          }
           else st.fx.push({ k: 'txt', txt: 'muy lejos', x: p.x, y: p.y - 50, t: 0.6, c: '#aaa', s: 24 });
         }
       }
@@ -453,13 +477,13 @@ const MG = {
   },
   pub_raid(st) {
     const b = st.b, now = DB.now();
-    return { head: st.head ? [Math.round(st.head.gx), Math.round(st.head.gy), Math.round(st.head.z), Math.round(st.head.rot * 100) / 100] : null, b: [Math.round(b.x), Math.round(b.y), b.face, Math.round(b.flash * 10) / 10, b.hp, b.tele ? 1 : 0], ps: Object.fromEntries(Object.entries(st.ps).map(([u, p]) => [u, [Math.round(p.x), Math.round(p.y), now < p.stun ? 1 : 0]])), fly: st.flying.slice(0, 50).map(c => [Math.round(c.x), Math.round(c.y - c.z), Math.round(c.rot * 10) / 10]), cd: { stomp: Math.max(0, b.cdStomp - now), roar: Math.max(0, b.cdRoar - now), dash: Math.max(0, b.cdDash - now) } };
+    return { head: st.head ? [Math.round(st.head.gx), Math.round(st.head.gy), Math.round(st.head.z), Math.round(st.head.rot * 100) / 100] : null, b: [Math.round(b.x), Math.round(b.y), b.face, Math.round(b.flash * 10) / 10, b.hp, b.tele ? 1 : 0], ps: Object.fromEntries(Object.entries(st.ps).map(([u, p]) => [u, [Math.round(p.x), Math.round(p.y), now < p.stun ? 1 : 0, p.hitN || 0]])), fly: st.flying.slice(0, 50).map(c => [Math.round(c.x), Math.round(c.y - c.z), Math.round(c.rot * 10) / 10]), cd: { stomp: Math.max(0, b.cdStomp - now), roar: Math.max(0, b.cdRoar - now), dash: Math.max(0, b.cdDash - now) } };
   },
-  mirror_raid(st) { const q = S.mgpos; if (!q) return; const b = st.b; b.x += (q.b[0] - b.x) * 0.3; b.y += (q.b[1] - b.y) * 0.3; b.face = q.b[2]; b.flash = q.b[3]; b.hp = q.b[4]; st.ps = {}; for (const [u, p] of Object.entries(q.ps || {})) st.ps[u] = { x: p[0], y: p[1], stun: p[2] ? Infinity : 0 }; },
+  mirror_raid(st) { const q = S.mgpos; if (!q) return; const b = st.b; b.x += (q.b[0] - b.x) * 0.3; b.y += (q.b[1] - b.y) * 0.3; b.face = q.b[2]; b.flash = q.b[3]; b.hp = q.b[4]; st.ps = {}; for (const [u, p] of Object.entries(q.ps || {})) st.ps[u] = { x: p[0], y: p[1], stun: p[2] ? Infinity : 0, hitN: p[3] || 0 }; },
   draw_raid(g, st, ph, tnow) {
-    const b = st.b, m = st.m; this.ground(g, 380);
-    const items = [];
-    for (const [u, p] of Object.entries(st.ps)) items.push({ y: p.y, d: () => this.avatarDisc(g, u, p.x, p.y - 30, 30, { grey: tnow < p.stun || p.stun === Infinity, label: playerName(u) }) });
+    const b = st.b, m = st.m; this.cityGround(g, 380);
+    const items = [], nowS = performance.now() / 1000, dt = Math.min(0.1, nowS - (st.lastDraw || nowS)); st.lastDraw = nowS; st.an = st.an || {};
+    for (const [u, p] of Object.entries(st.ps)) items.push({ y: p.y, d: () => this.raidPlayer(g, st, u, p, tnow, nowS, dt) });
     items.push({ y: b.y, d: () => {
       const hl = m.e === CHICKEN && b.hp < m.hp / 2, sz = 520, sp = Kaiju.sprite(m.e, KJ.SIZE, hl);
       if (hl && !st.headPopped) { st.headPopped = true; if (st.auth) st.head = { gx: b.x + 80, gy: b.y + 30, z: 380, vgx: 350, vgy: 60, vz: 600, rot: 0, vr: 8, cd: 0, coins: 0 }; st.fx.push({ k: 'txt', txt: '¡PLOP!', x: b.x, y: b.y - 260, t: 1.2, s: 80 }); SFX.cluck && SFX.cluck(b.x, true); }
@@ -473,8 +497,77 @@ const MG = {
     if (hd) items.push({ y: hd[1], d: () => Kaiju.drawHeadAt(g, hd[0], hd[1], hd[2], hd[3]) });
     items.sort((a, c) => a.y - c.y).forEach(it => it.d());
   },
+  /* a player in the raid: hops while walking, breathes while idle, winds up and lunges to hit,
+     goes flat as a pancake when stomped and springs back up afterwards */
+  raidPlayer(g, st, u, p, tnow, now, dt) {
+    const b = st.b, r = 30, a = st.an[u] || (st.an[u] = { lx: p.x, ly: p.y, spd: 0, hitSeen: p.hitN || 0, hitT: -9, stun: false, stunT: -9, upT: -9, ph: Math.random() * 6 });
+    const v = Math.hypot(p.x - a.lx, p.y - a.ly) / Math.max(dt, 0.001); a.spd += (Math.min(1, v / 260) - a.spd) * 0.25; a.lx = p.x; a.ly = p.y;
+    const stunned = tnow < p.stun || p.stun === Infinity;
+    if (stunned && !a.stun) a.stunT = now; if (!stunned && a.stun) a.upT = now; a.stun = stunned;
+    if ((p.hitN || 0) !== a.hitSeen) { a.hitSeen = p.hitN || 0; a.hitT = now; }
+    const dir = b.x > p.x ? 1 : -1;
+    let sx = 1, sy = 1, ox = 0, oy = 0;
+    if (stunned) {
+      const t = now - a.stunT, k = Math.min(1, t / 0.1), wob = Math.sin(t * 26) * 0.08 * Math.exp(-t * 4);
+      sx = 1 + 0.75 * k + wob; sy = 1 - 0.62 * k - wob * 0.5;
+    } else {
+      const up = now - a.upT;
+      if (up < 0.7) { const e = Math.exp(-up * 6) * Math.cos(up * 20); sy = 1 + 0.5 * e; sx = 1 - 0.32 * e; oy = -46 * Math.sin(Math.PI * Math.min(1, up / 0.45)) * (up < 0.45 ? 1 : 0); }
+      // walking hops: stretched in the air, squashed when landing
+      const hop = Math.abs(Math.sin(now * 12 + a.ph)), w = a.spd;
+      oy -= hop * 22 * w; sy *= 1 + (hop - 0.35) * 0.4 * w; sx *= 1 - (hop - 0.35) * 0.28 * w;
+      // idle breathing
+      const br = Math.sin(now * 3.2 + a.ph) * (1 - w); sy *= 1 + br * 0.06; sx *= 1 - br * 0.045;
+      // attack: wind up, lunge stretched towards the kaiju, bounce back
+      const h = now - a.hitT;
+      if (h < 0.07) { const k = h / 0.07; sx *= 1 - 0.18 * k; sy *= 1 + 0.2 * k; ox = -dir * 14 * k; }
+      else if (h < 0.18) { const k = (h - 0.07) / 0.11; sx *= 1 + 0.5 * Math.sin(k * Math.PI / 2) ; sy *= 1 - 0.28 * Math.sin(k * Math.PI / 2); ox = dir * (-14 + 74 * k); }
+      else if (h < 0.42) { const k = (h - 0.18) / 0.24, e = Math.exp(-k * 4) * Math.cos(k * 14); sx *= 1 + 0.5 * e * (1 - k); sy *= 1 - 0.28 * e * (1 - k); ox = dir * 60 * (1 - k) * (1 - k); }
+    }
+    // shadow shrinks while airborne
+    g.save(); g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(p.x + ox, p.y, r * sx * (1 + oy / 160), r * 0.32, 0, 0, Math.PI * 2); g.fill(); g.restore();
+    g.save(); g.translate(p.x + ox, p.y + oy); g.scale(sx, sy); this.avatarDisc(g, u, 0, -r, r, {}); g.restore();
+    if (stunned) { // little stars spinning over the pancake
+      for (let i = 0; i < 3; i++) { const an = now * 4 + i * 2.1; g.save(); g.font = `20px ${FB()}`; g.textAlign = 'center'; g.fillText('⭐', p.x + Math.cos(an) * 34, p.y - 24 + Math.sin(an) * 9); g.restore(); }
+    }
+    g.save(); g.font = `800 18px ${FB()}`; g.textAlign = 'center'; g.lineWidth = 5; g.strokeStyle = '#000'; g.fillStyle = stunned ? '#ffb0a0' : '#fff'; const ly = p.y + (stunned ? 26 : 30); g.strokeText(playerName(u), p.x, ly); g.fillText(playerName(u), p.x, ly); g.restore();
+  },
+  /* sunset city behind the raid, drawn once into an offscreen canvas */
+  cityGround(g, top) {
+    const key = 'city' + top;
+    if (!this[key]) {
+      const c = document.createElement('canvas'); c.width = MGK.W; c.height = MGK.H; const x = c.getContext('2d'), R = mulberry(4242);
+      const sky = x.createLinearGradient(0, 0, 0, top); sky.addColorStop(0, '#1d1240'); sky.addColorStop(0.5, '#5a2c6e'); sky.addColorStop(0.85, '#e0625a'); sky.addColorStop(1, '#ff9a5c');
+      x.fillStyle = sky; x.fillRect(0, 0, MGK.W, top);
+      for (let i = 0; i < 70; i++) { x.fillStyle = `rgba(255,255,255,${0.3 + R() * 0.6})`; const s = R() < 0.15 ? 3 : 2; x.fillRect(R() * MGK.W, R() * top * 0.45, s, s); }
+      // warm clouds
+      for (let i = 0; i < 6; i++) { const cx = R() * MGK.W, cy = top * (0.45 + R() * 0.25); for (let j = 0; j < 7; j++) { x.fillStyle = j < 3 ? '#f08a5e' : '#ffc48a'; x.beginPath(); x.arc(cx + (j - 3) * 26 + R() * 10, cy - (j % 3) * 14 - (j >= 3 ? 8 : 0), 26 + R() * 18, 0, Math.PI * 2); x.fill(); } }
+      // far skyline silhouette
+      let px = 0; x.fillStyle = '#4a3366'; while (px < MGK.W) { const w = 50 + R() * 80, h = 110 + R() * 170; x.fillRect(px, top - 40 - h, w, h + 40); if (R() < 0.3) x.fillRect(px + w / 2 - 2, top - 40 - h - 30, 4, 30); px += w + R() * 8; }
+      // mid buildings with lit windows and rooftop bits
+      const cols = ['#454b78', '#566091', '#62558a', '#71596e', '#3d5872', '#4f6a85'];
+      px = -10; while (px < MGK.W) {
+        const w = 80 + R() * 90, h = 80 + R() * 150, col = cols[Math.floor(R() * cols.length)], y0 = top - 34 - h;
+        x.fillStyle = col; x.fillRect(px, y0, w, h + 34); x.fillStyle = 'rgba(0,0,0,.18)'; x.fillRect(px + w - 10, y0, 10, h + 34); x.fillStyle = 'rgba(255,255,255,.12)'; x.fillRect(px, y0, w, 5);
+        for (let wy = y0 + 14; wy < top - 46; wy += 22) for (let wx = px + 10; wx < px + w - 20; wx += 17) { x.fillStyle = R() < 0.55 ? '#ffd86b' : '#2a2c4a'; x.fillRect(wx, wy, 9, 12); }
+        if (R() < 0.3) { x.fillStyle = '#8a4a3a'; x.fillRect(px + 14, y0 - 22, 26, 22); x.fillRect(px + 18, y0 - 26, 18, 4); }
+        if (R() < 0.2) { x.fillStyle = '#e8445a'; x.fillRect(px + w / 2 - 24, y0 - 16, 48, 14); }
+        px += w + 6 + R() * 22;
+      }
+      // elevated road and a row of trees along the sidewalk
+      x.fillStyle = '#6c6f92'; x.fillRect(0, top - 40, MGK.W, 12); x.fillStyle = '#3c3e5a'; x.fillRect(0, top - 28, MGK.W, 5);
+      for (let i = 0; i < MGK.W; i += 140) x.fillRect(i + 30, top - 28, 12, 28);
+      for (let i = 10; i < MGK.W; i += 46 + R() * 30) { x.fillStyle = '#2f6a45'; x.beginPath(); x.arc(i, top - 8, 14 + R() * 6, 0, Math.PI * 2); x.fill(); x.fillStyle = '#4c9a5c'; x.beginPath(); x.arc(i - 3, top - 12, 8, 0, Math.PI * 2); x.fill(); }
+      // street
+      x.fillStyle = '#7a7288'; x.fillRect(0, top, MGK.W, 24); x.fillStyle = '#5c556a'; x.fillRect(0, top + 24, MGK.W, 6);
+      const st = x.createLinearGradient(0, top + 30, 0, MGK.H); st.addColorStop(0, '#33303f'); st.addColorStop(1, '#1b1922'); x.fillStyle = st; x.fillRect(0, top + 30, MGK.W, MGK.H - top - 30);
+      x.fillStyle = 'rgba(255,230,140,.28)'; for (const ly of [top + 200, top + 380]) for (let i = 0; i < MGK.W; i += 120) x.fillRect(i, ly, 64, 7);
+      this[key] = c;
+    }
+    g.drawImage(this[key], 0, 0);
+  },
   hud_raid(st, ph, tnow) {
-    const m = st.m, T = this.T.raid, hp = st.b.hp;
+    const m = st.m, T = this.Tof(m), hp = st.b.hp;
     const bar = `<div class="mg-bar boss"><i style="width:${Math.max(0, hp / m.hp * 100)}%"></i><span>${hp} / ${m.hp}</span></div>`;
     if (ph === 'intro') return `<div class="kj-title">Raid contra el Kaiju</div><div class="kj-sub">El host maneja al monstruo. Todos contra él.</div><div class="kj-sub">Movete arrastrando en tu teléfono, acercate y pegale. Cuidado con el pisotón.</div>`;
     if (ph === 'main') return `<div class="kj-timer">${this.secs(m.t0 + T.intro + T.main - tnow)}</div>${bar}`;
@@ -537,7 +630,7 @@ const MG = {
       if (c.x >= st.finish) { c.done = tnow; st.order.push(c.i); if (st.order.length === 1) { if (st.slow) st.slowEndAt = tnow + 1800; SFX.go(); announce(`¡Ganó ${RACERS()[c.i].name}!`); } }
     }
     const allDone = st.ch.every(c => c.done), last = st.order.length ? st.ch[st.order[0]].done : 0;
-    if (!st.ended && (allDone || (last && tnow - last > 4000) || tnow - m.t0 > this.T.race.intro + this.T.race.main - 500)) this.raceEnd(st);
+    if (!st.ended && (allDone || (last && tnow - last > 4000) || tnow - m.t0 > this.Tof(m).intro + this.Tof(m).main - 500)) this.raceEnd(st);
   },
   async raceEnd(st) {
     if (st.ended) return; st.ended = true;
@@ -585,7 +678,7 @@ const MG = {
   },
   betPot() { let n = 0; for (const b of Object.values(S.mgbet || {})) if (b) n += (b.a || 0) + (b.boost || 0); return n; },
   hud_race(st, ph, tnow) {
-    const m = st.m, T = this.T.race, pot = this.betPot();
+    const m = st.m, T = this.Tof(m), pot = this.betPot();
     if (ph === 'intro') {
       const per = RACERS().map((c, i) => Object.values(S.mgbet || {}).filter(b => b && b.c === i).reduce((a, b) => a + b.a, 0));
       return `<div class="kj-title" style="font-size:72px">Carrera de pollos</div><div class="kj-sub">Apostá en tu teléfono. Cada pollo tiene un talento secreto distinto en cada carrera.</div><div class="kj-timer">${this.secs(m.t0 + T.intro - tnow)}</div><div class="mg-odds">${RACERS().map((c, i) => `<span style="color:${c.col}">${c.name}: ${per[i]}</span>`).join('')}</div><div class="kj-sub">Pozo: ${pot}</div>`;
@@ -659,7 +752,7 @@ const MG = {
   },
   phoneHud(box, m, ph) {
     const P = this.pv; if (!P) return;
-    const T = this.T[m.kind], now = DB.now(), me = DB.uid, st = (S.mgstat && S.mgstat[me]) || {};
+    const T = this.Tof(m), now = DB.now(), me = DB.uid, st = (S.mgstat && S.mgstat[me]) || {};
     let info = '', ctl = '';
     if (m.kind === 'pinata') {
       const isP = me === m.u;

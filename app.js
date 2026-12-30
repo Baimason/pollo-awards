@@ -3658,6 +3658,21 @@ function creditsReviewHTML(cat) {
         <button class="mini-btn" data-crd="${id}">Borrar</button></div></div>`;
   }).join('');
 }
+function buildMgEditor() {
+  const box = $('#mgEd'); if (!box || typeof MG_CFG === 'undefined') return;
+  box.innerHTML = `<p class="muted" style="font-size:13px">Aplican al próximo minijuego que arranque. Si dejás un campo vacío vuelve a su valor normal.</p>` + Object.entries(MG_CFG).map(([kind, def]) => `<div class="mg-ed"><div class="now-label" style="margin:10px 0 6px">${esc(def._t)}</div><div class="mg-ed-grid">${Object.entries(def).filter(([k]) => k !== '_t').map(([k, f]) => {
+    const v = S.config.mg && S.config.mg[kind] && S.config.mg[kind][k];
+    return `<label class="field"><span>${esc(f.l)}</span><input type="number" data-mk="${kind}" data-mf="${k}" min="${f.min}" max="${f.max}" placeholder="${f.d}" value="${v != null && v !== '' ? esc(String(v)) : ''}"></label>`;
+  }).join('')}</div></div>`).join('') + `<button class="mini-btn" data-mgreset>Volver todo a los valores normales</button>`;
+  const timers = {};
+  box.oninput = e => {
+    const i = e.target.closest('[data-mk]'); if (!i) return;
+    const key = i.dataset.mk + '/' + i.dataset.mf; clearTimeout(timers[key]);
+    timers[key] = setTimeout(() => { const f = MG_CFG[i.dataset.mk][i.dataset.mf], raw = i.value.trim(); DB.set('config/mg/' + key, raw === '' ? null : Math.max(f.min, Math.min(f.max, Math.round(Number(raw))))); }, 500);
+  };
+  box.onchange = e => { const i = e.target.closest('[data-mk]'); if (i && i.value !== '') { const f = MG_CFG[i.dataset.mk][i.dataset.mf]; i.value = Math.max(f.min, Math.min(f.max, Math.round(Number(i.value)))); } };
+  box.onclick = e => { if (e.target.closest('[data-mgreset]') && confirm('¿Volver todos los minijuegos a sus valores normales?')) DB.set('config/mg', null).then(() => setTimeout(buildMgEditor, 60)); };
+}
 function buildRaceEditor() {
   const box = $('#raceEd'); if (!box || typeof raceRoster !== 'function') return;
   const c = S.config.race || {}, R = raceRoster(), mode = c.music || 'cancan';
@@ -3856,6 +3871,9 @@ function buildSettings(el) {
       <p class="muted" style="font-size:13px">Los sonidos suenan en la pantalla compartida cuando alguien manda ese emoji (con el sonido activado). Para cambiar un emoji, borrá el que está y pegá otro.</p>
       <div id="emoEd"></div>
     </details>
+    <details class="card fold" id="mgCard"><summary class="now-label">Tiempos y números de los minijuegos <span class="muted fold-hint">tocá para abrir</span></summary>
+      <div id="mgEd"></div>
+    </details>
     <details class="card fold" id="raceCard"><summary class="now-label">Carrera de pollos <span class="muted fold-hint">tocá para abrir</span></summary>
       <div id="raceEd"></div>
     </details>
@@ -3925,6 +3943,7 @@ function buildSettings(el) {
     $('#thReset').onclick = async () => { await DB.update('config', { theme: { name: th().name || 'clasico' } }); setTimeout(fill, 80); }; }
   buildEmojiEditor();
   buildRaceEditor();
+  buildMgEditor();
   const dimSave = debounce(v => DB.update('config', { bgDim: v }), 250);
   $('#bgDim').oninput = e => { $('#dimVal').textContent = e.target.value; dimSave(+e.target.value); };
   { const prev = () => { const sl = eventSlug($('#evName').value); $('#evPrev').innerHTML = sl ? `Link de jugadores: <b>${esc(viewURL('', sl))}</b>` : ''; };
