@@ -2682,7 +2682,7 @@ function buildJoin(el, editing) {
   el.innerHTML = `<div class="p-wrap"><div class="join-card card"><div class="row">${logoSVG(56)}<div><div class="display" style="color:var(--gold);font-size:24px">${esc(S.config.title || 'Pollo Awards')}</div>
     <div class="muted">${editing ? 'Editá tu perfil' : 'Armá tu perfil para votar y jugar'}</div></div></div>
     ${DEMO ? '<div class="demo-banner" style="margin-top:12px">Modo demo: solo funciona en este navegador</div>' : ''}
-    <label class="field"><span>Tu nombre</span><input type="text" id="jName" maxlength="24" placeholder="Como te conocen en la oficina"></label>
+    <label class="field"><span>Nombre o apodo</span><input type="text" id="jName" maxlength="24" placeholder="Como querés que te llamen"></label>
     <div class="section-label">Tu avatar (opcional)</div><p class="muted" style="font-size:14px;margin:0 0 8px">Dibujalo, o subí una imagen y dibujale encima. Un PNG con fondo transparente queda sobre blanco.</p>
     <div class="pad-wrap" id="jPadWrap"><canvas></canvas></div>
     <div class="row" style="margin-top:8px"><button class="btn small" id="jImg">Subir imagen</button><button class="btn small" id="jImgX">Quitar imagen</button></div><div id="jTb"></div>
