@@ -74,7 +74,7 @@ const Kaiju = {
   },
   async contribute(n) {
     if (this.meta()) return toast('Ya hay una batalla en curso');
-    n = Math.floor(n); const have = coinsOf(DB.uid); if (n > have) n = have; if (n <= 0) return toast('No tenés monedas para aportar');
+    n = Math.floor(n); const have = coinsOf(DB.uid); if (n > have) n = have; if (n <= 0) return toast('No tienes monedas para aportar');
     const live = this.liveGoal(), me = DB.uid; let fired = false;
     const r = await DB.txn('kaijuPot', cur => {
       cur = cur || { sum: 0, by: {} }; const by = { ...(cur.by || {}) }; by[me] = (by[me] || 0) + n;
@@ -82,7 +82,7 @@ const Kaiju = {
       if (sum >= goal) { fired = true; return { sum: 0, by: null, goal: null, fired: DB.now(), last: by, lastGoal: goal }; }
       fired = false; return { sum, by, goal };
     });
-    if (!r || !r.committed) return toast('No se pudo aportar, probá otra vez');
+    if (!r || !r.committed) return toast('No se pudo aportar, prueba otra vez');
     await DB.set('ledger/' + newId(), { u: me, amt: -n, why: 'Colecta: Batalla de Kaijus', t: DB.now() });
     await logItem({ u: me, k: 'kaiju', a: 'pool', amt: n });
     if (fired) await this.start('colecta'); else toast(`Aportaste ${n} a la colecta`);
@@ -92,7 +92,7 @@ const Kaiju = {
     const mine = (pot.by && pot.by[DB.uid]) || 0, ok = !!this.canStart(), busy = !!this.meta();
     return `<div class="shop-item kaiju-card"><div class="sico" style="background:#ff5a36;font-size:24px">${KAIJU_EMOJI[4]}</div><div class="grow"><b>Colecta: Batalla de Kaijus</b>
       <div class="muted" style="font-size:12.5px">Cuando el pozo se llena, los dos más ricos se agarran a golpes con kaijus gigantes y sueltan monedas para todos. Se puede pagar entre varios.</div>
-      <div class="kpot"><i style="width:${pct}%"></i></div><div class="si-meta"><span>${coinHTML(sum, 's')} de ${goal}</span>${mine ? `<span>vos pusiste ${mine}</span>` : ''}</div></div>
+      <div class="kpot"><i style="width:${pct}%"></i></div><div class="si-meta"><span>${coinHTML(sum, 's')} de ${goal}</span>${mine ? `<span>tú pusiste ${mine}</span>` : ''}</div></div>
       <div class="row" style="flex-basis:100%;gap:6px">${busy ? '<span class="muted">Hay una batalla en curso</span>' : !ok ? '<span class="muted">Hacen falta al menos 3 personas</span>' : [10, 25, 50].map(n => `<button class="btn small gold grow" data-kpot="${n}">Poner ${n}</button>`).join('') + `<button class="btn small grow" data-kpot="${Math.max(0, goal - sum)}">Lo que falta</button>`}</div></div>`;
   },
   // host controls
@@ -567,9 +567,9 @@ const Kaiju = {
     const mt = this.mashTotals(), secs = n => Math.max(0, Math.ceil(n / 1000));
     let html = '';
     const vs = `<div class="kj-vs"><span class="ka">${esc(playerName(m.a.u))}</span><b>contra</b><span class="kb">${esc(playerName(m.b.u))}</span></div>`;
-    if (ph === 'intro') html = `<div class="kj-title">Batalla de Kaijus</div>${vs}<div class="kj-sub">Los demás: tocá las monedas que suelten en tu teléfono para quedártelas</div>`;
+    if (ph === 'intro') html = `<div class="kj-title">Batalla de Kaijus</div>${vs}<div class="kj-sub">Los demás: toca las monedas que suelten en tu teléfono para quedártelas</div>`;
     else if (ph === 'fight') html = `<div class="kj-timer">${secs(T.fightEnd - tnow)}</div><div class="kj-loss"><span class="ka">${esc(playerName(m.a.u))} soltó ${m.cap.a - st.a.left}</span><span class="kb">${esc(playerName(m.b.u))} soltó ${m.cap.b - st.b.left}</span></div>`;
-    else if (ph === 'count') html = `<div class="kj-title">Choque final</div><div class="kj-count">${secs(T.mashStart - tnow) || '¡YA!'}</div><div class="kj-sub">Prepárate: machacá en tu teléfono el botón de tu favorito</div>`;
+    else if (ph === 'count') html = `<div class="kj-title">Choque final</div><div class="kj-count">${secs(T.mashStart - tnow) || '¡YA!'}</div><div class="kj-sub">Prepárate: machaca en tu teléfono el botón de tu favorito</div>`;
     else if (ph === 'mash') html = `<div class="kj-timer">${secs(T.mashEnd - tnow)}</div><div class="kj-mash"><span class="ka">${esc(playerName(m.a.u))}: ${mt.a}</span><span class="kb">${esc(playerName(m.b.u))}: ${mt.b}</span></div>`;
     else if (ph === 'res') {
       const r = m.res;
@@ -634,11 +634,11 @@ const Kaiju = {
     const P = this.ph, box = $('#kaijuPhone'); if (!P || !box) return;
     const T = this.times(m), now = DB.now(), secs = n => Math.max(0, Math.ceil(n / 1000));
     const me = DB.uid, mine = (S.kstat && S.kstat[me]) || 0;
-    const info = ph === 'intro' ? `${esc(playerName(m.a.u))} contra ${esc(playerName(m.b.u))}` : ph === 'fight' ? `Quedan ${secs(T.fightEnd - now)} s` : ph === 'count' ? 'Choque final' : ph === 'mash' ? `¡Machacá! ${secs(T.mashEnd - now)} s` : 'Resultado';
+    const info = ph === 'intro' ? `${esc(playerName(m.a.u))} contra ${esc(playerName(m.b.u))}` : ph === 'fight' ? `Quedan ${secs(T.fightEnd - now)} s` : ph === 'count' ? 'Choque final' : ph === 'mash' ? `¡Machaca! ${secs(T.mashEnd - now)} s` : 'Resultado';
     let ctl = '';
-    if (ph === 'intro') ctl = P.side ? `<div class="kjp-big">Sos el kaiju ${m[P.side].e}</div><div class="muted">Tocá o arrastrá en la arena para moverlo. Es lento y torpe. Para pegar, embestí al otro.</div>` : `<div class="kjp-big">Preparate</div><div class="muted">Cuando suelten monedas, tocalas en la arena para recogerlas. Mientras menos monedas tengás, más fácil te queda agarrarlas. Si pasa un carro, un tanque o un jet cerca de un kaiju, tocalo para que explote.</div>`;
-    else if (ph === 'fight') ctl = P.side ? `<button class="btn red big kjp-dash" data-dash="1">Embestida</button><div class="muted">Arrastrá en la arena para mover a tu kaiju. La embestida se recarga en 2.5 s.</div>` : `<div class="kjp-big">Recogiste ${coinHTML(mine, 's')}</div><div class="muted">Tocá las monedas. Reventá carros, tanques y jets: si explotan cerca de un kaiju le sacan monedas. La gasolinera explota con 3 toques. Si llega el ovni, tóquenlo entre todos.${S.kpos && S.kpos.heads && S.kpos.heads.length ? ' Si tocás la cabeza de la gallina la pateás y suelta monedas.' : ''}</div><div class="row kjp-air" style="gap:6px;margin-top:8px"><button class="btn small grow" data-air="a">Jets contra ${esc(playerName(m.a.u))} (${KX.AIR_COST})</button><button class="btn small grow" data-air="b">Jets contra ${esc(playerName(m.b.u))} (${KX.AIR_COST})</button></div>`;
-    else if (ph === 'count') ctl = `<div class="kjp-count">${secs(T.mashStart - now) || '¡YA!'}</div><div class="muted">Machacá el botón de tu favorito. Podés cambiar cuando querás: gana el que más toques junte entre todos.</div>`;
+    if (ph === 'intro') ctl = P.side ? `<div class="kjp-big">Eres el kaiju ${m[P.side].e}</div><div class="muted">Toca o arrastra en la arena para moverlo. Es lento y torpe. Para pegar, embiste al otro.</div>` : `<div class="kjp-big">Prepárate</div><div class="muted">Cuando suelten monedas, tócalas en la arena para recogerlas. Mientras menos monedas tengas, más fácil te queda agarrarlas. Si pasa un carro, un tanque o un jet cerca de un kaiju, tócalo para que explote.</div>`;
+    else if (ph === 'fight') ctl = P.side ? `<button class="btn red big kjp-dash" data-dash="1">Embestida</button><div class="muted">Arrastra en la arena para mover a tu kaiju. La embestida se recarga en 2.5 s.</div>` : `<div class="kjp-big">Recogiste ${coinHTML(mine, 's')}</div><div class="muted">Toca las monedas. Revienta carros, tanques y jets: si explotan cerca de un kaiju le sacan monedas. La gasolinera explota con 3 toques. Si llega el ovni, tóquenlo entre todos.${S.kpos && S.kpos.heads && S.kpos.heads.length ? ' Si tocas la cabeza de la gallina la pateas y suelta monedas.' : ''}</div><div class="row kjp-air" style="gap:6px;margin-top:8px"><button class="btn small grow" data-air="a">Jets contra ${esc(playerName(m.a.u))} (${KX.AIR_COST})</button><button class="btn small grow" data-air="b">Jets contra ${esc(playerName(m.b.u))} (${KX.AIR_COST})</button></div>`;
+    else if (ph === 'count') ctl = `<div class="kjp-count">${secs(T.mashStart - now) || '¡YA!'}</div><div class="muted">Machaca el botón de tu favorito. Puedes cambiar cuando quieras: gana el que más toques junte entre todos.</div>`;
     else if (ph === 'mash') ctl = 'MASH';
     else if (ph === 'res') { const r = m.res; ctl = !r ? '<div class="kjp-big">...</div>' : r.cancel ? '<div class="kjp-big">Batalla cancelada</div>' : `<div class="kjp-big">Ganó ${esc(playerName(m[r.w].u))}</div>${(r.pueblo && r.pueblo[me]) || (r.bonus && r.bonus[me]) ? `<div class="status-ok">Te tocaron ${(r.pueblo && r.pueblo[me] || 0) + (r.bonus && r.bonus[me] || 0)} monedas del reparto</div>` : ''}${mine ? `<div class="muted">Recogiste ${mine} durante la pelea</div>` : ''}`; }
     const ie = $('.kjp-info', box), itxt = info.replace(/&quot;/g, '"'); if (ie.textContent !== itxt) ie.textContent = itxt;

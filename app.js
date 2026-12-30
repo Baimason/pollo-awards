@@ -40,12 +40,20 @@ function avatarHTML(uid, size = 48, extraClass = '') {
   if (!hats.length && !ef.rubber && !flip && !van.length) return base;
   const hp = Math.round(size * 0.62);
   // vandalism is a transparent layer that fades out on its own (a CSS animation with a negative delay picks up where it is)
-  const vl = van.map(v => `<img class="vandal" src="${v.img}" style="width:${size}px;height:${size}px;animation-duration:${VANDAL_MS / 1000}s;animation-delay:-${((DB.now() - v.t) / 1000).toFixed(1)}s" alt="">`).join('');
+  const vl = van.map(v => v.until ? `<img class="vandal keep" src="${v.img}" style="width:${size}px;height:${size}px" alt="">` : `<img class="vandal" src="${v.img}" style="width:${size}px;height:${size}px;animation-duration:${VANDAL_MS / 1000}s;animation-delay:-${((DB.now() - v.t) / 1000).toFixed(1)}s" alt="">`).join('');
   return `<span class="avw${flip ? ' flipped' : ''}">${base}${vl}${ef.rubber ? `<img class="rubber" src="${rubberChickenURL()}" style="width:${hp}px" alt="">` : ''}${hats.slice(0, size >= 80 ? 30 : size >= 44 ? 10 : 5).map((h, i) => hatHTML(h, hp, i)).join('')}</span>`;
 }
 const VANDAL_MS = 12 * 60 * 1000;
-function vandalsOf(uid) { const v = S.players && S.players[uid] && S.players[uid].vandal; if (!v) return []; const now = DB.now(); return Object.values(v).filter(x => x && x.img && now - x.t < VANDAL_MS).sort((a, b) => a.t - b.t).slice(-4); }
-function vandalAlpha(v) { return Math.max(0, 1 - (DB.now() - v.t) / VANDAL_MS); }
+function vandalsOf(uid) {
+  const v = S.players && S.players[uid] && S.players[uid].vandal; if (!v) return []; const now = DB.now(), done = votesDone(), all = Object.values(v).filter(x => x && x.img);
+  const timed = all.filter(x => !x.until && now - x.t < VANDAL_MS).sort((a, b) => a.t - b.t).slice(-4);
+  const group = all.filter(x => x.until && done < x.until).sort((a, b) => a.t - b.t).slice(-16);
+  return group.concat(timed);
+}
+function vandalAlpha(v) { return v.until ? 1 : Math.max(0, 1 - (DB.now() - v.t) / VANDAL_MS); }
+// closed votes so far: group vandalism lasts a number of them
+function votesDone() { return Object.keys(S.results || {}).length; }
+const GVAN_MS = 30000, GVAN_VOTES = 3;
 async function fileToDataURL(file, max = 640, q = 0.78, png = false) {
   const url = URL.createObjectURL(file);
   try {
@@ -292,7 +300,7 @@ let renderQueued = false;
 function scheduleRender() {
   if (!ready || renderQueued) return;
   renderQueued = true;
-  setTimeout(() => { renderQueued = false; try { refreshFonts(); refreshTheme(); VIEWS[VIEW].render(); refreshLogos(); if (typeof Kaiju !== 'undefined') Kaiju.sync(); if (typeof MG !== 'undefined') MG.sync(); } catch (e) { console.error(e); } }, 16);
+  setTimeout(() => { renderQueued = false; try { refreshFonts(); refreshTheme(); VIEWS[VIEW].render(); renderGVanStage(); refreshLogos(); if (typeof Kaiju !== 'undefined') Kaiju.sync(); if (typeof MG !== 'undefined') MG.sync(); } catch (e) { console.error(e); } }, 16);
 }
 
 /* ---------- domain helpers ---------- */
@@ -628,6 +636,7 @@ const SHOP = {
   sab_hat: { name: 'Sombrero ridículo', desc: 'Le ponés a alguien un sombrero ridículo encima de su torre. No se lo puede quitar.', base: 15, per: 0.6, sab: true },
   sab_flip: { name: 'De cabeza', desc: 'Le volteás el avatar a alguien durante 8 minutos.', base: 20, per: 0.4, sab: true },
   kaiju: { name: 'Colecta: Batalla de Kaijus', desc: 'Pozo entre todos. Cuando se llena, los dos más ricos pelean con kaijus y sueltan monedas.', base: 0, per: 1, pool: true },
+  gvandal: { name: 'Vandalismo grupal', desc: 'Elegís a alguien y durante 30 segundos todos le dibujan encima del avatar desde sus teléfonos. Le queda así por 3 votaciones.', base: 60, per: 0.3, slot: true },
   sab_nick: { name: 'Apodo', desc: 'Le cambiás el nombre a alguien durante 8 minutos. Sale así en todas partes.', base: 25, per: 0.3, sab: true },
   // only won in auctions: they go to the inventory like the rest and are used whenever the owner wants
   triple: { name: 'Voto triple', desc: 'Activalo cuando quieras: tu voto vale triple en la votación abierta o en la próxima.', slot: true, auction: true },
@@ -642,7 +651,7 @@ const SHOP_SALE = Object.keys(SHOP).filter(k => !SHOP[k].auction);
 const GIFT_ITEMS = ['gsteal', 'gswap'];
 const SILLY_HATS = ['🪣', '🍉', '🐔', '🍝', '🧻', '🥫', '🪴', '🦆'];
 const SAB_MS = 8 * 60 * 1000;
-const SHOP_ICON = { shield: 'ESC', steal_s: 'R15', steal_m: 'R40', steal_p: '25%', double: 'x2', hat: 'SOM', emoji: 'EMO', sab_hat: 'RID', sab_flip: 'INV', sab_nick: 'APO', kaiju: 'KJ', gsteal: 'R🎁', gswap: '🔀', triple: 'x3', steal_p50: '50%', steal_a: 'R30', vandal: 'VAN', mystery: '?' };
+const SHOP_ICON = { shield: 'ESC', steal_s: 'R15', steal_m: 'R40', steal_p: '25%', double: 'x2', hat: 'SOM', emoji: 'EMO', sab_hat: 'RID', sab_flip: 'INV', sab_nick: 'APO', kaiju: 'KJ', gsteal: 'R🎁', gswap: '🔀', gvandal: 'VG', triple: 'x3', steal_p50: '50%', steal_a: 'R30', vandal: 'VAN', mystery: '?' };
 const isSteal = k => String(k).startsWith('steal');
 function invOf(uid) { const inv = (S.effects && S.effects[uid] && S.effects[uid].inv) || {}; return Object.entries(inv).filter(([, v]) => v && v.k).map(([id, v]) => ({ id, ...v })).sort((a, b) => (a.t || 0) - (b.t || 0)); }
 function inPlay(k) {
@@ -739,6 +748,67 @@ async function useVandal(slotId) {
   await DB.update(`effects/${DB.uid}`, { [`inv/${slotId}`]: null, 'pending/vandal': { type: 'vandal', item: 'Vandalismo' } });
   toast('Elegí a quién le dibujás encima, arriba de todo');
 }
+async function useGVandal(slotId) {
+  const it = invOf(DB.uid).find(i => i.id === slotId); if (!it) return;
+  if (gvanActive()) return toast('Ya hay un vandalismo grupal en curso. Esperá a que termine.');
+  await DB.update(`effects/${DB.uid}`, { [`inv/${slotId}`]: null, 'pending/gvandal': { type: 'gvandal', item: 'Vandalismo grupal' } });
+  toast('Elegí a quién le van a dibujar todos, arriba de todo');
+}
+function gvanActive() { const g = S.gvandal; return g && g.id && DB.now() < g.end ? g : null; }
+async function startGVandal(t) {
+  const now = DB.now(), g = { id: newId(), t, by: DB.uid, t0: now, end: now + GVAN_MS, until: votesDone() + GVAN_VOTES };
+  const r = await DB.txn('gvandal', cur => cur && cur.id && DB.now() < cur.end ? undefined : g);
+  if (!r || !r.committed) return toast('Ya hay un vandalismo grupal en curso. Probá cuando termine.');
+  await DB.remove(`effects/${DB.uid}/pending/gvandal`);
+  await logItem({ u: DB.uid, k: 'gvandal', a: 'use', to: t });
+  await announce(`Vandalismo grupal: todos a dibujarle encima a ${playerName(t)}. Tienen 30 segundos`);
+}
+/* Everyone except the victim gets a pad over the victim's avatar for 30 s. Each phone uploads its own layer
+   every couple of seconds, so the drawing shows up live on the big screen, and once more when time is up. */
+let gvanKey = null;
+function renderGVanCard() {
+  let box = $('#pgvan'); if (!box) { const pp = $('#ppending'); if (!pp) return; box = document.createElement('div'); box.id = 'pgvan'; pp.parentNode.insertBefore(box, pp); }
+  const g = gvanActive(), me = DB.uid, k = g ? g.id + (g.t === me ? 'v' : 'd') : '';
+  if (k === gvanKey) return;
+  if (box._pad) { gvanSave(box, true); clearInterval(box._iv); box._pad.destroy(); box._pad = null; }
+  gvanKey = k;
+  if (!g) { box.innerHTML = ''; return; }
+  if (g.t === me) { box.innerHTML = `<div class="card pend gvan"><div class="p-title">Te están vandalizando</div><div class="p-sub">${esc(playerName(g.by))} pagó para que todos te dibujen encima. Quedan <b data-gvcd>30</b> s. Te va a quedar así por ${GVAN_VOTES} votaciones.</div></div>`; return; }
+  box.innerHTML = `<div class="card pend gvan"><div class="p-title">Vandalismo grupal a ${esc(playerName(g.t))}</div><div class="p-sub">Dibujale encima lo que quieras. Quedan <b data-gvcd>30</b> s. Le queda por ${GVAN_VOTES} votaciones.</div>
+    <div class="pad-wrap" style="width:240px;margin:12px auto 0"><canvas style="aspect-ratio:1"></canvas></div><div id="gvTb"></div></div>`;
+  const pad = new Pad($('canvas', box), { size: 12, color: '#e63946' }); box._pad = pad; box._g = g; box._sent = '';
+  $('#gvTb', box).appendChild(padToolbar(pad, { clearLabel: 'Borrar' }));
+  let av = S.players[g.t] && S.players[g.t].avatar;
+  if (!av) { const c = document.createElement('canvas'); c.width = c.height = 200; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 200, 200); x.fillStyle = uidColor(g.t); x.beginPath(); x.arc(100, 100, 96, 0, Math.PI * 2); x.fill(); x.fillStyle = '#120c1e'; x.font = `800 80px ${FB()}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(initials(playerName(g.t)), 100, 106); av = c.toDataURL('image/png'); }
+  const img = new Image(); img.onload = () => { pad.bgImg = img; pad.render(); }; img.src = av;
+  // clearing wipes only my strokes, the victim's face stays underneath
+  const clr = pad.clear.bind(pad); pad.clear = () => { clr(); pad.bgImg = img; pad.render(); };
+  box._iv = setInterval(() => gvanSave(box), 2500);
+}
+function gvanSave(box, final) {
+  const pad = box._pad, g = box._g; if (!pad || !g || !pad.local.length) return;
+  const sig = pad.local.length + ':' + pad.local.reduce((n, s) => n + s.p.length, 0);
+  if (sig === box._sent) return; box._sent = sig;
+  const bg = pad.bgImg, fill = pad.o.bg; pad.bgImg = null; pad.o.bg = null;
+  const layer = pad.toDataURL(200, 200, 'image/png'); pad.bgImg = bg; pad.o.bg = fill;
+  DB.set(`players/${g.t}/vandal/${g.id}_${DB.uid}`, { img: layer, by: DB.uid, t: g.t0, until: g.until, g: g.id }).catch(() => {});
+  if (final) toast('Tu vandalismo quedó guardado');
+}
+// the big screen shows the victim huge while everybody draws on them
+let gvanStageKey = null;
+function renderGVanStage() {
+  const el = $('#gvanLayer'); if (!el) return;
+  const g = gvanActive();
+  const v = g && S.players && S.players[g.t] && S.players[g.t].vandal, k = g ? g.id + ':' + (v ? Object.values(v).map(x => (x.img || '').length).join(',') : '') + ':' + ((S.players[g.t] || {}).avatar || '').length : '';
+  if (k === gvanStageKey) return; gvanStageKey = k;
+  el.innerHTML = g ? `<div class="gvan-stage"><div class="gvan-t">Vandalismo grupal</div><div class="gvan-av">${avatarHTML(g.t, 340)}</div><div class="gvan-n">${esc(playerName(g.t))}</div><div class="gvan-sub">¡Dibújenle encima desde sus teléfonos! Quedan <b data-gvcd>30</b> s</div></div>` : '';
+}
+setInterval(() => {
+  const g = S.gvandal; if (!g || !g.end) return;
+  const left = Math.max(0, Math.ceil((g.end - DB.now()) / 1000));
+  $$('[data-gvcd]').forEach(e => { if (e.textContent !== String(left)) e.textContent = left; });
+  if ((left === 0) !== !!renderGVanCard._ended) { renderGVanCard._ended = left === 0; scheduleRender(); }
+}, 400);
 // the mystery box stays closed in the inventory until its owner opens it
 async function openMystery(slotId) {
   const me = DB.uid, it = invOf(me).find(i => i.id === slotId); if (!it) return;
@@ -2088,7 +2158,7 @@ const StageView = {
       <canvas class="stage-overlay" id="ov" width="1600" height="900"></canvas>
       <div id="vidLayer"></div>
       <div class="stage-overlay" id="reactLayer"></div>
-      <div class="stage-corner" data-bind="appeals"></div><div id="rainLayer"></div><div id="kaijuLayer"></div><div id="mgLayer"></div><div data-bind="generous"></div><div id="rankLayer"></div><div class="announce-slot" data-bind="announce"></div></div></div>
+      <div class="stage-corner" data-bind="appeals"></div><div id="rainLayer"></div><div id="kaijuLayer"></div><div id="mgLayer"></div><div data-bind="generous"></div><div id="rankLayer"></div><div id="gvanLayer"></div><div class="announce-slot" data-bind="announce"></div></div></div>
       <button class="btn gold sound-btn" id="soundBtn">Activar sonido</button>
       <div class="stage-toolbar"><button class="btn small" id="fsBtn">Pantalla completa</button></div>`;
     const fit = () => { $('#scaler').style.transform = `scale(${Math.min(innerWidth / 1600, innerHeight / 900)})`; };
@@ -2285,7 +2355,7 @@ const PlayerView = {
     const me = S.players[DB.uid];
     const chip = `${avatarHTML(DB.uid, 30)}<span>${esc(me.name)}</span>${coinHTML(coinsOf(DB.uid), 's')}`;
     if ($('#meChip')._h !== chip) { $('#meChip')._h = chip; $('#meChip').innerHTML = chip; }
-    renderPending(); renderDuelCard();
+    renderPending(); renderDuelCard(); renderGVanCard();
     $$('.p-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === this.tab));
     const tt = (S.shop && S.shop.t) || 0;
     if (this.seenTanda == null) this.seenTanda = tt;
@@ -2528,7 +2598,7 @@ function buildShop(el, view) {
     const it = inv[i];
     if (!it) return '<div class="slot empty"><span>Espacio vacío</span></div>';
     const d = SHOP[it.k], using = view.shopUse === it.id;
-    const action = isSteal(it.k) ? `<button class="btn small red" data-use="${it.id}">Usar</button>` : it.k === 'double' || it.k === 'triple' ? `<button class="btn small gold" data-dbl="${it.id}">Activar</button>` : it.k === 'mystery' ? `<button class="btn small gold" data-box="${it.id}">Abrir</button>` : it.k === 'vandal' ? `<button class="btn small red" data-vd="${it.id}">Usar</button>` : it.k === 'gsteal' || it.k === 'gswap' ? `<button class="btn small red" data-gs="${it.id}">Usar</button>` : '<span class="muted" style="font-size:12px">Activo</span>';
+    const action = isSteal(it.k) ? `<button class="btn small red" data-use="${it.id}">Usar</button>` : it.k === 'double' || it.k === 'triple' ? `<button class="btn small gold" data-dbl="${it.id}">Activar</button>` : it.k === 'mystery' ? `<button class="btn small gold" data-box="${it.id}">Abrir</button>` : it.k === 'vandal' ? `<button class="btn small red" data-vd="${it.id}">Usar</button>` : it.k === 'gvandal' ? `<button class="btn small red" data-gvd="${it.id}">Usar</button>` : it.k === 'gsteal' || it.k === 'gswap' ? `<button class="btn small red" data-gs="${it.id}">Usar</button>` : '<span class="muted" style="font-size:12px">Activo</span>';
     return `<div class="slot k-${isSteal(it.k) ? 'steal' : it.k}"><div class="sico">${SHOP_ICON[it.k]}</div><div class="grow"><b>${esc(d.name)}</b>${it.ch ? `<div class="muted" style="font-size:12px">${it.ch} carga${it.ch === 1 ? '' : 's'}</div>` : ''}</div>${action}<button class="mini-btn" data-drop="${it.id}">Tirar</button>
       ${using ? `<div class="use-box"><select id="useT"><option value="">Elegí a tu víctima</option>${others.map(u => `<option value="${u}">${esc(playerName(u))}</option>`).join('')}</select><button class="btn red" id="useGo">${esc(d.name)}</button><button class="mini-btn" id="useX">Cancelar</button></div>` : ''}</div>`;
   }).join('');
@@ -2584,6 +2654,7 @@ function buildShop(el, view) {
     if (b.dataset.dbl) return run(() => useDouble(b.dataset.dbl));
     if (b.dataset.box) return run(() => openMystery(b.dataset.box));
     if (b.dataset.vd) return run(() => useVandal(b.dataset.vd));
+    if (b.dataset.gvd) return run(() => useGVandal(b.dataset.gvd));
     if (b.dataset.gs) return giftStealModal(b.dataset.gs);
     if (b.dataset.use) { view.shopUse = b.dataset.use; el._shopH = null; return scheduleRender(); }
     if (b.id === 'useX') { view.shopUse = null; el._shopH = null; return scheduleRender(); }
@@ -2616,7 +2687,7 @@ let pendingKey = null;
 function renderPending() {
   const box = $('#ppending'); if (!box) return;
   const all = (S.effects && S.effects[DB.uid] && S.effects[DB.uid].pending) || null;
-  const pend = all ? (all.type ? all : all[['steal', 'vandal', 'hat', 'emoji'].find(t => all[t])]) : null;
+  const pend = all ? (all.type ? all : all[['steal', 'vandal', 'gvandal', 'hat', 'emoji'].find(t => all[t])]) : null;
   const k = pend ? JSON.stringify(pend) + (pend.type === 'emoji' ? takenEmojis().join('') : '') : '';
   if (k === pendingKey) return; pendingKey = k;
   if (box._pad) { box._pad.destroy(); box._pad = null; }
@@ -2645,6 +2716,12 @@ function renderPending() {
       const t = $('#stealT').value; if (!t) return toast('Elegí a alguien');
       const got = await doSteal(t); toast(got ? `Le robaste ${got} monedas a ${playerName(t)}` : `${playerName(t)} tenía escudo. Nada.`, 3500);
     };
+  }
+  if (pend.type === 'gvandal') {
+    box.innerHTML = `<div class="card pend"><div class="p-title">Vandalismo grupal</div><div class="p-sub">Elegí a la víctima. Cuando empiece, todos van a tener 30 segundos para dibujarle encima y le va a quedar así por ${GVAN_VOTES} votaciones.</div>
+      <select id="gvT"><option value="">Elegí a tu víctima</option>${opts}</select><button class="btn red big" style="width:100%;margin-top:10px" id="gvGo">Empezar (30 s)</button></div>`;
+    $('#gvGo').onclick = async () => { const t = $('#gvT').value; if (!t) return toast('Elegí a alguien'); await startGVandal(t); };
+    return;
   }
   if (pend.type === 'vandal') {
     box.innerHTML = `<div class="card pend"><div class="p-title">Vandalizá un avatar</div><div class="p-sub">Elegí a alguien y dibujale encima. Se le va a ir borrando solo en unos 12 minutos.</div>
@@ -4000,6 +4077,7 @@ async function main() {
   sub('appeals', 'appeals', 0);
   sub('ledger', 'ledger', {});
   sub('effects', 'effects', {});
+  sub('gvandal', 'gvandal', null);
   sub('auction', 'auction', {});
   sub('bids', 'bids', {});
   sub('announce', 'announce', null, { after: () => setTimeout(scheduleRender, 7100) });

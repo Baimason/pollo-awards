@@ -371,9 +371,9 @@ const MG = {
   },
   hud_pinata(st, ph, tnow) {
     const m = st.m, T = this.Tof(m), hp = st.p.hp;
-    if (ph === 'intro') return `<div class="kj-title">Piñata del Millonario</div><div class="kj-sub">${esc(playerName(m.u))} es la piñata. Adentro hay ${m.pot} monedas de los más ricos.</div><div class="kj-sub">Tocá la piñata en tu teléfono para pegarle. Un golpe cada segundo y algo.</div>`;
+    if (ph === 'intro') return `<div class="kj-title">Piñata del Millonario</div><div class="kj-sub">${esc(playerName(m.u))} es la piñata. Adentro hay ${m.pot} monedas de los más ricos.</div><div class="kj-sub">Toca la piñata en tu teléfono para pegarle. Un golpe cada segundo y algo.</div>`;
     if (ph === 'main') return `<div class="kj-timer">${this.secs(m.t0 + T.intro + T.main - tnow)}</div><div class="mg-bar"><i style="width:${Math.max(0, hp / m.hp * 100)}%"></i></div><div class="kj-sub">Quedan ${st.potLeft} monedas adentro</div>`;
-    if (ph === 'collect') return `<div class="kj-title">${m.broken ? '¡Reventó!' : '¡Aguantó!'}</div><div class="kj-sub">Tocá las monedas del suelo en tu teléfono (${this.secs(m.endAt + T.collect - tnow)} s)</div>`;
+    if (ph === 'collect') return `<div class="kj-title">${m.broken ? '¡Reventó!' : '¡Aguantó!'}</div><div class="kj-sub">Toca las monedas del suelo en tu teléfono (${this.secs(m.endAt + T.collect - tnow)} s)</div>`;
     return this.resHTML(st, m.res, r => r.cancel ? '<div class="kj-title">Piñata cancelada</div>' : `<div class="kj-title">${r.broken ? 'Reventada' : 'Sobrevivió'}</div>${r.keep ? `<div class="kj-sub">${esc(playerName(m.u))} se queda ${r.keep} por esquivar</div>` : ''}`);
   },
   resHTML(st, r, head) {
@@ -569,11 +569,11 @@ const MG = {
   hud_raid(st, ph, tnow) {
     const m = st.m, T = this.Tof(m), hp = st.b.hp;
     const bar = `<div class="mg-bar boss"><i style="width:${Math.max(0, hp / m.hp * 100)}%"></i><span>${hp} / ${m.hp}</span></div>`;
-    if (ph === 'intro') return `<div class="kj-title">Raid contra el Kaiju</div><div class="kj-sub">El host maneja al monstruo. Todos contra él.</div><div class="kj-sub">Movete arrastrando en tu teléfono, acercate y pegale. Cuidado con el pisotón.</div>`;
+    if (ph === 'intro') return `<div class="kj-title">Raid contra el Kaiju</div><div class="kj-sub">El host maneja al monstruo. Todos contra él.</div><div class="kj-sub">Muévete arrastrando en tu teléfono, acércate y pégale. Cuidado con el pisotón.</div>`;
     if (ph === 'main') return `<div class="kj-timer">${this.secs(m.t0 + T.intro + T.main - tnow)}</div>${bar}`;
-    if (ph === 'count') return `<div class="kj-title">Golpe final</div><div class="kj-count">${this.secs(m.t0 + T.intro + T.main + T.count - tnow) || '¡YA!'}</div><div class="kj-sub">Machacá el botón en tu teléfono: cada toque es un golpe</div>`;
+    if (ph === 'count') return `<div class="kj-title">Golpe final</div><div class="kj-count">${this.secs(m.t0 + T.intro + T.main + T.count - tnow) || '¡YA!'}</div><div class="kj-sub">Machaca el botón en tu teléfono: cada toque es un golpe</div>`;
     if (ph === 'mash') return `<div class="kj-timer">${this.secs(m.t0 + T.intro + T.main + T.count + T.mash - tnow)}</div>${bar}`;
-    if (ph === 'collect') return `<div class="kj-title">${m.win ? '¡Lo derrotaron!' : 'El Kaiju sobrevivió'}</div><div class="kj-sub">Caminá sobre las monedas para recogerlas</div>`;
+    if (ph === 'collect') return `<div class="kj-title">${m.win ? '¡Lo derrotaron!' : 'El Kaiju sobrevivió'}</div><div class="kj-sub">Camina sobre las monedas para recogerlas</div>`;
     return this.resHTML(st, m.res, r => r.cancel ? '<div class="kj-title">Raid cancelada</div>' : `<div class="kj-title">${r.win ? 'Victoria del pueblo' : 'Ganó el Kaiju'}</div><div class="kj-sub">Bono para todos según el daño que hizo cada uno${r.win ? '' : ' (más chico porque sobrevivió)'}</div>`);
   },
 
@@ -681,9 +681,9 @@ const MG = {
     const m = st.m, T = this.Tof(m), pot = this.betPot();
     if (ph === 'intro') {
       const per = RACERS().map((c, i) => Object.values(S.mgbet || {}).filter(b => b && b.c === i).reduce((a, b) => a + b.a, 0));
-      return `<div class="kj-title" style="font-size:72px">Carrera de pollos</div><div class="kj-sub">Apostá en tu teléfono. Cada pollo tiene un talento secreto distinto en cada carrera.</div><div class="kj-timer">${this.secs(m.t0 + T.intro - tnow)}</div><div class="mg-odds">${RACERS().map((c, i) => `<span style="color:${c.col}">${c.name}: ${per[i]}</span>`).join('')}</div><div class="kj-sub">Pozo: ${pot}</div>`;
+      return `<div class="kj-title" style="font-size:72px">Carrera de pollos</div><div class="kj-sub">Apuesta en tu teléfono. Cada pollo tiene un talento secreto distinto en cada carrera.</div><div class="kj-timer">${this.secs(m.t0 + T.intro - tnow)}</div><div class="mg-odds">${RACERS().map((c, i) => `<span style="color:${c.col}">${c.name}: ${per[i]}</span>`).join('')}</div><div class="kj-sub">Pozo: ${pot}</div>`;
     }
-    if (ph === 'main') return `<div class="kj-sub" style="margin-top:0">Pozo ${pot}. Pagá 2 monedas en tu teléfono para darle impulso a tu pollo.</div>`;
+    if (ph === 'main') return `<div class="kj-sub" style="margin-top:0">Pozo ${pot}. Paga 2 monedas en tu teléfono para darle impulso a tu pollo.</div>`;
     const r = m.res; if (!r) return '<div class="kj-title">...</div>';
     if (r.cancel) return '<div class="kj-title">Carrera cancelada</div>';
     const w = r.order[0], top = Object.entries(r.pay || {}).sort((a, b) => b[1] - a[1]).slice(0, 3);
@@ -745,7 +745,7 @@ const MG = {
     const m = this.meta(); if (!m || this.phase(m) !== 'intro') return;
     const amt = Math.floor(+($('#mgBetAmt') || {}).value || 0), me = DB.uid, prev = (S.mgbet && S.mgbet[me]) || null;
     const have = coinsOf(me) + (prev && prev.a ? prev.a : 0);
-    if (amt < 5) return toast('La apuesta mínima es 5'); if (amt > have) return toast(`No te alcanza: tenés ${have}`);
+    if (amt < 5) return toast('La apuesta mínima es 5'); if (amt > have) return toast(`No te alcanza: tienes ${have}`);
     const lid = newId(), o = { ['ledger/' + lid]: { u: me, amt: -amt, why: 'Carrera: apuesta a ' + RACERS()[i].name, t: DB.now() }, ['mgbet/' + me]: { c: i, a: amt, lid, boost: (prev && prev.boost) || 0 } };
     if (prev && prev.lid) o['ledger/' + prev.lid] = null;
     await DB.update('', o); toast(`Apostaste ${amt} a ${RACERS()[i].name}`);
@@ -756,22 +756,22 @@ const MG = {
     let info = '', ctl = '';
     if (m.kind === 'pinata') {
       const isP = me === m.u;
-      info = ph === 'intro' ? 'Preparate' : ph === 'main' ? `Quedan ${this.secs(m.t0 + T.intro + T.main - now)} s` : ph === 'collect' ? `Recogé: ${this.secs(m.endAt + T.collect - now)} s` : 'Resultado';
-      if (ph === 'intro' || ph === 'main') ctl = isP ? `<div class="kjp-big">Sos la piñata</div><div class="muted">Arrastrá de lado a lado en la arena para esquivar los palazos. Si aguantás el minuto te quedás con la mitad de lo que no se rompió.</div>` : `<div class="kjp-big">Tocá la piñata para pegarle</div><div class="muted">Un golpe cada 1.2 segundos. Si fallás, le das al aire.</div><div class="kjp-big">Golpes: ${st.hits || 0}</div>`;
-      if (ph === 'collect') ctl = isP ? '<div class="kjp-big">Mirá cómo se reparten tus monedas</div>' : `<div class="kjp-big">Recogiste ${coinHTML(st.got || 0, 's')}</div><div class="muted">Tocá las monedas del suelo. Mientras menos tengás, más grande tu alcance.</div>`;
+      info = ph === 'intro' ? 'Prepárate' : ph === 'main' ? `Quedan ${this.secs(m.t0 + T.intro + T.main - now)} s` : ph === 'collect' ? `Recoge: ${this.secs(m.endAt + T.collect - now)} s` : 'Resultado';
+      if (ph === 'intro' || ph === 'main') ctl = isP ? `<div class="kjp-big">Eres la piñata</div><div class="muted">Arrastra de lado a lado en la arena para esquivar los palazos. Si aguantas el minuto te quedas con la mitad de lo que no se rompió.</div>` : `<div class="kjp-big">Toca la piñata para pegarle</div><div class="muted">Un golpe cada 1.2 segundos. Si fallas, le das al aire.</div><div class="kjp-big">Golpes: ${st.hits || 0}</div>`;
+      if (ph === 'collect') ctl = isP ? '<div class="kjp-big">Mira cómo se reparten tus monedas</div>' : `<div class="kjp-big">Recogiste ${coinHTML(st.got || 0, 's')}</div><div class="muted">Toca las monedas del suelo. Mientras menos tengas, más grande tu alcance.</div>`;
     }
     if (m.kind === 'raid') {
-      info = ph === 'intro' ? 'Preparate' : ph === 'main' ? `Quedan ${this.secs(m.t0 + T.intro + T.main - now)} s` : ph === 'count' || ph === 'mash' ? 'Golpe final' : ph === 'collect' ? 'Recogé monedas' : 'Resultado';
-      if (ph === 'intro') ctl = '<div class="kjp-big">Todos contra el Kaiju</div><div class="muted">Arrastrá en la arena para moverte. Acercate y tocá Atacar. Si aparece un círculo rojo, salí corriendo: viene un pisotón.</div>';
-      if (ph === 'main') ctl = `<button class="btn red big kjp-dash" data-atk="1">Atacar</button><div class="muted">Daño hecho: ${st.dmg || 0}. Caminá sobre las monedas para recogerlas (${st.got || 0}).</div>`;
-      if (ph === 'count') ctl = `<div class="kjp-count">${this.secs(m.t0 + T.intro + T.main + T.count - now) || '¡YA!'}</div><div class="muted">Machacá el botón: cada toque es un golpe</div>`;
+      info = ph === 'intro' ? 'Prepárate' : ph === 'main' ? `Quedan ${this.secs(m.t0 + T.intro + T.main - now)} s` : ph === 'count' || ph === 'mash' ? 'Golpe final' : ph === 'collect' ? 'Recoge monedas' : 'Resultado';
+      if (ph === 'intro') ctl = '<div class="kjp-big">Todos contra el Kaiju</div><div class="muted">Arrastra en la arena para moverte. Acércate y toca Atacar. Si aparece un círculo rojo, sal corriendo: viene un pisotón.</div>';
+      if (ph === 'main') ctl = `<button class="btn red big kjp-dash" data-atk="1">Atacar</button><div class="muted">Daño hecho: ${st.dmg || 0}. Camina sobre las monedas para recogerlas (${st.got || 0}).</div>`;
+      if (ph === 'count') ctl = `<div class="kjp-count">${this.secs(m.t0 + T.intro + T.main + T.count - now) || '¡YA!'}</div><div class="muted">Machaca el botón: cada toque es un golpe</div>`;
       if (ph === 'mash') ctl = 'MASH';
-      if (ph === 'collect') ctl = `<div class="kjp-big">${m.win ? '¡Ganamos!' : 'Sobrevivió'}</div><div class="muted">Caminá sobre las monedas antes de que se acabe el tiempo</div>`;
+      if (ph === 'collect') ctl = `<div class="kjp-big">${m.win ? '¡Ganamos!' : 'Sobrevivió'}</div><div class="muted">Camina sobre las monedas antes de que se acabe el tiempo</div>`;
     }
     if (m.kind === 'race') {
       const bet = (S.mgbet && S.mgbet[me]) || null;
       info = ph === 'intro' ? `Apuestas: ${this.secs(m.t0 + T.intro - now)} s` : ph === 'main' ? '¡Corren!' : 'Resultado';
-      if (ph === 'intro') ctl = `<div class="kjp-big">Elegí tu pollo</div><div class="muted">Todos tienen un talento secreto distinto en cada carrera. Nadie sabe cuál es cuál.</div>
+      if (ph === 'intro') ctl = `<div class="kjp-big">Elige tu pollo</div><div class="muted">Todos tienen un talento secreto distinto en cada carrera. Nadie sabe cuál es cuál.</div>
         <div class="row" style="gap:8px;justify-content:center;margin:6px 0"><span>Monto</span><input type="number" id="mgBetAmt" min="5" step="5" value="${bet && bet.a ? bet.a : 10}" style="width:90px"></div>
         <div class="mg-chicks">${RACERS().map((c, i) => `<button data-bet="${i}" style="--cc:${c.col}" class="${bet && bet.c === i ? 'on' : ''}"><b>${i + 1}</b>${c.name}</button>`).join('')}</div>
         ${bet && bet.a ? `<div class="status-ok">Apostaste ${bet.a} a ${RACERS()[bet.c].name}</div>` : ''}`;
@@ -847,7 +847,7 @@ const MG = {
     if (!want) { if (box) { box.remove(); this.hv = null; } return; }
     if (!box) {
       box = document.createElement('div'); box.id = 'mgHost'; document.body.appendChild(box);
-      box.innerHTML = `<div class="kjp-head"><div class="kjp-title">Sos el Kaiju</div><div class="kjp-info">Arrastrá para moverte. Pisá, rugí y embestí.</div></div>
+      box.innerHTML = `<div class="kjp-head"><div class="kjp-title">Eres el Kaiju</div><div class="kjp-info">Arrastra para moverte. Pisa, ruge y embiste.</div></div>
         <div class="kjp-arena"><canvas width="800" height="450"></canvas></div>
         <div class="mg-abil"><button class="btn red" data-ab="stomp">Pisotón</button><button class="btn" data-ab="roar">Rugido</button><button class="btn gold" data-ab="dash">Embestida</button></div>
         <div class="row" style="gap:8px"><button class="btn small grow" data-hx="skip">Saltar al golpe final</button><button class="btn small grow" data-hx="cancel">Cancelar la raid</button><button class="btn small grow" data-hx="min">Minimizar</button></div>`;

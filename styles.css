@@ -698,3 +698,13 @@ input[type=datetime-local] { color-scheme: dark; }
 
 .mg-ed-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
 @media (max-width: 700px) { .mg-ed-grid { grid-template-columns: 1fr; } }
+
+.avw .vandal.keep { animation: none; opacity: 1; }
+#gvanLayer { position: absolute; inset: 0; pointer-events: none; display: grid; place-items: center; z-index: 40; }
+#gvanLayer:empty { display: none; }
+.gvan-stage { background: rgba(10,6,20,.82); border: 3px solid var(--comb, #ff5a36); border-radius: 28px; padding: 28px 48px; text-align: center; box-shadow: 0 20px 60px #000a; }
+.gvan-t { font-family: var(--display); font-size: 54px; color: var(--gold, #ffdf6b); text-transform: uppercase; }
+.gvan-av { margin: 18px auto 8px; display: grid; place-items: center; }
+.gvan-n { font-size: 34px; font-weight: 800; color: #fff; }
+.gvan-sub { font-size: 22px; color: #ddd; margin-top: 6px; }
+.gvan-sub b { color: var(--gold, #ffdf6b); font-size: 28px; }
