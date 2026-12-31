@@ -35,7 +35,11 @@ function racePresInfo(m, i) {
 }
 const RACE_PRES_EACH = 4200, RACE_PRES_END = 3500;
 function racePresLen(m) { return (m.racers || []).length * RACE_PRES_EACH + RACE_PRES_END; }
-function racePresenting(m, now = DB.now()) { return m && m.kind === 'race' && m.pres && now - m.pres < racePresLen(m) ? now - m.pres : -1; }
+function racePresenting(m, now = DB.now()) {
+  if (!m || m.kind !== 'race') return -1;
+  if (m.presI != null && m.presI !== '') return Math.max(0, now - (m.presAt || now)); // the host is presenting by hand
+  return m.pres && now - m.pres < racePresLen(m) ? now - m.pres : -1;
+}
 const RACE_TRAITS = ['veloz', 'remate', 'saltador', 'arrancada', 'loco'];
 /* racers: editable in Ajustes (name, color, emoji or photo); each race takes a snapshot when it starts */
 function raceRoster() {
@@ -46,12 +50,12 @@ function raceRoster() {
 function RACERS() { const m = S.mg; return m && m.kind === 'race' && Array.isArray(m.racers) && m.racers.length ? m.racers : raceRoster(); }
 const RACE_IMGS = {};
 // emoji racers face left like the chicken emoji, so they get mirrored; photos are drawn as they are
-function racerSprite(r) {
+function racerSprite(r, sz = 150) {
   if (r && r.img) { const u = imgURL(r.img); if (u) { let im = RACE_IMGS[r.img]; if (!im || im.src !== u) { im = RACE_IMGS[r.img] = new Image(); im.src = u; } if (im.complete && im.naturalWidth) return { img: im, photo: true }; } }
-  return { img: Kaiju.sprite((r && r.e) || '🐔', 150), photo: false };
+  return { img: Kaiju.sprite((r && r.e) || '🐔', sz > 180 ? 420 : 150), photo: false };
 }
 function drawRacer(g, r, x, y, sz) {
-  const s = racerSprite(r); g.save(); g.translate(x, y);
+  const s = racerSprite(r, sz); g.save(); g.translate(x, y);
   // photos keep their own shape (PNG transparency included), fitted in the box and standing on the same baseline as emojis
   if (s.photo) { const im = s.img, k = Math.min(sz / im.naturalWidth, sz / im.naturalHeight), w = im.naturalWidth * k, h = im.naturalHeight * k; if (r.flip) g.scale(-1, 1); g.drawImage(im, -w / 2, sz / 2 - 20 - h, w, h); }
   else { if (!r.flip) g.scale(-1, 1); g.drawImage(s.img, -sz / 2, -sz / 2 - 20, sz, sz); }
@@ -143,8 +147,10 @@ const MG = {
     for (let i = 0; i < 40 && S.mg && S.mg.id === prev.id && !S.mg.over; i++) await new Promise(r => setTimeout(r, 50)); // wait for our own write to land
     return this.start('race', { round, rounds, music });
   },
-  async racePresent() { const m = this.meta(); if (m && m.kind === 'race' && this.phase(m) === 'intro') await DB.update('mg', { pres: DB.now() }); },
-  async raceGo() { const m = this.meta(); if (!m) return; const T = this.Tof(m); await DB.update('mg', { t0: DB.now() - T.intro, hold: null }); },
+  async racePresent() { const m = this.meta(); if (m && m.kind === 'race' && this.phase(m) === 'intro') await DB.update('mg', { pres: DB.now(), presI: null }); },
+  // manual showcase: i is a racer index, 'all' for everyone together, or null to hide it
+  async racePresShow(i) { const m = this.meta(); if (m && m.kind === 'race' && this.phase(m) === 'intro') await DB.update('mg', { presI: i == null ? null : i, presAt: DB.now(), pres: null }); },
+  async raceGo() { const m = this.meta(); if (!m) return; const T = this.Tof(m); await DB.update('mg', { t0: DB.now() - T.intro, hold: null, presI: null, pres: null }); },
   async raceMusic(on) { const m = S.mg; if (m && m.id && m.kind === 'race' && !m.cancel) await DB.update('mg', { music: on ? DB.now() : 0 }); },
   async raceDur(sec) { const m = this.meta(); if (!m || m.kind !== 'race' || this.phase(m) !== 'intro') return; const d = Math.max(6, Math.min(90, Math.round(sec) || 15)); await DB.update('mg', { dur: d, 'T/main': Math.max(this.T.race.main, d * 2500 + 10000) }); },
   async cancel() { const m = this.meta(); if (!m) return; await DB.update('mg', { cancel: true, endAt: DB.now() }); },
@@ -764,11 +770,13 @@ const MG = {
   },
   // showcase card for one racer, like a character select screen, then everyone together
   racePresDraw(g, m, t) {
-    const R = RACERS(), n = R.length, W = MGK.W, H = MGK.H, i = Math.floor(t / RACE_PRES_EACH);
+    const R = RACERS(), n = R.length, W = MGK.W, H = MGK.H, manual = m.presI != null && m.presI !== '';
+    // by hand: the chosen racer (or everyone) stays on screen until the host picks another or hides it
+    const i = manual ? (m.presI === 'all' ? n : Math.min(n - 1, +m.presI)) : Math.floor(t / RACE_PRES_EACH);
     g.save();
     if (i < n) {
-      const r = R[i], inf = racePresInfo(m, i), lt = t - i * RACE_PRES_EACH, ease = k => 1 - Math.pow(1 - Math.min(1, Math.max(0, k)), 3);
-      const inK = ease(lt / 450), outK = lt > RACE_PRES_EACH - 350 ? ease((lt - RACE_PRES_EACH + 350) / 350) : 0;
+      const r = R[i], inf = racePresInfo(m, i), lt = manual ? t : t - i * RACE_PRES_EACH, ease = k => 1 - Math.pow(1 - Math.min(1, Math.max(0, k)), 3);
+      const inK = ease(lt / 450), outK = !manual && lt > RACE_PRES_EACH - 350 ? ease((lt - RACE_PRES_EACH + 350) / 350) : 0;
       // background: diagonal stripes in the racer's color
       g.fillStyle = '#140d20'; g.fillRect(0, 0, W, H);
       g.save(); g.globalAlpha = 0.9; g.fillStyle = r.col; g.beginPath(); g.moveTo(0, 0); g.lineTo(W * 0.55, 0); g.lineTo(W * 0.38, H); g.lineTo(0, H); g.closePath(); g.fill();
@@ -793,7 +801,7 @@ const MG = {
       const tw = Math.min(110, (W - 200) / n); for (let k = 0; k < n; k++) { const tx = W / 2 - n * tw / 2 + k * tw + tw / 2; g.save(); g.globalAlpha = k === i ? 1 : 0.45; g.fillStyle = k === i ? R[k].col : 'rgba(255,255,255,.15)'; g.beginPath(); g.arc(tx, 790, tw * 0.42, 0, Math.PI * 2); g.fill(); drawRacer(g, R[k], tx, 806, tw * 0.7); g.restore(); }
     } else {
       // everyone together, then the overlay fades into the track
-      const lt = t - n * RACE_PRES_EACH, fade = lt > RACE_PRES_END - 600 ? (lt - RACE_PRES_END + 600) / 600 : 0;
+      const lt = manual ? t : t - n * RACE_PRES_EACH, fade = !manual && lt > RACE_PRES_END - 600 ? (lt - RACE_PRES_END + 600) / 600 : 0;
       g.globalAlpha = 1 - fade; g.fillStyle = '#140d20'; g.fillRect(0, 0, W, H);
       g.fillStyle = '#ffdf6b'; g.font = `900 70px ${FD()}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('¡Hagan sus apuestas!', W / 2, 140);
       const cols = Math.min(n, 4), rows = Math.ceil(n / cols), cw = 330, ch = rows > 1 ? 280 : 420;

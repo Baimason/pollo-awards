@@ -3199,6 +3199,7 @@ const HostView = {
       if (b.dataset.q === 'rc-go') return MG.raceGo();
       if (b.dataset.q === 'rc-next') return MG.nextRace();
       if (b.dataset.q === 'rc-pres') return MG.racePresent();
+      if (b.dataset.q === 'rc-pi') return MG.racePresShow(b.dataset.i === 'off' ? null : b.dataset.i === 'all' ? 'all' : +b.dataset.i);
       if (b.dataset.q === 'rc-mus') return MG.raceMusic(!(S.mg || {}).music);
       if (b.dataset.q === 'plus') DB.update('stage', { endsAt: Math.max(s.endsAt || 0, DB.now()) + 30000 });
       if (b.dataset.q === 'stop') DB.update('stage', { endsAt: DB.now() });
@@ -3232,7 +3233,7 @@ const HostView = {
     if (st.endsAt) html += '<div class="stat">Tiempo <b data-bind="timer"></b></div>';
     if (S.appeals) html += `<div class="stat">Apelaciones <b>${S.appeals}</b></div>`;
     if (s._h !== html) { s._h = html; s.innerHTML = html; }
-    const qk = JSON.stringify([st.phase, st.cat, st.idx, S.config.allowDoodle, S.config.cam && S.config.cam.on, !!currentVideo(), !!(S.overlay && S.overlay.on), !!(S.kaiju && S.kaiju.id && !S.kaiju.over), !!(S.mg && S.mg.id && !S.mg.over), typeof MG !== 'undefined' && S.mg && S.mg.kind === 'race' ? [S.mg.id, S.mg.over, MG.phase(S.mg), S.mg.music, S.mg.dur, racePresenting(S.mg) >= 0] : 0, S.config.race && S.config.race.animal]);
+    const qk = JSON.stringify([st.phase, st.cat, st.idx, S.config.allowDoodle, S.config.cam && S.config.cam.on, !!currentVideo(), !!(S.overlay && S.overlay.on), !!(S.kaiju && S.kaiju.id && !S.kaiju.over), !!(S.mg && S.mg.id && !S.mg.over), typeof MG !== 'undefined' && S.mg && S.mg.kind === 'race' ? [S.mg.id, S.mg.over, MG.phase(S.mg), S.mg.music, S.mg.dur, racePresenting(S.mg) >= 0, S.mg.presI] : 0, S.config.race && S.config.race.animal]);
     if ($('#hquick')._k !== qk) { $('#hquick')._k = qk; this.renderQuick(); }
   }
 };
@@ -3800,14 +3801,20 @@ function raceNextHTML() {
   const mus = p.music && !p.cancel ? '<button class="btn small gold" data-q="rc-mus">Parar música</button>' : '';
   return ((p.round || 1) < (p.rounds || 1) ? `<button class="btn small gold" data-q="rc-next">Siguiente carrera (${(p.round || 1) + 1} de ${p.rounds})</button>` : '') + mus;
 }
+// manual showcase: tap a racer to put their card on the big screen, it stays until you pick another
+function racePresPickHTML(m) {
+  const R = Array.isArray(m.racers) ? m.racers : [], cur = m.presI == null ? null : String(m.presI);
+  return `<div class="rc-pres"><span class="muted" style="font-size:12.5px;width:100%">Presentar a mano (se queda en pantalla hasta que elijas otro):</span>${R.map((r, i) => `<button class="btn small ${cur === String(i) ? 'gold' : ''}" data-q="rc-pi" data-i="${i}"><span class="rc-dot" style="background:${esc(r.col)}"></span>${i + 1}. ${esc(r.name)}</button>`).join('')}
+    <button class="btn small ${cur === 'all' ? 'gold' : ''}" data-q="rc-pi" data-i="all">Todos juntos</button>${cur != null ? '<button class="btn small" data-q="rc-pi" data-i="off">Ocultar</button>' : ''}</div>`;
+}
 function raceControlsHTML() {
   const m = MG.meta(); if (!m || m.kind !== 'race') return '';
   const ph = MG.phase(m), opts = [6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 75, 90], dur = m.dur || 15;
   if (!opts.includes(dur)) opts.push(dur), opts.sort((a, b) => a - b);
   const mus = (S.config.race || {}).music === 'none' ? '' : `<button class="btn small ${m.music ? 'gold' : ''}" data-q="rc-mus">${m.music ? 'Parar música' : 'Empezar música'}</button>`;
   const next = ph === 'res' && (m.round || 1) < (m.rounds || 1) ? `<button class="btn small gold" data-q="rc-next">Siguiente carrera (${(m.round || 1) + 1} de ${m.rounds})</button>` : '';
-  return `<div class="rc-ctl"><span class="rc-lbl">${m.rounds > 1 ? `Carrera ${m.round} de ${m.rounds}` : 'Carrera'}</span>${next}${ph === 'intro' ? `<button class="btn small red" data-q="rc-go">Arrancar carrera</button><button class="btn small" data-q="rc-pres">${racePresenting(m) >= 0 ? 'Presentando...' : 'Presentar corredores'}</button>
-    <label class="rc-dur">Duración <select id="rcDur">${opts.map(o => `<option value="${o}" ${o === dur ? 'selected' : ''}>${o} s</option>`).join('')}</select></label>` : `<span class="muted" style="font-size:13px">${ph === 'main' ? 'Corriendo (' + dur + ' s aprox.)' : 'Terminó'}</span>`}${mus}</div>`;
+  return `<div class="rc-ctl"><span class="rc-lbl">${m.rounds > 1 ? `Carrera ${m.round} de ${m.rounds}` : 'Carrera'}</span>${next}${ph === 'intro' ? `<button class="btn small red" data-q="rc-go">Arrancar carrera</button><button class="btn small" data-q="rc-pres">${racePresenting(m) >= 0 && m.presI == null ? 'Presentando...' : 'Presentación automática'}</button>
+    <label class="rc-dur">Duración <select id="rcDur">${opts.map(o => `<option value="${o}" ${o === dur ? 'selected' : ''}>${o} s</option>`).join('')}</select></label>` : `<span class="muted" style="font-size:13px">${ph === 'main' ? 'Corriendo (' + dur + ' s aprox.)' : 'Terminó'}</span>`}${mus}${ph === 'intro' ? racePresPickHTML(m) : ''}</div>`;
 }
 function buildRaceEditor() {
   const box = $('#raceEd'); if (!box || typeof raceRoster !== 'function') return;
