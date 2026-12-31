@@ -3816,11 +3816,11 @@ function buildRaceEditor() {
       <label class="field" style="width:170px"><span>Carreras seguidas</span><input type="number" id="raceRounds" min="1" max="10" placeholder="3" value="${c.rounds != null ? esc(String(c.rounds)) : ''}"></label></div>
     <p class="muted" style="font-size:13px;margin-top:-6px">El título queda como "Carrera de ${esc(c.animal || 'pollos')}". En cada carrera se apuesta de nuevo y los talentos secretos se vuelven a repartir.</p>
     <p class="muted" style="font-size:13px">De 3 a 8 corredores. Cada uno puede ser un emoji o una foto. Los cambios aplican a la próxima carrera que arranque.</p>
-    ${R.map((r, i) => `<div class="race-ed" data-i="${i}"><label class="race-ph" title="Subir foto">${r.img ? `<img ${srcAttr(r.img)} alt="">` : `<span>${esc(r.e || '🐔')}</span>`}<input type="file" accept="image/*" data-rph hidden></label>
+    ${R.map((r, i) => `<div class="race-ed" data-i="${i}"><label class="race-ph" title="Subir foto">${r.img ? `<img ${srcAttr(r.img)} alt="" ${r.flip ? 'style="transform:scaleX(-1)"' : ''}>` : `<span>${esc(r.e || '🐔')}</span>`}<input type="file" accept="image/*" data-rph hidden></label>
       <input type="text" class="race-e" value="${esc(r.e || '🐔')}" maxlength="16" title="Emoji" ${r.img ? 'disabled' : ''}>
       <input type="text" class="race-n grow" value="${esc(r.name)}" maxlength="24" placeholder="Nombre">
       <input type="color" class="race-c" value="${esc(/^#[0-9a-f]{6}$/i.test(r.col || '') ? r.col : '#ffffff')}">
-      ${r.img ? '<button class="mini-btn" data-rnoimg>Quitar foto</button>' : ''}<button class="mini-btn" data-rdel>Quitar</button></div>`).join('')}
+      <button class="mini-btn ${r.flip ? 'on' : ''}" data-rflip title="Voltear para que mire hacia la meta">Voltear</button>${r.img ? '<button class="mini-btn" data-rnoimg>Quitar foto</button>' : ''}<button class="mini-btn" data-rdel>Quitar</button></div>`).join('')}
     <div class="row" style="gap:6px;margin:6px 0 14px"><button class="mini-btn" data-radd>Agregar corredor</button><button class="mini-btn" data-rreset>Volver a los 5 pollos de fábrica</button></div>
     <div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end"><label class="field grow"><span>Música durante la carrera</span><select id="raceMus">
       <option value="cancan" ${mode === 'cancan' ? 'selected' : ''}>Galop de carrera (chiptune, viene incluida)</option><option value="custom" ${mode === 'custom' ? 'selected' : ''}>Un archivo de audio mío</option><option value="none" ${mode === 'none' ? 'selected' : ''}>Sin música</option></select></label>
@@ -3830,8 +3830,8 @@ function buildRaceEditor() {
     <label class="row" style="gap:6px"><input type="checkbox" id="raceSlow" ${c.slowmo === false ? '' : 'checked'}> Cámara lenta en la llegada (con zoom a la meta)</label>
     <label class="row" style="gap:6px"><input type="checkbox" id="racePres" ${c.present === false ? '' : 'checked'}> Presentar a los corredores uno por uno antes de la primera carrera</label>
     <label class="row" style="gap:6px"><input type="checkbox" id="raceHold" ${c.hold === false ? '' : 'checked'}> La carrera espera a que yo toque "Arrancar carrera" en el Show</label>
-    <label class="row" style="gap:6px"><input type="checkbox" id="raceAuto" ${c.autoMusic ? 'checked' : ''}> La música empieza sola al abrir la carrera (si no, la arranco yo con "Empezar música")</label>`;
-  const read = () => [...box.querySelectorAll('.race-ed')].map(r => { const i = +r.dataset.i, o = R[i] || {}; return { name: $('.race-n', r).value.trim() || o.name || 'Pollo', e: firstEmoji($('.race-e', r).value) || '🐔', col: $('.race-c', r).value, img: o.img || '' }; });
+    <label class="row" style="gap:6px"><input type="checkbox" id="raceAuto" ${c.autoMusic ? 'checked' : ''}> La música arranca sola al abrir la carrera</label>`;
+  const read = () => [...box.querySelectorAll('.race-ed')].map(r => { const i = +r.dataset.i, o = R[i] || {}; return { name: $('.race-n', r).value.trim() || o.name || 'Pollo', e: firstEmoji($('.race-e', r).value) || '🐔', col: $('.race-c', r).value, img: o.img || '', flip: !!o.flip }; });
   const save = list => DB.update('config/race', { racers: list }).then(() => setTimeout(buildRaceEditor, 60));
   box.oninput = debounce(e => {
     if (e.target.id === 'raceAnimal') return DB.update('config/race', { animal: e.target.value.trim() || null });
@@ -3840,7 +3840,11 @@ function buildRaceEditor() {
   }, 500);
   box.onchange = async e => {
     const r = e.target.closest('.race-ed');
-    if (r && e.target.dataset.rph !== undefined && e.target.files[0]) { const list = read(); list[+r.dataset.i].img = await storeImage(await fileToDataURL(e.target.files[0], 320, 0.85)); return save(list); }
+    if (r && e.target.dataset.rph !== undefined && e.target.files[0]) {
+      // PNG, WebP and GIF keep their transparency; plain photos stay as JPEG to weigh less
+      const f = e.target.files[0], alpha = /png|webp|gif/i.test(f.type); const list = read();
+      list[+r.dataset.i].img = await storeImage(await fileToDataURL(f, 400, 0.85, alpha)); return save(list);
+    }
     if (e.target.id === 'raceMus') return DB.update('config/race', { music: e.target.value }).then(() => setTimeout(buildRaceEditor, 60));
     if (e.target.id === 'raceSlow') return DB.update('config/race', { slowmo: e.target.checked });
     if (e.target.id === 'racePres') return DB.update('config/race', { present: e.target.checked });
@@ -3856,6 +3860,7 @@ function buildRaceEditor() {
     const b = e.target.closest('button'); if (!b) return; const r = b.closest('.race-ed');
     if (b.dataset.radd !== undefined) { const list = read(); if (list.length >= 8) return toast('Máximo 8 corredores'); list.push({ name: 'Pollo ' + (list.length + 1), e: '🐔', col: '#ffffff', img: '' }); return save(list); }
     if (b.dataset.rdel !== undefined) { const list = read(); if (list.length <= 3) return toast('Tienen que ser al menos 3'); list.splice(+r.dataset.i, 1); return save(list); }
+    if (b.dataset.rflip !== undefined) { const list = read(); list[+r.dataset.i].flip = !list[+r.dataset.i].flip; return save(list); }
     if (b.dataset.rnoimg !== undefined) { const list = read(); list[+r.dataset.i].img = ''; return save(list); }
     if (b.dataset.rreset !== undefined && confirm('¿Volver a los 5 pollos de fábrica?')) return DB.update('config/race', { racers: null }).then(() => setTimeout(buildRaceEditor, 60));
     if (b.id === 'raceMusTest') { SFX.enable(); RaceMusic.update(true, 1); clearTimeout(RaceMusic.testT); RaceMusic.testT = setTimeout(() => RaceMusic.update(false), 5000); }

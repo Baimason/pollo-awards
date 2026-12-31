@@ -52,8 +52,9 @@ function racerSprite(r) {
 }
 function drawRacer(g, r, x, y, sz) {
   const s = racerSprite(r); g.save(); g.translate(x, y);
-  if (s.photo) { g.beginPath(); g.arc(0, -20, sz / 2, 0, Math.PI * 2); g.closePath(); g.save(); g.clip(); const im = s.img, k = Math.max(sz / im.naturalWidth, sz / im.naturalHeight); g.drawImage(im, -im.naturalWidth * k / 2, -20 - im.naturalHeight * k / 2, im.naturalWidth * k, im.naturalHeight * k); g.restore(); g.lineWidth = 6; g.strokeStyle = r.col || '#fff'; g.stroke(); }
-  else { g.scale(-1, 1); g.drawImage(s.img, -sz / 2, -sz / 2 - 20, sz, sz); }
+  // photos keep their own shape (PNG transparency included), fitted in the box and standing on the same baseline as emojis
+  if (s.photo) { const im = s.img, k = Math.min(sz / im.naturalWidth, sz / im.naturalHeight), w = im.naturalWidth * k, h = im.naturalHeight * k; if (r.flip) g.scale(-1, 1); g.drawImage(im, -w / 2, sz / 2 - 20 - h, w, h); }
+  else { if (!r.flip) g.scale(-1, 1); g.drawImage(s.img, -sz / 2, -sz / 2 - 20, sz, sz); }
   g.restore();
 }
 const RACE_TRAIT_TXT = { veloz: 'era el más veloz', remate: 'tenía remate al final', saltador: 'saltaba los obstáculos', arrancada: 'arrancaba como cohete', loco: 'era impredecible' };
@@ -122,7 +123,7 @@ const MG = {
     if (kind === 'raid') { m.e = KAIJU_EMOJI[Math.floor(Math.random() * KAIJU_EMOJI.length)]; m.hp = Math.max(20, ps.length * mgCfg('raid', 'hp')); m.reward = mgCfg('raid', 'reward') * ps.length; }
     if (kind === 'race') {
       const R = raceRoster(), base = RACE_TRAITS.slice().sort(() => Math.random() - 0.5);
-      m.racers = R.map(r => ({ name: String(r.name).slice(0, 24), col: r.col || '#ffffff', e: r.e || '', img: r.img || '' }));
+      m.racers = R.map(r => ({ name: String(r.name).slice(0, 24), col: r.col || '#ffffff', e: r.e || '', img: r.img || '', flip: !!r.flip }));
       // every talent shows up once before any repeats, so with 5 racers it stays exactly as tuned
       m.traits = R.map((_, i) => i < base.length ? base[i] : RACE_TRAITS[Math.floor(Math.random() * RACE_TRAITS.length)]); // hidden until the end
     }
