@@ -3382,7 +3382,7 @@ function buildCatEditor() {
       <div class="section-label">Créditos comprados</div><p class="muted" style="font-size:13px">Se compran en la tienda del teléfono y salen mezclados al azar con los oficiales. Los que se compran mientras pasan los créditos aparecen al final.</p>
       <div id="crRev" data-cat="${cat.id}">${creditsReviewHTML(cat)}</div>
       <div class="section-label">Vista previa y orden</div>
-      <p class="muted" style="font-size:13px">Así se van a ver en la pantalla compartida. Con las flechas acomodas el orden; lo que se compre después se sigue mezclando solo.</p>
+      <p class="muted" style="font-size:13px">Así se van a ver en la pantalla compartida. Arrastra de la manijita para acomodar el orden; lo que se compre después se sigue mezclando solo.</p>
       <div class="cr-prev-wrap"><div class="cr-prev" id="crPrev"><div class="stage-scaler cr-prev-scale"><div class="sc sc-cr" style="animation:none"><div class="cr-track" data-crt="${DB.now()}" data-sp="${CR_SPEED[cat.speed] || CR_SPEED.s}" data-loop="1"><div class="cr-head">${esc(cat.title || 'Créditos')}</div><div data-bind="crprev">${creditsListHTML(cat)}</div><div class="cr-fin">FIN</div></div></div></div></div>
         <div class="row" style="gap:6px;margin-top:6px"><button class="mini-btn" id="crPrevRe">Ver desde el inicio</button><button class="mini-btn" id="crPrevBig">Ver en grande</button></div></div>
       <div id="crOrd" data-cat="${cat.id}">${creditsOrderHTML(cat)}</div>` : ''}
@@ -3414,10 +3414,8 @@ function buildCatEditor() {
     $('#crOrd').onclick = e => {
       const b = e.target.closest('button'); if (!b) return; const c = getCat(cat.id); if (!c) return;
       if (b.dataset.crmix !== undefined) return DB.update('cats/' + cat.id, { crOrder: null });
-      const keys = creditsEntries(c).map(x => x.key), i = +b.dataset.i, j = i + (b.dataset.cro === 'up' ? -1 : b.dataset.cro === 'down' ? 1 : 0);
-      if (b.dataset.cro === 'top') keys.unshift(keys.splice(i, 1)[0]); else if (b.dataset.cro === 'bot') keys.push(keys.splice(i, 1)[0]); else { if (j < 0 || j >= keys.length) return; [keys[i], keys[j]] = [keys[j], keys[i]]; }
-      DB.update('cats/' + cat.id, { crOrder: keys });
     };
+    makeSortable($('#crOrd'), '.cr-ord-it', keys => DB.update('cats/' + cat.id, { crOrder: keys }));
     $('#crRev').onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.crc) DB.update('credits/' + b.dataset.crc, { cens: b.dataset.m });
@@ -3754,8 +3752,7 @@ async function buyCredit(role, name) {
 }
 function creditsOrderHTML(cat) {
   const list = creditsEntries(cat); if (!list.length) return '<p class="muted">Todavía no hay créditos.</p>';
-  return `<div class="cr-ord">${list.map((e, i) => `<div class="cr-ord-it ${e.bought ? 'b' : ''}"><span class="cr-ord-n">${i + 1}</span><span class="grow"><span class="muted">${esc(e.role || '')}</span> ${esc(e.name || '')}${e.bought ? ` <span class="cr-tag">${e.censBy ? 'Comprado, censurado' : 'Comprado'}</span>` : ''}</span>
-    <button class="mini-btn" data-cro="top" data-i="${i}" title="Al inicio" ${i ? '' : 'disabled'}>⤒</button><button class="mini-btn" data-cro="up" data-i="${i}" ${i ? '' : 'disabled'}>↑</button><button class="mini-btn" data-cro="down" data-i="${i}" ${i < list.length - 1 ? '' : 'disabled'}>↓</button><button class="mini-btn" data-cro="bot" data-i="${i}" title="Al final" ${i < list.length - 1 ? '' : 'disabled'}>⤓</button></div>`).join('')}</div>
+  return `<div class="cr-ord">${list.map((e, i) => `<div class="cr-ord-it ${e.bought ? 'b' : ''}" data-id="${esc(e.key)}">${GRIP}<span class="cr-ord-n">${i + 1}</span><span class="grow"><span class="muted">${esc(e.role || '')}</span> ${esc(e.name || '')}${e.bought ? ` <span class="cr-tag">${e.censBy ? 'Comprado, censurado' : 'Comprado'}</span>` : ''}</span></div>`).join('')}</div>
     ${Array.isArray(cat.crOrder) ? '<button class="mini-btn" data-crmix style="margin-top:6px">Volver a mezclar al azar</button>' : ''}`;
 }
 // keeps the review list, the preview and the order list current while the editor stays open
@@ -3763,7 +3760,7 @@ function refreshCreditsEditor() {
   const rv = $('#crRev'); if (!rv) return; const cat = getCat(rv.dataset.cat); if (!cat) return;
   if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#crRev select')) return;
   const set = (el, h) => { if (el && el._h !== h) { el._h = h; el.innerHTML = h; } };
-  set(rv, creditsReviewHTML(cat)); set($('#crOrd'), creditsOrderHTML(cat)); set($('#crPrev [data-bind="crprev"]'), creditsListHTML(cat));
+  set(rv, creditsReviewHTML(cat)); if (!$('#crOrd .dragging')) set($('#crOrd'), creditsOrderHTML(cat)); set($('#crPrev [data-bind="crprev"]'), creditsListHTML(cat));
   const pv = $('#crPrev'), sc = pv && $('.cr-prev-scale', pv); if (sc) sc.style.transform = `scale(${pv.clientWidth / 1600})`;
 }
 function creditsReviewHTML(cat) {

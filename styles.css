@@ -725,8 +725,8 @@ input[type=datetime-local] { color-scheme: dark; }
 .cr-prev { position: relative; width: 480px; max-width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 12px; border: 1px solid var(--line); background: radial-gradient(circle at 50% 40%, var(--panel2), var(--deeper, #0b0712)); }
 .cr-prev-scale { position: absolute; left: 0; top: 0; transform-origin: 0 0; transform: scale(.3); }
 .cr-prev-wrap.big .cr-prev { width: 100%; }
-.cr-ord { display: flex; flex-direction: column; gap: 3px; max-height: 360px; overflow: auto; padding-right: 4px; }
-.cr-ord-it { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 13.5px; }
+.cr-ord { display: flex; flex-direction: column; gap: 3px; }
+.cr-ord-it { display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font-size: 13.5px; }
 .cr-ord-it.b { border-color: var(--comb); }
 .cr-ord-n { width: 24px; color: var(--muted); font-weight: 800; }
 .cr-ord-it .mini-btn { padding: 2px 8px; }
