@@ -594,7 +594,7 @@ body.kj-open { overflow: hidden; }
 .mg-bar { position: relative; width: 720px; height: 30px; margin: 10px auto 0; border-radius: 16px; background: #000a; border: 2px solid #fff3; overflow: hidden; }
 .mg-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--comb), var(--gold)); transition: width .2s; }
 .mg-bar span { position: absolute; inset: 0; display: grid; place-items: center; font-weight: 800; font-size: 18px; }
-.mg-odds { display: flex; justify-content: center; gap: 26px; font-family: var(--display); font-size: 30px; margin-top: 10px; }
+.mg-odds { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 22px; font-family: var(--display); font-size: 26px; margin: 6px auto 0; max-width: 1300px; }
 .mg-chicks { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
 .mg-chicks button { border: 3px solid var(--cc); background: var(--panel2); color: #fff; border-radius: 12px; padding: 8px 2px; font-weight: 800; font-size: 12px; display: grid; gap: 2px; place-items: center; cursor: pointer; touch-action: manipulation; }
 .mg-chicks button b { width: 30px; height: 30px; border-radius: 50%; background: var(--cc); color: var(--deep); display: grid; place-items: center; font-size: 16px; }
@@ -708,3 +708,13 @@ input[type=datetime-local] { color-scheme: dark; }
 .gvan-n { font-size: 34px; font-weight: 800; color: #fff; }
 .gvan-sub { font-size: 22px; color: #ddd; margin-top: 6px; }
 .gvan-sub b { color: var(--gold, #ffdf6b); font-size: 28px; }
+
+.rc-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 1px solid var(--comb); border-radius: 12px; background: var(--panel2); }
+.rc-lbl { font-family: var(--display); color: var(--gold); text-transform: uppercase; font-size: 14px; letter-spacing: .04em; }
+.rc-dur { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.rc-dur select { padding: 4px 8px; width: auto; }
+
+.race-hud { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.race-hud-row { display: flex; align-items: center; gap: 18px; justify-content: center; }
+.race-round { display: inline-block; font-family: var(--display); font-size: 24px; color: #140d20; background: var(--gold); padding: 2px 14px; border-radius: 999px; margin: 2px auto 4px; }
+.race-chip { display: inline-block; padding: 0 8px; border-left: 6px solid; background: rgba(255,255,255,.1); border-radius: 4px; color: #fff; }

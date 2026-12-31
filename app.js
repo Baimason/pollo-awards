@@ -317,7 +317,7 @@ const TYPE_LABEL = {
   kaiju: 'Batalla de Kaijus',
   pinata: 'Piñata del Millonario',
   raid: 'Raid contra el Kaiju',
-  race: 'Carrera de pollos',
+  race: 'Carrera de animales',
   ranking: 'Ranking de monedas',
   countdown: 'Cuenta regresiva',
   credits: 'Créditos'
@@ -959,7 +959,7 @@ function itemLogText(l) {
     case 'duel': return `${who} le ganó un duelo a ${to} (+${l.amt})`;
     case 'pool': return `${who} puso ${l.amt} en la colecta de Kaijus`;
     case 'kaiju': return `Batalla de Kaijus: ganó ${who} contra ${to} (${l.amt} monedas soltadas)`;
-    case 'mg': return l.k === 'pinata' ? `Piñata de ${who} con ${l.amt} monedas` : l.k === 'raid' ? `Raid contra el Kaiju: bono de ${l.amt}` : `Carrera de pollos: pozo de ${l.amt}`;
+    case 'mg': return l.k === 'pinata' ? `Piñata de ${who} con ${l.amt} monedas` : l.k === 'raid' ? `Raid contra el Kaiju: bono de ${l.amt}` : `${raceTitle()}: pozo de ${l.amt}`;
   }
   return `${who}: ${l.a} ${n}`;
 }
@@ -3186,15 +3186,20 @@ const HostView = {
       + (st.cat && st.phase === 'collab' ? '<button class="btn small" data-q="clearc">Limpiar pizarra</button>' : '')
       + (st.cat && st.phase === 'collabDone' ? '<button class="btn small gold" data-q="cgif">Descargar GIF de la obra</button>' : '')
       + (st.cat && st.phase === 'credits' ? `<button class="btn small" data-q="crrev">Revisar créditos comprados (${Object.values(S.credits || {}).filter(e => e && crFlagged(e) && !e.cens).length} marcados)</button>` : '')
-      + (typeof MG !== 'undefined' && MG.meta() ? '<button class="btn small gold" data-q="mg-skip">Minijuego: saltar al final</button><button class="btn small" data-q="mg-cancel">Cancelar minijuego</button>' : '<button class="btn small" data-q="mg-pinata">Piñata</button><button class="btn small" data-q="mg-raid">Raid</button><button class="btn small" data-q="mg-race">Carrera de pollos</button>')
+      + (typeof MG !== 'undefined' && MG.meta() ? raceControlsHTML() + '<button class="btn small gold" data-q="mg-skip">Minijuego: saltar al final</button><button class="btn small" data-q="mg-cancel">Cancelar minijuego</button>' : `<button class="btn small" data-q="mg-pinata">Piñata</button><button class="btn small" data-q="mg-raid">Raid</button><button class="btn small" data-q="mg-race">${esc(raceTitle())}</button>` + raceNextHTML())
       + (typeof Kaiju !== 'undefined' && Kaiju.meta() ? '<button class="btn small gold" data-q="kj-final">Kaijus: ir al choque final</button><button class="btn small" data-q="kj-cancel">Cancelar la batalla</button>' : '<button class="btn small" data-q="kj-start">Batalla de Kaijus</button>')
       + (st.cat && st.phase === 'poolShot' ? '<button class="btn small gold" data-q="rp-slow">Repetir en cámara lenta</button><button class="btn small" data-q="rp-norm">Repetir a velocidad normal</button>' : '')
       + (currentVideo() ? '<button class="btn small" data-q="v-play">Reproducir</button><button class="btn small" data-q="v-pause">Pausar</button><button class="btn small" data-q="v-restart">Desde el inicio</button>' : '')
       + `<button class="btn small" data-q="doodle">${S.config.allowDoodle === false ? 'Permitir garabatos' : 'Bloquear garabatos'}</button><button class="btn small" data-q="clearink">Borrar garabatos</button>`
       + `<button class="btn small ${S.overlay && S.overlay.on ? 'gold' : ''}" data-q="rank">${S.overlay && S.overlay.on ? 'Quitar ranking' : 'Ranking en pantalla'}</button>`
       + `<button class="btn small ${S.config.cam && S.config.cam.on ? 'gold' : ''}" data-q="cam">${S.config.cam && S.config.cam.on ? 'Apagar mi cámara' : 'Prender mi cámara'}</button>`;
+    q.onchange = e => { if (e.target.id === 'rcDur') MG.raceDur(+e.target.value); };
     q.onclick = async e => {
       const b = e.target.closest('button'); if (!b) return; const s = S.stage || {};
+      if (b.dataset.q === 'rc-go') return MG.raceGo();
+      if (b.dataset.q === 'rc-next') return MG.nextRace();
+      if (b.dataset.q === 'rc-pres') return MG.racePresent();
+      if (b.dataset.q === 'rc-mus') return MG.raceMusic(!(MG.meta() || {}).music);
       if (b.dataset.q === 'plus') DB.update('stage', { endsAt: Math.max(s.endsAt || 0, DB.now()) + 30000 });
       if (b.dataset.q === 'stop') DB.update('stage', { endsAt: DB.now() });
       if (b.dataset.q === 'resetv' && confirm('¿Borrar todos los votos de esta categoría?')) DB.remove('votes/' + s.cat);
@@ -3227,7 +3232,7 @@ const HostView = {
     if (st.endsAt) html += '<div class="stat">Tiempo <b data-bind="timer"></b></div>';
     if (S.appeals) html += `<div class="stat">Apelaciones <b>${S.appeals}</b></div>`;
     if (s._h !== html) { s._h = html; s.innerHTML = html; }
-    const qk = JSON.stringify([st.phase, st.cat, st.idx, S.config.allowDoodle, S.config.cam && S.config.cam.on, !!currentVideo(), !!(S.overlay && S.overlay.on), !!(S.kaiju && S.kaiju.id && !S.kaiju.over), !!(S.mg && S.mg.id && !S.mg.over)]);
+    const qk = JSON.stringify([st.phase, st.cat, st.idx, S.config.allowDoodle, S.config.cam && S.config.cam.on, !!currentVideo(), !!(S.overlay && S.overlay.on), !!(S.kaiju && S.kaiju.id && !S.kaiju.over), !!(S.mg && S.mg.id && !S.mg.over), typeof MG !== 'undefined' && S.mg && S.mg.kind === 'race' ? [S.mg.id, S.mg.over, MG.phase(S.mg), S.mg.music, S.mg.dur, racePresenting(S.mg) >= 0] : 0, S.config.race && S.config.race.animal]);
     if ($('#hquick')._k !== qk) { $('#hquick')._k = qk; this.renderQuick(); }
   }
 };
@@ -3750,10 +3755,30 @@ function buildMgEditor() {
   box.onchange = e => { const i = e.target.closest('[data-mk]'); if (i && i.value !== '') { const f = MG_CFG[i.dataset.mk][i.dataset.mf]; i.value = Math.max(f.min, Math.min(f.max, Math.round(Number(i.value)))); } };
   box.onclick = e => { if (e.target.closest('[data-mgreset]') && confirm('¿Volver todos los minijuegos a sus valores normales?')) DB.set('config/mg', null).then(() => setTimeout(buildMgEditor, 60)); };
 }
+// race controls on the Show tab: start the race, music on or off, and how long it lasts while bets are still open
+// after a race of a series has closed, the next one is one tap away
+// the Show tab re-renders when the race changes phase on its own (betting, running, result)
+setInterval(() => { if (VIEW !== 'host' || typeof MG === 'undefined') return; const m = S.mg, k = m && m.kind === 'race' ? m.id + MG.phase(m) + (racePresenting(m) >= 0) : ''; if (k !== setInterval.raceK) { setInterval.raceK = k; scheduleRender(); } }, 700);
+function raceNextHTML() {
+  const p = S.mg; if (!p || p.kind !== 'race' || !p.over || (p.round || 1) >= (p.rounds || 1)) return '';
+  return `<button class="btn small gold" data-q="rc-next">Siguiente carrera (${(p.round || 1) + 1} de ${p.rounds})</button>`;
+}
+function raceControlsHTML() {
+  const m = MG.meta(); if (!m || m.kind !== 'race') return '';
+  const ph = MG.phase(m), opts = [6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 75, 90], dur = m.dur || 15;
+  if (!opts.includes(dur)) opts.push(dur), opts.sort((a, b) => a - b);
+  const mus = (S.config.race || {}).music === 'none' ? '' : `<button class="btn small ${m.music ? 'gold' : ''}" data-q="rc-mus">${m.music ? 'Parar música' : 'Empezar música'}</button>`;
+  const next = ph === 'res' && (m.round || 1) < (m.rounds || 1) ? `<button class="btn small gold" data-q="rc-next">Siguiente carrera (${(m.round || 1) + 1} de ${m.rounds})</button>` : '';
+  return `<div class="rc-ctl"><span class="rc-lbl">${m.rounds > 1 ? `Carrera ${m.round} de ${m.rounds}` : 'Carrera'}</span>${next}${ph === 'intro' ? `<button class="btn small red" data-q="rc-go">Arrancar carrera</button><button class="btn small" data-q="rc-pres">${racePresenting(m) >= 0 ? 'Presentando...' : 'Presentar corredores'}</button>
+    <label class="rc-dur">Duración <select id="rcDur">${opts.map(o => `<option value="${o}" ${o === dur ? 'selected' : ''}>${o} s</option>`).join('')}</select></label>` : `<span class="muted" style="font-size:13px">${ph === 'main' ? 'Corriendo (' + dur + ' s aprox.)' : 'Terminó'}</span>`}${mus}</div>`;
+}
 function buildRaceEditor() {
   const box = $('#raceEd'); if (!box || typeof raceRoster !== 'function') return;
   const c = S.config.race || {}, R = raceRoster(), mode = c.music || 'cancan';
-  box.innerHTML = `<p class="muted" style="font-size:13px">De 3 a 8 corredores. Cada uno puede ser un emoji o una foto. Los cambios aplican a la próxima carrera que arranque.</p>
+  box.innerHTML = `<div class="row" style="gap:10px;flex-wrap:wrap"><label class="field grow"><span>Qué corre (en plural, sale en el título)</span><input type="text" id="raceAnimal" maxlength="24" placeholder="pollos" value="${esc(c.animal || '')}"></label>
+      <label class="field" style="width:170px"><span>Carreras seguidas</span><input type="number" id="raceRounds" min="1" max="10" placeholder="3" value="${c.rounds != null ? esc(String(c.rounds)) : ''}"></label></div>
+    <p class="muted" style="font-size:13px;margin-top:-6px">El título queda como "Carrera de ${esc(c.animal || 'pollos')}". En cada carrera se apuesta de nuevo y los talentos secretos se vuelven a repartir.</p>
+    <p class="muted" style="font-size:13px">De 3 a 8 corredores. Cada uno puede ser un emoji o una foto. Los cambios aplican a la próxima carrera que arranque.</p>
     ${R.map((r, i) => `<div class="race-ed" data-i="${i}"><label class="race-ph" title="Subir foto">${r.img ? `<img ${srcAttr(r.img)} alt="">` : `<span>${esc(r.e || '🐔')}</span>`}<input type="file" accept="image/*" data-rph hidden></label>
       <input type="text" class="race-e" value="${esc(r.e || '🐔')}" maxlength="16" title="Emoji" ${r.img ? 'disabled' : ''}>
       <input type="text" class="race-n grow" value="${esc(r.name)}" maxlength="24" placeholder="Nombre">
@@ -3765,15 +3790,25 @@ function buildRaceEditor() {
       ${mode === 'custom' ? `<label class="btn small" style="margin-bottom:14px">${c.musicRef ? 'Cambiar archivo' : 'Subir archivo'}<input type="file" accept="audio/*" id="raceMusFile" hidden></label>` : ''}
       <button class="mini-btn" id="raceMusTest" style="margin-bottom:14px">Probar 5 segundos</button></div>
     ${mode === 'custom' ? `<p class="muted" style="font-size:12.5px;margin-top:-6px">${c.musicRef ? 'Archivo cargado. ' : 'Todavía no subiste ningún archivo. '}Máximo 4 MB (un MP3 de unos 3 minutos). Suena solo en la pantalla compartida.</p>` : ''}
-    <label class="row" style="gap:6px"><input type="checkbox" id="raceSlow" ${c.slowmo === false ? '' : 'checked'}> Cámara lenta en la llegada (con zoom a la meta)</label>`;
+    <label class="row" style="gap:6px"><input type="checkbox" id="raceSlow" ${c.slowmo === false ? '' : 'checked'}> Cámara lenta en la llegada (con zoom a la meta)</label>
+    <label class="row" style="gap:6px"><input type="checkbox" id="racePres" ${c.present === false ? '' : 'checked'}> Presentar a los corredores uno por uno antes de la primera carrera</label>
+    <label class="row" style="gap:6px"><input type="checkbox" id="raceHold" ${c.hold === false ? '' : 'checked'}> La carrera espera a que yo toque "Arrancar carrera" en el Show</label>
+    <label class="row" style="gap:6px"><input type="checkbox" id="raceAuto" ${c.autoMusic ? 'checked' : ''}> La música empieza sola al abrir la carrera (si no, la arranco yo con "Empezar música")</label>`;
   const read = () => [...box.querySelectorAll('.race-ed')].map(r => { const i = +r.dataset.i, o = R[i] || {}; return { name: $('.race-n', r).value.trim() || o.name || 'Pollo', e: firstEmoji($('.race-e', r).value) || '🐔', col: $('.race-c', r).value, img: o.img || '' }; });
   const save = list => DB.update('config/race', { racers: list }).then(() => setTimeout(buildRaceEditor, 60));
-  box.oninput = debounce(e => { if (e.target.closest('.race-ed') && e.target.type !== 'file') DB.update('config/race', { racers: read() }); }, 500);
+  box.oninput = debounce(e => {
+    if (e.target.id === 'raceAnimal') return DB.update('config/race', { animal: e.target.value.trim() || null });
+    if (e.target.id === 'raceRounds') { const v = e.target.value.trim(); return DB.update('config/race', { rounds: v === '' ? null : Math.max(1, Math.min(10, Math.round(+v) || 1)) }); }
+    if (e.target.closest('.race-ed') && e.target.type !== 'file') DB.update('config/race', { racers: read() });
+  }, 500);
   box.onchange = async e => {
     const r = e.target.closest('.race-ed');
     if (r && e.target.dataset.rph !== undefined && e.target.files[0]) { const list = read(); list[+r.dataset.i].img = await storeImage(await fileToDataURL(e.target.files[0], 320, 0.85)); return save(list); }
     if (e.target.id === 'raceMus') return DB.update('config/race', { music: e.target.value }).then(() => setTimeout(buildRaceEditor, 60));
     if (e.target.id === 'raceSlow') return DB.update('config/race', { slowmo: e.target.checked });
+    if (e.target.id === 'racePres') return DB.update('config/race', { present: e.target.checked });
+    if (e.target.id === 'raceHold') return DB.update('config/race', { hold: e.target.checked });
+    if (e.target.id === 'raceAuto') return DB.update('config/race', { autoMusic: e.target.checked });
     if (e.target.id === 'raceMusFile' && e.target.files[0]) {
       const f = e.target.files[0]; if (f.size > 4 * 1024 * 1024) return toast('Ese archivo pesa más de 4 MB');
       const data = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = no; fr.readAsDataURL(f); });
@@ -3951,7 +3986,7 @@ function buildSettings(el) {
     <details class="card fold" id="mgCard"><summary class="now-label">Tiempos y números de los minijuegos <span class="muted fold-hint">tocá para abrir</span></summary>
       <div id="mgEd"></div>
     </details>
-    <details class="card fold" id="raceCard"><summary class="now-label">Carrera de pollos <span class="muted fold-hint">tocá para abrir</span></summary>
+    <details class="card fold" id="raceCard"><summary class="now-label">Carrera de animales <span class="muted fold-hint">tocá para abrir</span></summary>
       <div id="raceEd"></div>
     </details>
     <details class="card fold"><summary class="now-label">Noticias de la Batalla de Kaijus <span class="muted fold-hint">tocá para abrir</span></summary>

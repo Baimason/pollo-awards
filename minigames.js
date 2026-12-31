@@ -14,6 +14,22 @@ const CHICKENS = [
   { name: 'Pechuga', col: '#ff5a36' }, { name: 'Alita', col: '#f5c518' }, { name: 'Muslo', col: '#4ee28a' },
   { name: 'Nugget', col: '#4cc9f0' }, { name: 'Caldo', col: '#c79bff' }
 ];
+const RACE_NAT = 12.8;
+// what runs in the race, as the host names it in Ajustes ("pollos", "caballos", "chicas"...)
+function raceAnimal(m) { const a = (m && m.animal) || (S.config && S.config.race && S.config.race.animal) || 'pollos'; return String(a).trim().slice(0, 24) || 'pollos'; }
+function raceTitle(m) { return 'Carrera de ' + raceAnimal(m); }
+/* presentation before the race: every racer gets a showcase card with joke stats and a silly line */
+const RACE_EPITHETS = ['La Leyenda del Patio', 'Terror de los Charcos', 'El Rayo Dormilón', 'Promesa Eterna', 'Favorito de Nadie', 'Bestia de la Pista', 'El Que Nunca Calienta', 'Corazón de Maicena', 'Huracán en Pantuflas', 'Campeón Moral', 'Sombra Veloz (a veces)', 'Orgullo del Barrio', 'El Misterio', 'Fuerza Bruta, Cero Técnica', 'Elegancia Pura', 'Caos Andante', 'El Elegido (por descarte)', 'Puro Talento Desperdiciado'];
+const RACE_LINES = ['{n} desayunó gallo pinto doble y viene con todo.', '{n} dice que no entrenó, pero entrenó.', 'Sus fans dicen que {n} es favorito. Sus fans son su mamá.', '{n} perdió la última carrera y todavía no lo supera.', '{n} viene de una lesión emocional.', '{n} juró que esta vez no se para a picotear.', '{n} tiene patrocinio de una pulpería.', '{n} no sabe qué es una carrera, pero aquí está.', '{n} entrenó viendo videos de motivación a las 3 de la mañana.', '{n} pidió que no le miren a los ojos.', '{n} vino solo por la merienda.', 'Según los expertos, {n} es "una opción".', '{n} corre por la gloria y por un taco.', '{n} calentó tanto que ya está cansado.', '{n} tiene un plan. Nadie sabe cuál.', 'Si {n} gana, invita los helados. Ojo.', '{n} lleva tres cafés encima y ningún arrepentimiento.', '{n} dice que la meta es un estado mental.', 'A {n} lo descalificaron de su propia fiesta de cumpleaños.', '{n} sale tarde pero con estilo.', '{n} cree que esto es un desfile.', 'La abuela de {n} apostó la casa. Sin presión.', '{n} no corre, fluye.', '{n} prometió no llorar esta vez.', '{n} viene de ganar un torneo de vencidas contra una puerta.'];
+const RACE_STATS = ['Velocidad', 'Aguante', 'Potencia', 'Agallas', 'Ingenio'];
+const RACE_GRADES = ['G', 'F', 'E', 'D', 'C', 'B', 'A', 'S'];
+function racePresInfo(m, i) {
+  const R = mulberry(((m && m.seed) || 7) + i * 977), pick = a => a[Math.floor(R() * a.length)];
+  return { ep: pick(RACE_EPITHETS), line: pick(RACE_LINES), stats: RACE_STATS.map(() => pick(RACE_GRADES)) };
+}
+const RACE_PRES_EACH = 4200, RACE_PRES_END = 3500;
+function racePresLen(m) { return (m.racers || []).length * RACE_PRES_EACH + RACE_PRES_END; }
+function racePresenting(m, now = DB.now()) { return m && m.kind === 'race' && m.pres && now - m.pres < racePresLen(m) ? now - m.pres : -1; }
 const RACE_TRAITS = ['veloz', 'remate', 'saltador', 'arrancada', 'loco'];
 /* racers: editable in Ajustes (name, color, emoji or photo); each race takes a snapshot when it starts */
 function raceRoster() {
@@ -40,13 +56,13 @@ const MG_CFG = {
   kaiju: { _t: 'Batalla de Kaijus', fight: { l: 'Duración de la pelea (segundos)', d: 300, min: 30, max: 1200 }, mash: { l: 'Choque final a machacar (segundos)', d: 10, min: 3, max: 40 } },
   raid: { _t: 'Raid contra el Kaiju', main: { l: 'Duración de la raid (segundos)', d: 120, min: 20, max: 600 }, mash: { l: 'Golpe final a machacar (segundos)', d: 10, min: 3, max: 40 }, hp: { l: 'Vida del Kaiju por jugador', d: 45, min: 5, max: 500 }, reward: { l: 'Premio por jugador si ganan', d: 12, min: 0, max: 500 } },
   pinata: { _t: 'Piñata del Millonario', main: { l: 'Tiempo para romperla (segundos)', d: 60, min: 15, max: 300 }, collect: { l: 'Tiempo para recoger monedas (segundos)', d: 15, min: 5, max: 60 }, hp: { l: 'Golpes que aguanta por jugador', d: 4, min: 1, max: 50 }, tax: { l: 'Impuesto a los 3 más ricos (%)', d: 15, min: 1, max: 60 } },
-  race: { _t: 'Carrera de pollos', intro: { l: 'Tiempo para apostar (segundos)', d: 30, min: 10, max: 180 }, main: { l: 'Duración máxima de la carrera (segundos)', d: 70, min: 30, max: 240 } }
+  race: { _t: 'Carrera (tiempos)', intro: { l: 'Tiempo mínimo para apostar (segundos)', d: 30, min: 5, max: 180 }, dur: { l: 'Duración aproximada de la carrera (segundos)', d: 15, min: 6, max: 90 } }
 };
 function mgCfg(kind, key) {
   const def = MG_CFG[kind][key], v = S.config && S.config.mg && S.config.mg[kind] && S.config.mg[kind][key];
   const n = Number(v); return Number.isFinite(n) && v !== '' && v != null ? Math.max(def.min, Math.min(def.max, n)) : def.d;
 }
-const MG_NAMES = { pinata: 'Piñata del Millonario', raid: 'Raid contra el Kaiju', race: 'Carrera de pollos' };
+const MG_NAMES = { pinata: 'Piñata del Millonario', raid: 'Raid contra el Kaiju', get race() { return raceTitle(); } };
 
 const MG = {
   /* ----- timeline ----- */
@@ -62,7 +78,7 @@ const MG = {
     const T = this.Tof(m), t = now - m.t0;
     if (m.cancel) return now - (m.endAt || now) < 6000 ? 'res' : 'over';
     if (m.endAt) { const e = now - m.endAt; if (T.collect && e < T.collect) return 'collect'; return e < (T.collect || 0) + T.res ? 'res' : 'over'; }
-    if (t < T.intro) return 'intro';
+    if (t < T.intro || m.hold) return 'intro';
     if (t < T.intro + T.main) return 'main';
     if (m.kind === 'raid') { const r = t - T.intro - T.main; return r < T.count ? 'count' : 'mash'; }
     return 'main';
@@ -73,12 +89,22 @@ const MG = {
     const bal = coinBalances(), list = this.players().filter(u => !exclude.includes(u)).sort((x, y) => (bal[x] || 0) - (bal[y] || 0));
     if (list.length < 2) return 1; const i = list.indexOf(uid); return i < 0 ? 0 : 1 - i / (list.length - 1);
   },
-  async start(kind) {
+  async start(kind, opt = {}) {
     if (this.busy()) { toast('Ya hay un minijuego o una batalla en curso'); return false; }
     const ps = this.players(), bal = coinBalances();
     if (ps.length < 3) { toast('Hacen falta al menos 3 personas'); return false; }
     const m = { id: newId(), kind, t0: DB.now(), seed: Math.floor(Math.random() * 1e9) }, o = {};
     m.T = { ...this.T[kind] }; for (const k of Object.keys(MG_CFG[kind])) if (k in m.T) m.T[k] = mgCfg(kind, k) * 1000;
+    if (kind === 'race') {
+      const rc = S.config.race || {};
+      m.dur = mgCfg('race', 'dur'); m.T.main = Math.max(this.T.race.main, m.dur * 2500 + 10000);
+      m.hold = rc.hold !== false;          // the race waits for the host to press start
+      m.music = rc.autoMusic ? 1 : 0;       // music plays only once the host turns it on, unless set to start by itself
+      m.animal = raceAnimal(null);
+      m.rounds = Math.max(1, Math.min(10, opt.rounds || +rc.rounds || 3)); m.round = opt.round || 1;
+      if (opt.music) m.music = DB.now();    // the music keeps going between races of the same series
+      if (m.round === 1 && rc.present !== false) m.pres = m.t0; // first race of a series opens with the racer showcase
+    }
     if (kind === 'pinata') {
       const top = ps.slice().sort((a, b) => (bal[b] || 0) - (bal[a] || 0));
       m.u = top[0]; m.hp = Math.max(4, ps.length * mgCfg('pinata', 'hp')); m.tax = {};
@@ -98,11 +124,24 @@ const MG = {
     if (!r || !r.committed) { toast('Ya hay un minijuego en curso'); return false; }
     o.mgpos = null; o.mgin = null; o.mgcoins = null; o.mgstat = null; o.mgbet = null; o.mgmash = null;
     await DB.update('', o);
-    announce(kind === 'pinata' ? `Piñata del Millonario: ${playerName(m.u)} es la piñata` : kind === 'raid' ? 'Raid: todos contra el Kaiju del host' : 'Carrera de pollos: ¡hagan sus apuestas!');
+    announce(kind === 'pinata' ? `Piñata del Millonario: ${playerName(m.u)} es la piñata` : kind === 'raid' ? 'Raid: todos contra el Kaiju del host' : `${raceTitle(m)}${m.rounds > 1 ? ` (${m.round} de ${m.rounds})` : ''}: ¡hagan sus apuestas!`);
     return true;
   },
+  // host controls for the race: start now, toggle the music, change how long it lasts while still betting
+  // the next race of a series: closes the current one and opens a new one with fresh secret talents
+  async nextRace() {
+    const prev = S.mg; if (!prev || prev.kind !== 'race') return;
+    const round = (prev.round || 1) + 1, rounds = prev.rounds || 1, music = !!prev.music;
+    if (!prev.over) await DB.update('', { 'mg/over': true, mgpos: null });
+    for (let i = 0; i < 40 && S.mg && S.mg.id === prev.id && !S.mg.over; i++) await new Promise(r => setTimeout(r, 50)); // wait for our own write to land
+    return this.start('race', { round, rounds, music });
+  },
+  async racePresent() { const m = this.meta(); if (m && m.kind === 'race' && this.phase(m) === 'intro') await DB.update('mg', { pres: DB.now() }); },
+  async raceGo() { const m = this.meta(); if (!m) return; const T = this.Tof(m); await DB.update('mg', { t0: DB.now() - T.intro, hold: null }); },
+  async raceMusic(on) { const m = this.meta(); if (m && m.kind === 'race') await DB.update('mg', { music: on ? DB.now() : 0 }); },
+  async raceDur(sec) { const m = this.meta(); if (!m || m.kind !== 'race' || this.phase(m) !== 'intro') return; const d = Math.max(6, Math.min(90, Math.round(sec) || 15)); await DB.update('mg', { dur: d, 'T/main': Math.max(this.T.race.main, d * 2500 + 10000) }); },
   async cancel() { const m = this.meta(); if (!m) return; await DB.update('mg', { cancel: true, endAt: DB.now() }); },
-  async skipToEnd() { const m = this.meta(); if (!m) return; const T = this.Tof(m); if (this.phase(m) === 'intro') return DB.update('mg', { t0: DB.now() - T.intro }); await DB.update('mg', { t0: DB.now() - T.intro - T.main }); },
+  async skipToEnd() { const m = this.meta(); if (!m) return; const T = this.Tof(m); if (this.phase(m) === 'intro') return this.raceGo(); await DB.update('mg', { t0: DB.now() - T.intro - T.main }); },
 
   sync() {
     const m = this.meta(), ph = this.phase(m);
@@ -163,7 +202,7 @@ const MG = {
       if (st.slow && Math.floor(performance.now() / 450) % 2 === 0) { g.font = `900 40px ${FD()}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#ffdf6b'; g.fillText('CÁMARA LENTA', W / 2, H - 35 * k); }
     }
     this.hud(st, ph, tnow);
-    if (m.kind === 'race') RaceMusic.update(ph === 'main' && !st.ended, st.slow ? 0.45 : 1);
+    if (m.kind === 'race') RaceMusic.update(!!m.music && (ph === 'intro' || ph === 'main') && !(st.ended && performance.now() - st.endedAt > 2500), st.slow ? 0.45 : 1);
   },
   onPhase(st, ph, prev) {
     if (ph === 'intro' || (ph === 'main' && st.m.kind === 'raid')) SFX.kaijuRoar && SFX.kaijuRoar(st.m.kind === 'raid' ? 0.8 : 1.6);
@@ -580,7 +619,12 @@ const MG = {
   /* ================= CARRERA ================= */
   init_race(st, m) {
     st.groundTop = 900; const rnd = mulberry(m.seed || 3);
-    st.finish = 1450; st.start = 150; st.n = RACERS().length; st.gap = st.n > 1 ? Math.min(125, 520 / (st.n - 1)) : 0; const top = 250 + (500 - st.gap * (st.n - 1)) / 2; st.lane = i => top + i * st.gap;
+    st.finish = 1450; st.start = 300; st.n = RACERS().length;
+    // lane i: 0 is the far one. Heights grow toward the camera, x squeezes toward the vanishing point for far lanes
+    const n = st.n, Y0 = 395, Y1 = 885, sc = i => n > 1 ? 0.66 + 0.34 * i / (n - 1) : 1, tot = Array.from({ length: n }, (_, i) => sc(i)).reduce((a, b) => a + b, 0);
+    st.ls = sc; st.lh = i => (Y1 - Y0) * sc(i) / tot; st.ly = []; let acc = Y0; for (let i = 0; i < n; i++) { st.ly.push(acc + st.lh(i) / 2); acc += st.lh(i); }
+    st.lane = i => st.ly[i]; st.px = (x, i) => 800 + (x - 800) * (0.8 + 0.2 * (n > 1 ? i / (n - 1) : 1));
+    st.gap = st.lh(n - 1); st.sz = Math.min(130, st.lh(n - 1) * 1.15);
     st.obs = [420, 640, 880, 1120, 1300].map((x, i) => ({ x: x + Math.round(rnd() * 40), k: i % 2 ? 'charco' : 'valla' }));
     st.ch = RACERS().map((c, i) => ({ i, x: st.start, v: 0, boost: 0, stopUntil: 0, jump: 0, done: 0, trait: m.traits[i], passed: {} }));
     st.boostSeen = {}; st.order = [];
@@ -608,7 +652,7 @@ const MG = {
     // paid boosts: each phone reports how many it bought for each chicken
     for (const [u, c] of Object.entries(S.mgin || {})) {
       if (!c || !c.b) continue; const seen = st.boostSeen[u] = st.boostSeen[u] || {};
-      (Array.isArray(c.b) ? c.b : Object.values(c.b)).forEach((n, i) => { const add = (n || 0) - (seen[i] || 0); if (add > 0) { seen[i] = n; st.ch[i].boost = Math.min(70, st.ch[i].boost + add * 9); this.stat(st, u, 'boost', add); st.fx.push({ k: 'txt', txt: '+', x: st.ch[i].x, y: st.lane(i) - 60, t: 0.5, c: RACERS()[i].col, s: 40 }); } });
+      (Array.isArray(c.b) ? c.b : Object.values(c.b)).forEach((n, i) => { const add = (n || 0) - (seen[i] || 0); if (add > 0) { seen[i] = n; st.ch[i].boost = Math.min(70, st.ch[i].boost + add * 9); this.stat(st, u, 'boost', add); st.fx.push({ k: 'txt', txt: '+', x: st.px(st.ch[i].x, i), y: st.lane(i) - 60, t: 0.5, c: RACERS()[i].col, s: 40 }); } });
     }
     for (const c of st.ch) {
       if (c.done) continue;
@@ -618,14 +662,14 @@ const MG = {
         const target = this.traitSpeed(c, prog, st.rnd) + c.boost;
         c.v += (target - c.v) * Math.min(1, dt * 3);
         // random distractions: stop to peck at the ground (the crazy one more often)
-        if (st.rnd() < dt * (c.trait === 'loco' ? 0.2 : 0.09)) { c.stopUntil = tnow + 500 + st.rnd() * 900; st.fx.push({ k: 'txt', txt: 'pic pic', x: c.x, y: st.lane(c.i) - 50, t: 0.8, c: '#fff', s: 22 }); }
+        if (st.rnd() < dt * (c.trait === 'loco' ? 0.2 : 0.09)) { c.stopUntil = tnow + 500 + st.rnd() * 900; st.fx.push({ k: 'txt', txt: 'pic pic', x: st.px(c.x, c.i), y: st.lane(c.i) - 50, t: 0.8, c: '#fff', s: 22 }); }
       }
       c.boost = Math.max(0, c.boost - dt * 18);
-      c.x += c.v * dt; c.jump = Math.max(0, c.jump - dt * 3);
+      c.x += c.v * dt * (RACE_NAT / Math.max(6, m.dur || RACE_NAT)); c.jump = Math.max(0, c.jump - dt * 3);
       for (const ob of st.obs) if (!c.passed[ob.x] && c.x >= ob.x - 30) {
         c.passed[ob.x] = true;
         const good = c.trait === 'saltador' || st.rnd() < 0.6;
-        if (good) { c.jump = 1; } else { c.stopUntil = tnow + (ob.k === 'valla' ? 560 : 360); c.v *= 0.4; st.fx.push({ k: 'txt', txt: ob.k === 'valla' ? '¡Plaf!' : '¡Splash!', x: c.x, y: st.lane(c.i) - 50, t: 0.8, c: '#7fe3ff', s: 26 }); }
+        if (good) { c.jump = 1; } else { c.stopUntil = tnow + (ob.k === 'valla' ? 560 : 360); c.v *= 0.4; st.fx.push({ k: 'txt', txt: ob.k === 'valla' ? '¡Plaf!' : '¡Splash!', x: st.px(c.x, c.i), y: st.lane(c.i) - 50, t: 0.8, c: '#7fe3ff', s: 26 }); }
       }
       if (c.x >= st.finish) { c.done = tnow; st.order.push(c.i); if (st.order.length === 1) { if (st.slow) st.slowEndAt = tnow + 1800; SFX.go(); announce(`¡Ganó ${RACERS()[c.i].name}!`); } }
     }
@@ -633,7 +677,7 @@ const MG = {
     if (!st.ended && (allDone || (last && tnow - last > 4000) || tnow - m.t0 > this.Tof(m).intro + this.Tof(m).main - 500)) this.raceEnd(st);
   },
   async raceEnd(st) {
-    if (st.ended) return; st.ended = true;
+    if (st.ended) return; st.ended = true; st.endedAt = performance.now();
     // chickens that did not finish are ranked by distance
     const rest = st.ch.filter(c => !st.order.includes(c.i)).sort((a, b) => b.x - a.x).map(c => c.i);
     st.order = st.order.concat(rest);
@@ -653,42 +697,120 @@ const MG = {
   pub_race(st) { return { slow: st.slow ? 1 : 0, ch: st.ch.map(c => [Math.round(c.x), Math.round(c.jump * 10) / 10, DB.now() < c.stopUntil ? 1 : 0, Math.round(c.boost)]) }; },
   mirror_race(st) { const q = S.mgpos; if (!q || !q.ch) return; st.slow = !!q.slow; q.ch.forEach((v, i) => { const c = st.ch[i]; c.x += (v[0] - c.x) * 0.35; c.jump = v[1]; c.boost = v[3]; }); },
   draw_race(g, st, ph, tnow) {
-    const m = st.m;
+    const m = st.m, R = RACERS(), n = st.n, nowp = performance.now();
     st.zoom = (st.zoom || 1) + ((st.slow ? 1.22 : 1) - (st.zoom || 1)) * 0.06;
-    if (st.zoom > 1.001) { g.translate(st.finish - 120, MGK.H / 2); g.scale(st.zoom, st.zoom); g.translate(-(st.finish - 120), -MGK.H / 2); }
-    g.fillStyle = 'rgba(14,30,18,.9)'; g.fillRect(-30, 150, MGK.W + 60, 680);
-    const lh = Math.max(60, st.gap || 110);
-    for (let i = 0; i < st.n; i++) { const y = st.lane(i); g.fillStyle = i % 2 ? 'rgba(70,120,60,.9)' : 'rgba(60,105,52,.9)'; g.fillRect(0, y - lh / 2, MGK.W, lh); }
-    for (const ob of st.obs) for (let i = 0; i < st.n; i++) { const y = st.lane(i);
-      if (ob.k === 'valla') { g.fillStyle = '#f4f4f4'; g.fillRect(ob.x - 4, y - 40, 8, 50); g.fillStyle = '#ff5a36'; g.fillRect(ob.x - 18, y - 36, 36, 9); }
-      else { g.fillStyle = 'rgba(90,160,230,.75)'; g.beginPath(); g.ellipse(ob.x, y + 16, 46, 14, 0, 0, Math.PI * 2); g.fill(); } }
-    // finish line
-    for (let j = 0; j < 34; j++) { g.fillStyle = j % 2 ? '#fff' : '#111'; g.fillRect(st.finish + (j % 2) * 0, 195 + j * 20, 14, 20); g.fillStyle = j % 2 ? '#111' : '#fff'; g.fillRect(st.finish + 14, 195 + j * 20, 14, 20); }
-    const order = (m.res && m.res.order) || m.order;
+    const fx0 = st.px(st.finish, n - 1);
+    if (st.zoom > 1.001) { g.translate(fx0 - 120, 640); g.scale(st.zoom, st.zoom); g.translate(-(fx0 - 120), -640); }
+    this.raceBackdrop(g);
+    // turf lanes with white dividers
+    for (let i = 0; i < n; i++) { const y = st.lane(i), h = st.lh(i); g.fillStyle = i % 2 ? '#4f9a46' : '#468c3e'; g.fillRect(-60, y - h / 2, MGK.W + 120, h + 1); }
+    g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 2; for (let i = 0; i <= n; i++) { const y = i < n ? st.lane(i) - st.lh(i) / 2 : st.lane(n - 1) + st.lh(n - 1) / 2; g.beginPath(); g.moveTo(-60, y); g.lineTo(MGK.W + 60, y); g.stroke(); }
+    // start line and finish line follow the perspective
+    const edge = (x, w, colA, colB) => { for (let i = 0; i < n; i++) { const y = st.lane(i), h = st.lh(i), px = st.px(x, i), cells = Math.max(2, Math.round(h / 18)); for (let j = 0; j < cells; j++) for (let k = 0; k < 2; k++) { g.fillStyle = (j + k) % 2 ? colA : colB; g.fillRect(px + k * w / 2, y - h / 2 + j * h / cells, w / 2, h / cells + 0.5); } } };
+    edge(st.start - 40, 10, 'rgba(255,255,255,.8)', 'rgba(255,255,255,.8)');
+    edge(st.finish, 28, '#fff', '#111');
+    for (const ob of st.obs) for (let i = 0; i < n; i++) { const y = st.lane(i), s = st.ls(i), x = st.px(ob.x, i);
+      if (ob.k === 'valla') { g.fillStyle = '#f4f4f4'; g.fillRect(x - 4 * s, y - 40 * s, 8 * s, 50 * s); g.fillStyle = '#ff5a36'; g.fillRect(x - 18 * s, y - 36 * s, 36 * s, 9 * s); }
+      else { g.fillStyle = 'rgba(90,160,230,.8)'; g.beginPath(); g.ellipse(x, y + 12 * s, 44 * s, 12 * s, 0, 0, Math.PI * 2); g.fill(); } }
+    const order = (m.res && m.res.order) || m.order, bets = this.raceBets(), showBets = ph === 'intro' || ph === 'res';
+    // lane plates: name, and the betting totals while bets are open (they live in the lane, not on top of the track)
+    for (let i = 0; i < n; i++) {
+      const y = st.lane(i), s = st.ls(i), w = Math.max(150, st.px(st.start, i) - st.sz * s * 0.55 - 24);
+      g.save(); g.fillStyle = 'rgba(0,0,0,.42)'; g.beginPath(); g.roundRect ? g.roundRect(10, y - st.lh(i) * 0.42, w, st.lh(i) * 0.84, 10) : g.rect(10, y - st.lh(i) * 0.42, w, st.lh(i) * 0.84); g.fill();
+      g.fillStyle = R[i].col; g.fillRect(10, y - st.lh(i) * 0.42, 7, st.lh(i) * 0.84);
+      const fs = Math.max(15, Math.min(28, st.lh(i) * 0.34)); g.textAlign = 'left'; g.textBaseline = 'middle'; g.lineWidth = 4; g.strokeStyle = '#000';
+      g.font = `800 ${fs}px ${FB()}`; g.fillStyle = '#fff'; const ny = showBets ? y - fs * 0.45 : y;
+      g.strokeText(`${i + 1}. ${R[i].name}`, 26, ny, w - 26); g.fillText(`${i + 1}. ${R[i].name}`, 26, ny, w - 26);
+      if (showBets) { g.font = `700 ${Math.round(fs * 0.75)}px ${FB()}`; g.fillStyle = '#ffdf6b'; const t = `${bets.n[i]} apuesta${bets.n[i] === 1 ? '' : 's'}  ·  ${bets.a[i]} monedas`; g.strokeText(t, 26, y + fs * 0.55, w - 26); g.fillText(t, 26, y + fs * 0.55, w - 26); }
+      g.restore();
+    }
     st.ch.forEach((c, i) => {
-      const y = st.lane(i), hop = Math.sin(performance.now() / 70 + i) * (c.v > 10 || ph === 'main' ? 6 : 0) - c.jump * 60;
-      drawRacer(g, RACERS()[i], c.x, y + hop, Math.min(130, Math.max(80, (st.gap || 125) * 1.05)));
-      if (c.boost > 5) { g.save(); g.globalAlpha = Math.min(1, c.boost / 40); g.strokeStyle = RACERS()[i].col; g.lineWidth = 6; for (let k = 0; k < 3; k++) { g.beginPath(); g.moveTo(c.x - 70 - k * 18, y - 30 + k * 20); g.lineTo(c.x - 120 - k * 18, y - 30 + k * 20); g.stroke(); } g.restore(); }
-      g.fillStyle = RACERS()[i].col; g.beginPath(); g.arc(c.x - 10, y + 26 + hop, 20, 0, Math.PI * 2); g.fill();
-      g.fillStyle = '#140d20'; g.font = `900 22px ${FD()}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(i + 1), c.x - 10, y + 27 + hop);
-      g.textBaseline = 'alphabetic'; g.font = `800 24px ${FB()}`; g.textAlign = 'left'; g.lineWidth = 5; g.strokeStyle = '#000'; g.fillStyle = RACERS()[i].col;
-      g.strokeText(RACERS()[i].name, 20, y + 8); g.fillText(RACERS()[i].name, 20, y + 8);
-      if (order && ph === 'res') { const pos = order.indexOf(i) + 1; g.font = `900 40px ${FD()}`; g.fillStyle = pos === 1 ? '#ffdf6b' : '#fff'; g.strokeText(pos + '°', st.finish + 50, y + 14); g.fillText(pos + '°', st.finish + 50, y + 14); }
+      const y = st.lane(i), s = st.ls(i), sz = st.sz * s, x = st.px(c.x, i), hop = (Math.sin(nowp / 70 + i) * (c.v > 10 || ph === 'main' ? 6 : 0) - c.jump * 60) * s;
+      g.save(); g.fillStyle = 'rgba(0,0,0,.28)'; g.beginPath(); g.ellipse(x, y + sz * 0.3, sz * 0.38, sz * 0.09, 0, 0, Math.PI * 2); g.fill(); g.restore();
+      drawRacer(g, R[i], x, y + hop, sz);
+      if (c.boost > 5) { g.save(); g.globalAlpha = Math.min(1, c.boost / 40); g.strokeStyle = R[i].col; g.lineWidth = 6 * s; for (let k = 0; k < 3; k++) { g.beginPath(); g.moveTo(x - sz * 0.55 - k * 18 * s, y - sz * 0.25 + k * sz * 0.17); g.lineTo(x - sz * 0.95 - k * 18 * s, y - sz * 0.25 + k * sz * 0.17); g.stroke(); } g.restore(); }
+      const br = Math.max(10, sz * 0.16), by = y + sz * 0.22 + hop;
+      g.fillStyle = R[i].col; g.beginPath(); g.arc(x - sz * 0.36, by, br, 0, Math.PI * 2); g.fill(); g.lineWidth = 3; g.strokeStyle = '#000'; g.stroke();
+      g.fillStyle = '#140d20'; g.font = `900 ${Math.round(br * 1.1)}px ${FD()}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(i + 1), x - sz * 0.36, by + 1);
+      if (order && ph === 'res') { const pos = order.indexOf(i) + 1; g.textBaseline = 'middle'; g.lineWidth = 5; g.strokeStyle = '#000'; g.font = `900 ${Math.round(40 * s)}px ${FD()}`; g.fillStyle = pos === 1 ? '#ffdf6b' : '#fff'; g.strokeText(pos + '°', st.px(st.finish, i) + 60 * s, y); g.fillText(pos + '°', st.px(st.finish, i) + 60 * s, y); }
     });
+    const pt = racePresenting(m); if (pt >= 0 && ph === 'intro') this.racePresDraw(g, m, pt);
+  },
+  raceBets() { const R = RACERS(), n = R.map(() => 0), a = R.map(() => 0); for (const b of Object.values(S.mgbet || {})) if (b && b.c != null && n[b.c] != null) { n[b.c]++; a[b.c] += b.a || 0; } return { n, a }; },
+  // racetrack scenery: sky, grandstand with a crowd, trees and the rail, cached once
+  raceBackdrop(g) {
+    if (!this.raceBg) {
+      const c = document.createElement('canvas'); c.width = MGK.W; c.height = MGK.H; const x = c.getContext('2d'), R = mulberry(77);
+      const sky = x.createLinearGradient(0, 0, 0, 395); sky.addColorStop(0, '#5fb8f0'); sky.addColorStop(1, '#bfe6ff'); x.fillStyle = sky; x.fillRect(0, 0, MGK.W, 395);
+      for (let i = 0; i < 5; i++) { const cx = R() * MGK.W, cy = 60 + R() * 120; x.fillStyle = 'rgba(255,255,255,.9)'; for (let j = 0; j < 5; j++) { x.beginPath(); x.arc(cx + j * 30, cy - (j % 2) * 14, 26 + R() * 12, 0, Math.PI * 2); x.fill(); } }
+      for (let i = -20; i < MGK.W + 40; i += 38 + R() * 20) { x.fillStyle = '#3f8a4e'; x.beginPath(); x.arc(i, 300 - R() * 20, 34 + R() * 14, 0, Math.PI * 2); x.fill(); x.fillStyle = '#56a862'; x.beginPath(); x.arc(i - 8, 292 - R() * 20, 20, 0, Math.PI * 2); x.fill(); }
+      // grandstand
+      x.fillStyle = '#e9edf2'; x.fillRect(380, 170, 840, 150); x.fillStyle = '#9aa8b8'; x.fillRect(360, 150, 880, 26); x.fillStyle = '#c7d0da'; x.fillRect(380, 176, 840, 18);
+      for (let r = 0; r < 5; r++) for (let k = 0; k < 60; k++) { x.fillStyle = ['#ff5a36', '#f5c518', '#4cc9f0', '#c79bff', '#4ee28a', '#fff', '#ff8fb1'][Math.floor(R() * 7)]; x.beginPath(); x.arc(396 + k * 13.6 + (r % 2) * 6, 210 + r * 21, 5.5, 0, Math.PI * 2); x.fill(); }
+      for (let k = 0; k < 9; k++) { x.fillStyle = '#7d8a99'; x.fillRect(390 + k * 102, 194, 6, 126); }
+      // dirt strip and the white rail
+      x.fillStyle = '#c99a62'; x.fillRect(0, 330, MGK.W, 65); x.fillStyle = '#b5874f'; x.fillRect(0, 388, MGK.W, 7);
+      x.fillStyle = '#fff'; x.fillRect(0, 336, MGK.W, 7); for (let i = 0; i < MGK.W; i += 46) x.fillRect(i, 336, 5, 40);
+      x.fillStyle = '#2f6e2a'; x.fillRect(0, 885, MGK.W, 15);
+      this.raceBg = c;
+    }
+    g.drawImage(this.raceBg, 0, 0);
+  },
+  // showcase card for one racer, like a character select screen, then everyone together
+  racePresDraw(g, m, t) {
+    const R = RACERS(), n = R.length, W = MGK.W, H = MGK.H, i = Math.floor(t / RACE_PRES_EACH);
+    g.save();
+    if (i < n) {
+      const r = R[i], inf = racePresInfo(m, i), lt = t - i * RACE_PRES_EACH, ease = k => 1 - Math.pow(1 - Math.min(1, Math.max(0, k)), 3);
+      const inK = ease(lt / 450), outK = lt > RACE_PRES_EACH - 350 ? ease((lt - RACE_PRES_EACH + 350) / 350) : 0;
+      // background: diagonal stripes in the racer's color
+      g.fillStyle = '#140d20'; g.fillRect(0, 0, W, H);
+      g.save(); g.globalAlpha = 0.9; g.fillStyle = r.col; g.beginPath(); g.moveTo(0, 0); g.lineTo(W * 0.55, 0); g.lineTo(W * 0.38, H); g.lineTo(0, H); g.closePath(); g.fill();
+      g.globalAlpha = 0.18; g.fillStyle = '#fff'; for (let k = -4; k < 30; k++) { g.beginPath(); g.moveTo(k * 70 + (lt / 20) % 70, 0); g.lineTo(k * 70 + 30 + (lt / 20) % 70, 0); g.lineTo(k * 70 - 220 + (lt / 20) % 70, H); g.lineTo(k * 70 - 250 + (lt / 20) % 70, H); g.fill(); } g.restore();
+      // the racer, big, sliding in
+      const px = 360 - (1 - inK) * 500 - outK * 600, bob = Math.sin(lt / 260) * 10;
+      g.save(); g.globalAlpha = 1 - outK; drawRacer(g, r, px, 470 + bob, 470); g.restore();
+      // card on the right
+      const cx = 760 + (1 - inK) * 700 + outK * 900; g.save(); g.globalAlpha = 1 - outK;
+      g.fillStyle = 'rgba(255,255,255,.96)'; g.beginPath(); g.roundRect ? g.roundRect(cx, 150, 780, 520, 24) : g.rect(cx, 150, 780, 520); g.fill();
+      g.fillStyle = r.col; g.fillRect(cx, 150, 780, 14);
+      g.textAlign = 'left'; g.textBaseline = 'alphabetic'; g.fillStyle = '#d6271c'; g.font = `800 30px ${FB()}`; g.fillText(`[${inf.ep}]`, cx + 40, 225);
+      g.fillStyle = '#140d20'; g.font = `900 64px ${FD()}`; g.fillText(r.name, cx + 40, 300, 700);
+      g.font = `700 22px ${FB()}`; g.fillStyle = '#6a6478'; g.fillText(`Corredor ${i + 1} de ${n}`, cx + 40, 335);
+      RACE_STATS.forEach((st, k) => { const sx = cx + 40 + k * 146; g.fillStyle = '#4caf50'; g.fillRect(sx, 365, 136, 34); g.fillStyle = '#fff'; g.font = `800 20px ${FB()}`; g.textAlign = 'center'; g.fillText(st, sx + 68, 389); g.fillStyle = '#f1f3f5'; g.fillRect(sx, 399, 136, 66); const gr = inf.stats[k]; g.fillStyle = { S: '#e0a100', A: '#ff7a00', B: '#ff4f8b', C: '#2fb84f', D: '#3b8eea', E: '#8a6bd8', F: '#7a8a99', G: '#9aa5b1' }[gr]; g.font = `900 50px ${FD()}`; g.fillText(gr, sx + 68, 452); });
+      // the silly line in a speech bubble
+      g.textAlign = 'left'; g.fillStyle = '#fff6d6'; g.beginPath(); g.roundRect ? g.roundRect(cx + 30, 490, 720, 150, 18) : g.rect(cx + 30, 490, 720, 150); g.fill(); g.strokeStyle = '#e8c96a'; g.lineWidth = 3; g.stroke();
+      g.fillStyle = '#2a2236'; g.font = `700 30px ${FB()}`; const words = inf.line.replace('{n}', r.name).split(' '); let line = '', ly = 540;
+      for (const w of words) { if (g.measureText(line + w).width > 670) { g.fillText(line, cx + 55, ly); line = ''; ly += 40; } line += w + ' '; } g.fillText(line, cx + 55, ly);
+      g.restore();
+      // thumbnails strip
+      const tw = Math.min(110, (W - 200) / n); for (let k = 0; k < n; k++) { const tx = W / 2 - n * tw / 2 + k * tw + tw / 2; g.save(); g.globalAlpha = k === i ? 1 : 0.45; g.fillStyle = k === i ? R[k].col : 'rgba(255,255,255,.15)'; g.beginPath(); g.arc(tx, 790, tw * 0.42, 0, Math.PI * 2); g.fill(); drawRacer(g, R[k], tx, 806, tw * 0.7); g.restore(); }
+    } else {
+      // everyone together, then the overlay fades into the track
+      const lt = t - n * RACE_PRES_EACH, fade = lt > RACE_PRES_END - 600 ? (lt - RACE_PRES_END + 600) / 600 : 0;
+      g.globalAlpha = 1 - fade; g.fillStyle = '#140d20'; g.fillRect(0, 0, W, H);
+      g.fillStyle = '#ffdf6b'; g.font = `900 70px ${FD()}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('¡Hagan sus apuestas!', W / 2, 140);
+      const cols = Math.min(n, 4), rows = Math.ceil(n / cols), cw = 330, ch = rows > 1 ? 280 : 420;
+      R.forEach((r, k) => { const col = k % cols, row = Math.floor(k / cols), inRow = Math.min(cols, n - row * cols), x = W / 2 - inRow * cw / 2 + col * cw + cw / 2, y = 330 + row * ch + (rows > 1 ? 0 : 60), pop = Math.min(1, Math.max(0, (lt - k * 120) / 300));
+        g.save(); g.translate(x, y); g.scale(pop, pop); g.fillStyle = r.col; g.globalAlpha *= 0.25; g.beginPath(); g.arc(0, 0, ch * 0.36, 0, Math.PI * 2); g.fill(); g.globalAlpha = (1 - fade); drawRacer(g, r, 0, 10, ch * 0.62);
+        g.fillStyle = '#fff'; g.font = `800 28px ${FB()}`; g.lineWidth = 5; g.strokeStyle = '#000'; g.strokeText(`${k + 1}. ${r.name}`, 0, ch * 0.42, cw - 20); g.fillText(`${k + 1}. ${r.name}`, 0, ch * 0.42, cw - 20); g.restore(); });
+    }
+    g.restore();
   },
   betPot() { let n = 0; for (const b of Object.values(S.mgbet || {})) if (b) n += (b.a || 0) + (b.boost || 0); return n; },
   hud_race(st, ph, tnow) {
     const m = st.m, T = this.Tof(m), pot = this.betPot();
+    const rnd = m.rounds > 1 ? `<span class="race-round">Carrera ${m.round} de ${m.rounds}</span>` : '';
     if (ph === 'intro') {
-      const per = RACERS().map((c, i) => Object.values(S.mgbet || {}).filter(b => b && b.c === i).reduce((a, b) => a + b.a, 0));
-      return `<div class="kj-title" style="font-size:72px">Carrera de pollos</div><div class="kj-sub">Apuesta en tu teléfono. Cada pollo tiene un talento secreto distinto en cada carrera.</div><div class="kj-timer">${this.secs(m.t0 + T.intro - tnow)}</div><div class="mg-odds">${RACERS().map((c, i) => `<span style="color:${c.col}">${c.name}: ${per[i]}</span>`).join('')}</div><div class="kj-sub">Pozo: ${pot}</div>`;
+      if (racePresenting(m) >= 0) return '';
+      return `<div class="race-hud"><div class="kj-title" style="font-size:58px">${esc(raceTitle(m))}</div>${rnd}<div class="race-hud-row"><span class="kj-timer" style="font-size:46px">${m.hold && tnow - m.t0 >= T.intro ? 'En sus marcas...' : this.secs(m.t0 + T.intro - tnow)}</span><span class="kj-sub" style="margin:0">Pozo: ${pot}. Apuesta en tu teléfono, cada uno tiene un talento secreto.</span></div></div>`;
     }
-    if (ph === 'main') return `<div class="kj-sub" style="margin-top:0">Pozo ${pot}. Paga 2 monedas en tu teléfono para darle impulso a tu pollo.</div>`;
+    if (ph === 'main') return `<div class="race-hud">${rnd}<div class="kj-sub" style="margin-top:0">Pozo ${pot}. Paga 2 monedas en tu teléfono para darle impulso a tu favorito.</div></div>`;
     const r = m.res; if (!r) return '<div class="kj-title">...</div>';
     if (r.cancel) return '<div class="kj-title">Carrera cancelada</div>';
     const w = r.order[0], top = Object.entries(r.pay || {}).sort((a, b) => b[1] - a[1]).slice(0, 3);
-    return `<div class="kj-title" style="font-size:72px;color:${RACERS()[w].col}">Ganó ${RACERS()[w].name}</div>
-      <div class="kj-res"><div><div class="kicker" style="font-size:18px">Los talentos secretos</div>${r.traits.map((t, i) => `<div class="gen-row"><span style="color:${RACERS()[i].col}">${RACERS()[i].name}</span> ${RACE_TRAIT_TXT[t]}</div>`).join('')}</div>
+    return `${rnd}<div class="kj-title" style="font-size:72px;color:${RACERS()[w].col}">Ganó ${RACERS()[w].name}</div>
+      <div class="kj-res"><div><div class="kicker" style="font-size:18px">Los talentos secretos</div>${r.traits.map((t, i) => `<div class="gen-row"><span class="race-chip" style="border-color:${RACERS()[i].col}">${esc(RACERS()[i].name)}</span> ${RACE_TRAIT_TXT[t]}</div>`).join('')}</div>
       <div><div class="kicker" style="font-size:18px">Pozo ${r.pot + r.house}</div>${top.length ? top.map(([u, n]) => `<div class="gen-row">${avatarHTML(u, 36)}<span class="grow">${esc(playerName(u))}</span>${coinHTML(n, 's')}</div>`).join('') : '<div class="gen-row">Nadie le atinó: se repartió entre los que menos tienen</div>'}</div></div>`;
   },
 
@@ -770,8 +892,8 @@ const MG = {
     }
     if (m.kind === 'race') {
       const bet = (S.mgbet && S.mgbet[me]) || null;
-      info = ph === 'intro' ? `Apuestas: ${this.secs(m.t0 + T.intro - now)} s` : ph === 'main' ? '¡Corren!' : 'Resultado';
-      if (ph === 'intro') ctl = `<div class="kjp-big">Elige tu pollo</div><div class="muted">Todos tienen un talento secreto distinto en cada carrera. Nadie sabe cuál es cuál.</div>
+      info = ph === 'intro' ? (m.hold && now - m.t0 >= T.intro ? 'Apuestas abiertas hasta la salida' : `Apuestas: ${this.secs(m.t0 + T.intro - now)} s`) : ph === 'main' ? '¡Corren!' : 'Resultado';
+      if (ph === 'intro') ctl = `<div class="kjp-big">Elige tu favorito${m.rounds > 1 ? ` (carrera ${m.round} de ${m.rounds})` : ''}</div><div class="muted">Todos tienen un talento secreto distinto en cada carrera. Nadie sabe cuál es cuál.</div>
         <div class="row" style="gap:8px;justify-content:center;margin:6px 0"><span>Monto</span><input type="number" id="mgBetAmt" min="5" step="5" value="${bet && bet.a ? bet.a : 10}" style="width:90px"></div>
         <div class="mg-chicks">${RACERS().map((c, i) => `<button data-bet="${i}" style="--cc:${c.col}" class="${bet && bet.c === i ? 'on' : ''}"><b>${i + 1}</b>${c.name}</button>`).join('')}</div>
         ${bet && bet.a ? `<div class="status-ok">Apostaste ${bet.a} a ${RACERS()[bet.c].name}</div>` : ''}`;
