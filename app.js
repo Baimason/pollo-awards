@@ -300,7 +300,7 @@ let renderQueued = false;
 function scheduleRender() {
   if (!ready || renderQueued) return;
   renderQueued = true;
-  setTimeout(() => { renderQueued = false; try { refreshFonts(); refreshTheme(); VIEWS[VIEW].render(); renderGVanStage(); refreshLogos(); if (typeof Kaiju !== 'undefined') Kaiju.sync(); if (typeof MG !== 'undefined') MG.sync(); } catch (e) { console.error(e); } }, 16);
+  setTimeout(() => { renderQueued = false; try { refreshFonts(); refreshTheme(); VIEWS[VIEW].render(); renderGVanStage(); if (VIEW === 'host') refreshCreditsEditor(); refreshLogos(); if (typeof Kaiju !== 'undefined') Kaiju.sync(); if (typeof MG !== 'undefined') MG.sync(); } catch (e) { console.error(e); } }, 16);
 }
 
 /* ---------- domain helpers ---------- */
@@ -3380,7 +3380,12 @@ function buildCatEditor() {
       <label class="field"><span>Censura automática de posibles groserías</span><select id="crAuto"><option value="emoji" ${crAuto(cat) === 'emoji' ? 'selected' : ''}>Cambiar las palabras por emojis</option><option value="phrase" ${crAuto(cat) === 'rand' ? 'selected' : ''}>Cambiar todo por una frase al azar</option><option value="off" ${crAuto(cat) === 'off' ? 'selected' : ''}>Apagada (las reviso yo)</option></select></label>
       <label class="field"><span>Frases de censura (una por línea: Cargo | Nombre)</span><textarea data-f="censorLines" data-def="${esc(CENSOR_TEMPLATE)}" rows="6"></textarea></label>
       <div class="section-label">Créditos comprados</div><p class="muted" style="font-size:13px">Se compran en la tienda del teléfono y salen mezclados al azar con los oficiales. Los que se compran mientras pasan los créditos aparecen al final.</p>
-      <div id="crRev">${creditsReviewHTML(cat)}</div>` : ''}
+      <div id="crRev" data-cat="${cat.id}">${creditsReviewHTML(cat)}</div>
+      <div class="section-label">Vista previa y orden</div>
+      <p class="muted" style="font-size:13px">Así se van a ver en la pantalla compartida. Con las flechas acomodas el orden; lo que se compre después se sigue mezclando solo.</p>
+      <div class="cr-prev-wrap"><div class="cr-prev" id="crPrev"><div class="stage-scaler cr-prev-scale"><div class="sc sc-cr" style="animation:none"><div class="cr-track" data-crt="${DB.now()}" data-sp="${CR_SPEED[cat.speed] || CR_SPEED.s}" data-loop="1"><div class="cr-head">${esc(cat.title || 'Créditos')}</div><div data-bind="crprev">${creditsListHTML(cat)}</div><div class="cr-fin">FIN</div></div></div></div></div>
+        <div class="row" style="gap:6px;margin-top:6px"><button class="mini-btn" id="crPrevRe">Ver desde el inicio</button><button class="mini-btn" id="crPrevBig">Ver en grande</button></div></div>
+      <div id="crOrd" data-cat="${cat.id}">${creditsOrderHTML(cat)}</div>` : ''}
     ${cat.type === 'countdown' ? `<div class="row" style="gap:10px;flex-wrap:wrap"><label class="field"><span>Fecha y hora</span><input type="datetime-local" data-f="target"></label>
       <label class="field grow"><span>Mensaje al llegar a cero</span><input type="text" data-f="endText" placeholder="¡Feliz año nuevo!"></label></div>
       <div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end"><label class="field grow"><span>Letra de los números</span><select data-f="font"><option value="">La del tema (títulos)</option>${Object.keys(FONTS_DISPLAY).map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join('')}</select></label>
@@ -3403,6 +3408,16 @@ function buildCatEditor() {
     $('#crAuto').onchange = e => DB.update('cats/' + cat.id, { autoCensor: e.target.value === 'off' ? false : e.target.value === 'phrase' ? 'phrase' : true });
     $('#crLoop').onchange = e => DB.update('cats/' + cat.id, { loop: e.target.value === '1' });
     $('#crRev').onchange = e => { const sl = e.target.closest('select[data-crp]'); if (sl) DB.update('credits/' + sl.dataset.crp, { cens: sl.value }); };
+    $('#crPrevRe').onclick = () => { const t = $('#crPrev [data-crt]'); if (t) t.dataset.crt = DB.now(); };
+    $('#crPrevBig').onclick = e => { const w = $('#crPrev').closest('.cr-prev-wrap'); w.classList.toggle('big'); e.target.textContent = w.classList.contains('big') ? 'Ver en chiquito' : 'Ver en grande'; refreshCreditsEditor(); };
+    refreshCreditsEditor();
+    $('#crOrd').onclick = e => {
+      const b = e.target.closest('button'); if (!b) return; const c = getCat(cat.id); if (!c) return;
+      if (b.dataset.crmix !== undefined) return DB.update('cats/' + cat.id, { crOrder: null });
+      const keys = creditsEntries(c).map(x => x.key), i = +b.dataset.i, j = i + (b.dataset.cro === 'up' ? -1 : b.dataset.cro === 'down' ? 1 : 0);
+      if (b.dataset.cro === 'top') keys.unshift(keys.splice(i, 1)[0]); else if (b.dataset.cro === 'bot') keys.push(keys.splice(i, 1)[0]); else { if (j < 0 || j >= keys.length) return; [keys[i], keys[j]] = [keys[j], keys[i]]; }
+      DB.update('cats/' + cat.id, { crOrder: keys });
+    };
     $('#crRev').onclick = e => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.crc) DB.update('credits/' + b.dataset.crc, { cens: b.dataset.m });
@@ -3687,12 +3702,22 @@ function crShown(e, id, cat) {
 function crHash(id) { let h = 2166136261; for (const c of String(id)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
 // official lines with the bought ones mixed in; lines bought after the roll started go at the end, so people see them appear
 function creditsEntries(cat, t0) {
-  const off = String(cat.creditLines || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [r, ...n] = l.split('|'); return { role: (r || '').trim(), name: n.join('|').trim() }; });
+  const seen = {};
+  const off = String(cat.creditLines || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [r, ...n] = l.split('|'); const role = (r || '').trim(), name = n.join('|').trim(), b = 'o:' + role + '|' + name; seen[b] = (seen[b] || 0) + 1; return { role, name, key: b + (seen[b] > 1 ? '#' + seen[b] : '') }; });
   const bought = Object.entries(S.credits || {}).filter(([, e]) => e && (e.role || e.name)).sort((a, b) => (a[1].t || 0) - (b[1].t || 0));
-  const out = off.slice(), late = [];
+  const order = Array.isArray(cat.crOrder) ? cat.crOrder : null, pos = {}; if (order) order.forEach((k, i) => pos[k] = i);
+  // with a manual order (arranged in the editor), listed entries follow it; anything new still mixes in like before
+  let out = order ? off.filter(e => pos[e.key] != null) : off.slice(); const late = [];
   for (const [id, e] of bought) {
-    const sh = { ...crShown(e, id, cat), bought: true, censBy: crMode(e, cat) !== 'none' ? e.u : null };
-    if (t0 && (e.t || 0) > t0) late.push(sh); else out.splice(crHash(id) % (out.length + 1), 0, sh);
+    const sh = { ...crShown(e, id, cat), bought: true, censBy: crMode(e, cat) !== 'none' ? e.u : null, key: 'b:' + id, id };
+    if (order && pos[sh.key] != null) out.push(sh);
+    else if (t0 && (e.t || 0) > t0) late.push(sh); else if (!order) out.splice(crHash(id) % (out.length + 1), 0, sh); else sh.fresh = true, late.unshift(sh);
+  }
+  if (order) {
+    out.sort((a, b) => pos[a.key] - pos[b.key]);
+    for (const e of off) if (pos[e.key] == null) out.push(e);                       // new official lines go at the end
+    for (const e of late.filter(x => x.fresh)) out.splice(crHash(e.id) % (out.length + 1), 0, e); // new purchases mix in
+    return out.concat(late.filter(x => !x.fresh));
   }
   return out.concat(late);
 }
@@ -3727,6 +3752,20 @@ async function buyCredit(role, name) {
   toast('Listo, salís en los créditos');
   return true;
 }
+function creditsOrderHTML(cat) {
+  const list = creditsEntries(cat); if (!list.length) return '<p class="muted">Todavía no hay créditos.</p>';
+  return `<div class="cr-ord">${list.map((e, i) => `<div class="cr-ord-it ${e.bought ? 'b' : ''}"><span class="cr-ord-n">${i + 1}</span><span class="grow"><span class="muted">${esc(e.role || '')}</span> ${esc(e.name || '')}${e.bought ? ` <span class="cr-tag">${e.censBy ? 'Comprado, censurado' : 'Comprado'}</span>` : ''}</span>
+    <button class="mini-btn" data-cro="top" data-i="${i}" title="Al inicio" ${i ? '' : 'disabled'}>⤒</button><button class="mini-btn" data-cro="up" data-i="${i}" ${i ? '' : 'disabled'}>↑</button><button class="mini-btn" data-cro="down" data-i="${i}" ${i < list.length - 1 ? '' : 'disabled'}>↓</button><button class="mini-btn" data-cro="bot" data-i="${i}" title="Al final" ${i < list.length - 1 ? '' : 'disabled'}>⤓</button></div>`).join('')}</div>
+    ${Array.isArray(cat.crOrder) ? '<button class="mini-btn" data-crmix style="margin-top:6px">Volver a mezclar al azar</button>' : ''}`;
+}
+// keeps the review list, the preview and the order list current while the editor stays open
+function refreshCreditsEditor() {
+  const rv = $('#crRev'); if (!rv) return; const cat = getCat(rv.dataset.cat); if (!cat) return;
+  if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#crRev select')) return;
+  const set = (el, h) => { if (el && el._h !== h) { el._h = h; el.innerHTML = h; } };
+  set(rv, creditsReviewHTML(cat)); set($('#crOrd'), creditsOrderHTML(cat)); set($('#crPrev [data-bind="crprev"]'), creditsListHTML(cat));
+  const pv = $('#crPrev'), sc = pv && $('.cr-prev-scale', pv); if (sc) sc.style.transform = `scale(${pv.clientWidth / 1600})`;
+}
 function creditsReviewHTML(cat) {
   const list = Object.entries(S.credits || {}).filter(([, e]) => e).sort((a, b) => (b[1].t || 0) - (a[1].t || 0));
   if (!list.length) return '<p class="muted">Todavía nadie compró créditos.</p>';
@@ -3735,7 +3774,7 @@ function creditsReviewHTML(cat) {
     const fl = crFlagged(e), sh = crShown(e, id, cat), mode = crMode(e, cat), P = censorPhrases(cat), isP = mode === 'rand' || String(mode).startsWith('p:');
     return `<div class="cr-rev ${fl ? 'flag' : ''}"><div class="grow"><div><b>${esc(e.role)}</b>: ${esc(e.name)} <span class="muted">(${esc(playerName(e.u))})</span>${fl ? ' <span class="cr-flag">Posible grosería</span>' : ''}</div>
       ${mode !== 'none' ? `<div class="muted" style="font-size:12.5px">En pantalla: ${esc(sh.role)}: ${esc(sh.name)}</div>` : ''}</div>
-      <div class="row" style="gap:4px;flex-wrap:wrap;align-items:center">${['none', 'emoji'].map(m => `<button class="mini-btn ${mode === m ? 'on' : ''}" data-crc="${id}" data-m="${m}">${lab[m]}</button>`).join('')}
+      <div class="cr-ctl">${['none', 'emoji'].map(m => `<button class="mini-btn ${mode === m ? 'on' : ''}" data-crc="${id}" data-m="${m}">${lab[m]}</button>`).join('')}
         <select class="cr-psel ${isP ? 'on' : ''}" data-crp="${id}"><option value="" disabled ${isP ? '' : 'selected'}>Frase de censura</option><option value="rand" ${mode === 'rand' ? 'selected' : ''}>Una al azar</option>${P.map((x, i) => `<option value="p:${i}" ${mode === 'p:' + i ? 'selected' : ''}>${esc(x.name || x.role)}</option>`).join('')}</select>
         <button class="mini-btn" data-crd="${id}">Borrar</button></div></div>`;
   }).join('');
