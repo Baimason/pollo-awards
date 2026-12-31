@@ -23,9 +23,15 @@ const RACE_EPITHETS = ['La Leyenda del Patio', 'Terror de los Charcos', 'El Rayo
 const RACE_LINES = ['{n} desayunó gallo pinto doble y viene con todo.', '{n} dice que no entrenó, pero entrenó.', 'Sus fans dicen que {n} es favorito. Sus fans son su mamá.', '{n} perdió la última carrera y todavía no lo supera.', '{n} viene de una lesión emocional.', '{n} juró que esta vez no se para a picotear.', '{n} tiene patrocinio de una pulpería.', '{n} no sabe qué es una carrera, pero aquí está.', '{n} entrenó viendo videos de motivación a las 3 de la mañana.', '{n} pidió que no le miren a los ojos.', '{n} vino solo por la merienda.', 'Según los expertos, {n} es "una opción".', '{n} corre por la gloria y por un taco.', '{n} calentó tanto que ya está cansado.', '{n} tiene un plan. Nadie sabe cuál.', 'Si {n} gana, invita los helados. Ojo.', '{n} lleva tres cafés encima y ningún arrepentimiento.', '{n} dice que la meta es un estado mental.', 'A {n} lo descalificaron de su propia fiesta de cumpleaños.', '{n} sale tarde pero con estilo.', '{n} cree que esto es un desfile.', 'La abuela de {n} apostó la casa. Sin presión.', '{n} no corre, fluye.', '{n} prometió no llorar esta vez.', '{n} viene de ganar un torneo de vencidas contra una puerta.'];
 const RACE_STATS = ['Velocidad', 'Aguante', 'Potencia', 'Agallas', 'Ingenio'];
 const RACE_GRADES = ['G', 'F', 'E', 'D', 'C', 'B', 'A', 'S'];
+// one shuffle per race, so within a presentation no line or nickname repeats (there are more of them than racers)
+function racePresDeck(m) {
+  const seed = (m && m.seed) || 7; if (racePresDeck.k === seed) return racePresDeck.d;
+  const R = mulberry(seed), shuf = a => { const b = a.slice(); for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
+  racePresDeck.k = seed; return (racePresDeck.d = { ep: shuf(RACE_EPITHETS), line: shuf(RACE_LINES) });
+}
 function racePresInfo(m, i) {
-  const R = mulberry(((m && m.seed) || 7) + i * 977), pick = a => a[Math.floor(R() * a.length)];
-  return { ep: pick(RACE_EPITHETS), line: pick(RACE_LINES), stats: RACE_STATS.map(() => pick(RACE_GRADES)) };
+  const d = racePresDeck(m), R = mulberry(((m && m.seed) || 7) + i * 977);
+  return { ep: d.ep[i % d.ep.length], line: d.line[i % d.line.length], stats: RACE_STATS.map(() => RACE_GRADES[Math.floor(R() * RACE_GRADES.length)]) };
 }
 const RACE_PRES_EACH = 4200, RACE_PRES_END = 3500;
 function racePresLen(m) { return (m.racers || []).length * RACE_PRES_EACH + RACE_PRES_END; }
