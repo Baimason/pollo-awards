@@ -144,7 +144,7 @@ const MG = {
   },
   async racePresent() { const m = this.meta(); if (m && m.kind === 'race' && this.phase(m) === 'intro') await DB.update('mg', { pres: DB.now() }); },
   async raceGo() { const m = this.meta(); if (!m) return; const T = this.Tof(m); await DB.update('mg', { t0: DB.now() - T.intro, hold: null }); },
-  async raceMusic(on) { const m = this.meta(); if (m && m.kind === 'race') await DB.update('mg', { music: on ? DB.now() : 0 }); },
+  async raceMusic(on) { const m = S.mg; if (m && m.id && m.kind === 'race' && !m.cancel) await DB.update('mg', { music: on ? DB.now() : 0 }); },
   async raceDur(sec) { const m = this.meta(); if (!m || m.kind !== 'race' || this.phase(m) !== 'intro') return; const d = Math.max(6, Math.min(90, Math.round(sec) || 15)); await DB.update('mg', { dur: d, 'T/main': Math.max(this.T.race.main, d * 2500 + 10000) }); },
   async cancel() { const m = this.meta(); if (!m) return; await DB.update('mg', { cancel: true, endAt: DB.now() }); },
   async skipToEnd() { const m = this.meta(); if (!m) return; const T = this.Tof(m); if (this.phase(m) === 'intro') return this.raceGo(); await DB.update('mg', { t0: DB.now() - T.intro - T.main }); },
@@ -174,7 +174,7 @@ const MG = {
     const loop = () => { if (!this.st) return; try { this.stageFrame(); } catch (e) { console.error(e); } if (this.st) this.st.raf = requestAnimationFrame(loop); };
     this.st.raf = requestAnimationFrame(loop);
   },
-  stageStop() { RaceMusic.update(false); if (this.st) cancelAnimationFrame(this.st.raf); this.st = null; const h = $('#mgLayer'); if (h) { h.className = ''; h.innerHTML = ''; } },
+  stageStop() { if (this.st) cancelAnimationFrame(this.st.raf); this.st = null; const h = $('#mgLayer'); if (h) { h.className = ''; h.innerHTML = ''; } },
   async claim() {
     const st = this.st; if (!st) return;
     const r = await DB.txn('mg/auth', cur => (!cur || cur.id === MG_TAB || DB.now() - (cur.hb || 0) > 4000) ? { id: MG_TAB, hb: DB.now() } : undefined);
@@ -208,7 +208,6 @@ const MG = {
       if (st.slow && Math.floor(performance.now() / 450) % 2 === 0) { g.font = `900 40px ${FD()}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#ffdf6b'; g.fillText('CÁMARA LENTA', W / 2, H - 35 * k); }
     }
     this.hud(st, ph, tnow);
-    if (m.kind === 'race') RaceMusic.update(!!m.music && (ph === 'intro' || ph === 'main') && !(st.ended && performance.now() - st.endedAt > 2500), st.slow ? 0.45 : 1);
   },
   onPhase(st, ph, prev) {
     if (ph === 'intro' || (ph === 'main' && st.m.kind === 'raid')) SFX.kaijuRoar && SFX.kaijuRoar(st.m.kind === 'raid' ? 0.8 : 1.6);
@@ -1053,7 +1052,14 @@ const RaceMusic = {
   hat(t) { const ctx = SFX.ctx, len = Math.floor(ctx.sampleRate * 0.03), b = ctx.createBuffer(1, len, ctx.sampleRate), d = b.getChannelData(0); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len); const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); f.type = 'highpass'; f.frequency.value = 7000; g.gain.value = 0.25; s.buffer = b; s.connect(f).connect(g).connect(this.out); s.start(t); },
   stop() {
     this.on = false; clearInterval(this.timer); this.timer = 0;
-    if (this.audio) { this.audio.pause(); this.audio = null; }
-    if (this.out) { try { this.out.gain.setTargetAtTime(0.0001, SFX.ctx.currentTime, 0.05); const o = this.out; setTimeout(() => o.disconnect(), 400); } catch {} this.out = null; }
+    if (this.audio) { const a = this.audio, v0 = a.volume; this.audio = null; let k = 0; const iv = setInterval(() => { k++; a.volume = Math.max(0, v0 * (1 - k / 15)); if (k >= 15) { clearInterval(iv); a.pause(); } }, 60); }
+    if (this.out) { try { this.out.gain.setTargetAtTime(0.0001, SFX.ctx.currentTime, 0.3); const o = this.out; setTimeout(() => o.disconnect(), 1800); } catch {} this.out = null; }
   }
 };
+
+// the race music keeps playing after the finish (results, between races) until the host stops it or a cancel/other game takes over
+setInterval(() => {
+  if (VIEW !== 'stage') return;
+  const m = S.mg, kj = typeof Kaiju !== 'undefined' && Kaiju.meta();
+  RaceMusic.update(!!(m && m.id && m.kind === 'race' && m.music && !m.cancel && !kj), MG.st && MG.st.m && MG.st.m.id === (m && m.id) && MG.st.slow ? 0.45 : 1);
+}, 250);

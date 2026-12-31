@@ -3199,7 +3199,7 @@ const HostView = {
       if (b.dataset.q === 'rc-go') return MG.raceGo();
       if (b.dataset.q === 'rc-next') return MG.nextRace();
       if (b.dataset.q === 'rc-pres') return MG.racePresent();
-      if (b.dataset.q === 'rc-mus') return MG.raceMusic(!(MG.meta() || {}).music);
+      if (b.dataset.q === 'rc-mus') return MG.raceMusic(!(S.mg || {}).music);
       if (b.dataset.q === 'plus') DB.update('stage', { endsAt: Math.max(s.endsAt || 0, DB.now()) + 30000 });
       if (b.dataset.q === 'stop') DB.update('stage', { endsAt: DB.now() });
       if (b.dataset.q === 'resetv' && confirm('¿Borrar todos los votos de esta categoría?')) DB.remove('votes/' + s.cat);
@@ -3760,8 +3760,9 @@ function buildMgEditor() {
 // the Show tab re-renders when the race changes phase on its own (betting, running, result)
 setInterval(() => { if (VIEW !== 'host' || typeof MG === 'undefined') return; const m = S.mg, k = m && m.kind === 'race' ? m.id + MG.phase(m) + (racePresenting(m) >= 0) : ''; if (k !== setInterval.raceK) { setInterval.raceK = k; scheduleRender(); } }, 700);
 function raceNextHTML() {
-  const p = S.mg; if (!p || p.kind !== 'race' || !p.over || (p.round || 1) >= (p.rounds || 1)) return '';
-  return `<button class="btn small gold" data-q="rc-next">Siguiente carrera (${(p.round || 1) + 1} de ${p.rounds})</button>`;
+  const p = S.mg; if (!p || p.kind !== 'race' || !p.over) return '';
+  const mus = p.music && !p.cancel ? '<button class="btn small gold" data-q="rc-mus">Parar música</button>' : '';
+  return ((p.round || 1) < (p.rounds || 1) ? `<button class="btn small gold" data-q="rc-next">Siguiente carrera (${(p.round || 1) + 1} de ${p.rounds})</button>` : '') + mus;
 }
 function raceControlsHTML() {
   const m = MG.meta(); if (!m || m.kind !== 'race') return '';
