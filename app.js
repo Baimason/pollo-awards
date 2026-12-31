@@ -3401,7 +3401,7 @@ function buildCatEditor() {
     const f = inp.dataset.f; inp.value = cat[f] ?? (inp.dataset.def || '');
     if (f === 'color' && !cat.color) inp.value = (getComputedStyle(document.documentElement).getPropertyValue('--gold').trim() || '#f5c518');
     if (f === 'target') { inp.addEventListener('input', debounce(() => { const ts = new Date(inp.value).getTime(); if (ts) DB.update('cats/' + cat.id, { target: inp.value, targetTs: ts }); }, 350)); return; }
-    const save = debounce(() => DB.update('cats/' + cat.id, { [f]: inp.type !== 'number' ? inp.value : f === 'rounds' ? Math.min(10, Math.max(1, +inp.value || 3)) : Math.max(['auction', 'pool'].includes(cat.type) ? 5 : 15, +inp.value || (cat.type === 'auction' ? 20 : cat.type === 'pool' ? 15 : 90)) }), 350);
+    const save = debounce(() => DB.update('cats/' + cat.id, { [f]: inp.type !== 'number' ? inp.value : f === 'rounds' ? Math.min(10, Math.max(1, +inp.value || 3)) : f === 'price' ? Math.max(1, Math.round(+inp.value) || 10) : Math.max(['auction', 'pool'].includes(cat.type) ? 5 : 15, +inp.value || (cat.type === 'auction' ? 20 : cat.type === 'pool' ? 15 : 90)) }), 350);
     inp.addEventListener('input', () => { save(); if (f === 'title') setTimeout(renderCatList, 500); });
   });
   if (cat.type === 'credits') {
@@ -3726,7 +3726,7 @@ function creditsStageHTML(cat) {
   const st = S.stage || {};
   return `<div class="sc sc-cr"><div class="cr-track" data-crt="${st.t || DB.now()}" data-sp="${CR_SPEED[cat.speed] || CR_SPEED.s}" data-loop="${cat.loop === false ? 0 : 1}">
     <div class="cr-head">${esc(cat.title || 'Créditos')}</div><div data-bind="crlist"></div><div class="cr-fin">FIN</div></div>
-    <div class="cr-buy">Comprá tu lugar en los créditos en la tienda: ${coinHTML(creditPrice(), 's')}</div></div>`;
+    <div class="cr-buy">Compra tu lugar en los créditos en la tienda: ${coinHTML(creditPrice(), 's')}</div></div>`;
 }
 function creditPrice() { const c = catsSorted().find(x => x.type === 'credits'); return Math.max(1, +(c && c.price) || 10); }
 // the roll moves with the clock, so a re-render or a late joiner lands exactly where everyone else is
