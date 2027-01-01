@@ -649,8 +649,8 @@ async function doSteal(target) {
 const INV_SLOTS = 2;
 const SHOP = {
   shield: { name: 'Escudo', desc: 'Bloquea 3 robos o sabotajes. Cuando bloquea, el atacante pierde lo que pagó.', base: 50, per: 0.3, slot: true, ch: 3 },
-  steal_s: { name: 'Carterista', desc: 'Roba 15 monedas a quien elijas.', base: 20, per: 0.45, slot: true, amt: 15 },
-  steal_m: { name: 'Asalto', desc: 'Roba 40 monedas a quien elijas.', base: 45, per: 0.3, slot: true, amt: 40 },
+  steal_s: { name: 'Carterista', desc: 'Roba el 10% de las monedas de quien elijas.', base: 20, per: 0.45, slot: true, pct: 10 },
+  steal_m: { name: 'Asalto', desc: 'Roba el 20% de las monedas de quien elijas.', base: 45, per: 0.3, slot: true, pct: 20 },
   gsteal: { name: 'Robo de regalo', desc: 'Le quitás a alguien un regalo de verdad que todavía no le entregaron. El escudo lo protege.', base: 70, per: 0.3, slot: true },
   gswap: { name: 'Regalo cruzado', desc: 'Elegís el regalo de alguien y a quién se lo das (no a vos). Puro caos. El escudo lo protege.', base: 35, per: 0.3, slot: true },
   double: { name: 'Voto doble', desc: 'Guardalo y activalo cuando quieras: tu voto vale doble en la votación abierta o en la próxima.', base: 35, per: 0.25, slot: true },
@@ -661,20 +661,20 @@ const SHOP = {
   kaiju: { name: 'Colecta: Batalla de Kaijus', desc: 'Pozo entre todos. Cuando se llena, los dos más ricos pelean con kaijus y sueltan monedas.', base: 0, per: 1, pool: true },
   gvandal: { name: 'Vandalismo grupal', desc: 'Elegís a alguien y durante 30 segundos todos le dibujan encima del avatar desde sus teléfonos. Le queda así por 3 votaciones.', base: 60, per: 0.3, slot: true },
   sab_nick: { name: 'Apodo', desc: 'Le cambiás el nombre a alguien durante 8 minutos. Sale así en todas partes.', base: 25, per: 0.3, sab: true },
-  // only won in auctions: they go to the inventory like the rest and are used whenever the owner wants
+  // only won in auctions: they go to the inventory like the rest and are used whenever the owner wants (the mystery box is sold too)
   triple: { name: 'Voto triple', desc: 'Activalo cuando quieras: tu voto vale triple en la votación abierta o en la próxima.', slot: true, auction: true },
   steal_p: { name: 'Atraco', desc: 'Roba el 25% de las monedas de quien elijas. Nadie sabe cuánto se llevó.', slot: true, pct: 25, auction: true },
   steal_p50: { name: 'Gran atraco', desc: 'Roba el 50% de las monedas de quien elijas. Nadie sabe cuánto se llevó.', slot: true, pct: 50, auction: true },
   steal_a: { name: 'Robo', desc: 'Roba 30 monedas a quien elijas.', slot: true, amt: 30, auction: true },
   vandal: { name: 'Vandalismo', desc: 'Le dibujás encima del avatar a quien elijas. Se va borrando solo.', slot: true, auction: true },
-  mystery: { name: 'Caja misteriosa', desc: 'Abrila cuando quieras. Nadie sabe qué hay adentro.', slot: true, auction: true }
+  mystery: { name: 'Caja misteriosa', desc: 'Ábrela cuando quieras. Nadie sabe qué hay adentro, pero a veces trae un regalo de verdad.', base: 50, per: 0.3, slot: true }
 };
 // what the shop can sell (auction exclusives never show up there)
 const SHOP_SALE = Object.keys(SHOP).filter(k => !SHOP[k].auction);
 const GIFT_ITEMS = ['gsteal', 'gswap'];
 const SILLY_HATS = ['🪣', '🍉', '🐔', '🍝', '🧻', '🥫', '🪴', '🦆'];
 const SAB_MS = 8 * 60 * 1000;
-const SHOP_ICON = { shield: 'ESC', steal_s: 'R15', steal_m: 'R40', steal_p: '25%', double: 'x2', hat: 'SOM', emoji: 'EMO', sab_hat: 'RID', sab_flip: 'INV', sab_nick: 'APO', kaiju: 'KJ', gsteal: 'R🎁', gswap: '🔀', gvandal: 'VG', triple: 'x3', steal_p50: '50%', steal_a: 'R30', vandal: 'VAN', mystery: '?' };
+const SHOP_ICON = { shield: 'ESC', steal_s: '10%', steal_m: '20%', steal_p: '25%', double: 'x2', hat: 'SOM', emoji: 'EMO', sab_hat: 'RID', sab_flip: 'INV', sab_nick: 'APO', kaiju: 'KJ', gsteal: 'R🎁', gswap: '🔀', gvandal: 'VG', triple: 'x3', steal_p50: '50%', steal_a: 'R30', vandal: 'VAN', mystery: '?' };
 const isSteal = k => String(k).startsWith('steal');
 function invOf(uid) { const inv = (S.effects && S.effects[uid] && S.effects[uid].inv) || {}; return Object.entries(inv).filter(([, v]) => v && v.k).map(([id, v]) => ({ id, ...v })).sort((a, b) => (a.t || 0) - (b.t || 0)); }
 function inPlay(k) {
@@ -757,7 +757,7 @@ async function buyItem(k, choice) {
   if (!r || !r.committed) return toast('Se agotó. Esperá la próxima tanda.', 3500);
   const t = DB.now(), o = {};
   o['ledger/' + newId()] = { u: me, amt: -price, why: 'Tienda: ' + it.name, t };
-  if (it.slot) o[`effects/${me}/inv/${newId()}`] = { k, t, ...(it.ch ? { ch: it.ch } : {}) };
+  if (it.slot) o[`effects/${me}/inv/${newId()}`] = { k, t, ...(it.ch ? { ch: it.ch } : {}), ...(k === 'mystery' ? { paid: price } : {}) };
   if (k === 'hat') o[`effects/${me}/hats/${newId()}`] = { h: choice, t };
   if (k === 'emoji') o[`effects/${me}/emoji`] = choice;
   o['itemlog/' + newId()] = { u: me, k, a: 'buy', p: price, t };
@@ -862,6 +862,7 @@ setInterval(() => {
   if ((left === 0) !== !!renderGVanCard._ended) { renderGVanCard._ended = left === 0; scheduleRender(); }
 }, 400);
 // the mystery box stays closed in the inventory until its owner opens it
+function boxGiftPct() { const v = Number(S.config && S.config.boxGiftPct); return S.config && S.config.boxGiftPct != null && S.config.boxGiftPct !== '' && Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : 60; }
 async function openMystery(slotId) {
   const me = DB.uid, it = invOf(me).find(i => i.id === slotId); if (!it) return;
   const pool = [
@@ -870,8 +871,8 @@ async function openMystery(slotId) {
     { k: 'steal_a', note: 'tenía un robo de 30 monedas' }, { k: 'rubber', note: 'tenía un pollo de hule que va a cargar debajo del avatar' },
     { k: 'hat', note: 'tenía un sombrero' }, { k: 'emoji', note: 'tenía un emoji exclusivo' }, { k: 'none', note: 'tenía una nota que dice "gracias por participar"' }
   ];
-  if (giftsFor('box').length) pool.push({ k: 'gift' }, { k: 'gift' });
-  const pick = pool[Math.floor(Math.random() * pool.length)], o = { [`effects/${me}/inv/${slotId}`]: null };
+  // physical gifts come out with the chance the host sets in Regalos (60% unless changed), while there are any left
+  const pick = giftsFor('box').length && Math.random() * 100 < boxGiftPct() ? { k: 'gift' } : pool[Math.floor(Math.random() * pool.length)], o = { [`effects/${me}/inv/${slotId}`]: null };
   let note = pick.note;
   if (pick.k === 'gift') {
     const g = await takeGift(giftsFor('box'));
@@ -3029,6 +3030,8 @@ function renderGiftsTab(el, fresh) {
   const src = { tienda: 'Tienda', subasta: 'Subasta', caja: 'Caja misteriosa' };
   el.innerHTML = `<div class="card"><div class="now-label">Regalos físicos</div>
       <p class="muted" style="font-size:13px">Regalos de verdad que se entregan en persona. Si les ponés precio aparecen en la tienda del teléfono; si marcás "Caja misteriosa", pueden salir ahí mientras queden. Para subastar uno, en la subasta elegí el efecto "Regalo físico" en ese objeto.</p>
+      <label class="field" style="max-width:420px"><span>Probabilidad de que una caja misteriosa traiga un regalo (%)</span><input type="number" min="0" max="100" id="boxPct" placeholder="60" value="${S.config.boxGiftPct != null ? esc(String(S.config.boxGiftPct)) : ''}"></label>
+      <p class="muted" style="font-size:12.5px;margin-top:-6px">Solo cuenta mientras queden regalos marcados para la caja. Si no sale regalo, trae otra cosa al azar (monedas, votos, escudo, sombrero...). La caja se vende en la tienda y también se puede subastar.</p>
       <div id="giftCat">${L.map(g => `<div class="gift-ed" data-id="${g.id}">
         <label class="gift-ph">${g.img ? `<img ${srcAttr(g.img)} alt="">` : '<span>Foto</span>'}<input type="file" accept="image/*" data-gph hidden></label>
         <div class="grow"><div class="row" style="gap:8px;flex-wrap:wrap"><input type="text" data-gf="name" value="${esc(g.name)}" placeholder="Nombre del regalo" class="grow">
@@ -3043,6 +3046,7 @@ function renderGiftsTab(el, fresh) {
   // one pending save per field, so typing in several boxes quickly never loses one
   const timers = el._gt || (el._gt = {}), save = (id, f, v) => { clearTimeout(timers[id + f]); timers[id + f] = setTimeout(() => DB.update('gifts/' + id, { [f]: v }), 400); };
   el.oninput = e => {
+    if (e.target.id === 'boxPct') { clearTimeout(timers.boxPct); const v = e.target.value.trim(); timers.boxPct = setTimeout(() => DB.update('config', { boxGiftPct: v === '' ? null : Math.max(0, Math.min(100, Math.round(+v) || 0)) }), 500); return; }
     const r = e.target.closest('.gift-ed'), f = e.target.dataset.gf; if (!r || !f || e.target.type === 'checkbox') return;
     const g = (S.gifts || {})[r.dataset.id] || {};
     if (f === 'qty') { const q = Math.max(0, Math.floor(+e.target.value || 0)), used = Math.max(0, (+g.qty || 0) - (g.left == null ? +g.qty || 0 : +g.left)), id = r.dataset.id; clearTimeout(timers[id + 'qty']); timers[id + 'qty'] = setTimeout(() => DB.update('gifts/' + id, { qty: q, left: Math.max(0, q - used) }), 400); return; }
