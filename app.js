@@ -559,15 +559,28 @@ function coinBalances() {
   for (const [cid, res] of Object.entries(S.results || {})) {
     const c = S.cats && S.cats[cid]; if (!c || !res) continue;
     if ((c.type === 'draw' && res.kind === 'vote') || (c.type === 'guess' && res.kind === 'guess')) (res.winners || []).forEach(u => add(u, 30));
-    if (res.kind !== 'guess') winVoters({ ...c, id: cid }, res).forEach(u => add(u, winCoins()));
+    if (res.kind !== 'guess') placeVoters({ ...c, id: cid }, res).forEach(p => add(p.u, p.coins));
   }
   Object.values(S.ledger || {}).forEach(l => { if (l && l.u) add(l.u, l.amt || 0); });
   return bal;
 }
 // coins paid for each correct quiniela pick (editable in Ajustes)
 function oracleCoins() { const v = Number(S.config && S.config.oracleCoins); return Number.isFinite(v) && S.config.oracleCoins !== '' && S.config.oracleCoins != null ? Math.max(0, Math.round(v)) : 20; }
-// voting for the option that wins pays double the quiniela prize (once per category, whatever the vote weight)
+// voting for an option on the podium pays, based on the quiniela prize: 1st place double, 2nd the same, 3rd half
+// (once per category, whatever the vote weight; tied options share the place)
+const PLACE_MULT = [2, 1, 0.5];
 function winCoins() { return oracleCoins() * 2; }
+function placeCoins(i) { return Math.round(oracleCoins() * (PLACE_MULT[i] || 0)); }
+function placeVoters(c, res) {
+  if (!c || !res || !['classic', 'draw'].includes(c.type)) return [];
+  const groups = (res.groups && res.groups.length ? res.groups : [{ votes: 1, ids: res.winners || [] }]).slice(0, 3), out = [];
+  for (const [u, v] of Object.entries((S.votes && S.votes[c.id]) || {})) {
+    if (!v || !v.pick) continue;
+    const i = groups.findIndex(g => g && g.votes > 0 && (g.ids || []).includes(v.pick));
+    if (i >= 0 && placeCoins(i)) out.push({ u, place: i + 1, coins: placeCoins(i) });
+  }
+  return out;
+}
 function winVoters(c, res, ids) {
   if (!c || !res || !['classic', 'draw'].includes(c.type)) return [];
   const w = ids || res.winners || [];
@@ -1845,8 +1858,9 @@ function revealHTML(cat, st) {
   const winners = win.ids.map(id => byId[id]).filter(Boolean);
   const predictors = Object.entries((S.votes && S.votes[cat.id]) || {}).filter(([, v]) => v && v.predict && win.ids.includes(v.predict)).map(([u]) => u);
   const oracle = `<div class="oracle-line">${predictors.length ? `Le atinaron en la quiniela${oracleCoins() ? ` (ganan ${coinHTML(oracleCoins(), 's')} cada uno)` : ''}: ${predictors.map(u => avatarHTML(u, 38)).join('')}` : 'Nadie le atinó en la quiniela'}</div>`;
-  const paid = winVoters(cat, res, win.ids), wc = winCoins();
-  const prize = wc ? `<div class="oracle-line">${paid.length ? `Votaron por el ganador (ganan ${coinHTML(wc, 's')} cada uno): ${paid.map(u => avatarHTML(u, 38)).join('')}` : 'Nadie votó por el ganador'}</div>` : '';
+  const pv = placeVoters(cat, res), byPlace = p => pv.filter(x => x.place === p);
+  const prize = winCoins() ? [1, 2, 3].map(p => { const l = byPlace(p); if (!l.length) return p === 1 ? '<div class="oracle-line">Nadie votó por el ganador</div>' : '';
+    return `<div class="oracle-line">${p === 1 ? 'Votaron por el ganador' : `Votaron por el ${p}° lugar`} (ganan ${coinHTML(l[0].coins, 's')} cada uno): ${l.map(x => avatarHTML(x.u, p === 1 ? 38 : 30)).join('')}</div>`; }).join('') : '';
   const maxV = Math.max(1, ...(res.ranking || []).map(r => r.votes));
   const bars = `<div class="bars">${(res.ranking || []).slice(0, 6).map(r => { const c = byId[r.id]; const nm = c ? candLabel(cat, c, true) : r.name; return `<div class="bar"><span class="bn">${esc(nm)}</span><span class="bt"><i style="width:${r.votes / maxV * 100}%"></i></span><span class="bv">${r.votes}</span></div>`; }).join('')}</div>`;
   if (winners.length === 1) {
@@ -2487,7 +2501,8 @@ const PlayerView = {
     if (cat && p === 'auctionReveal') extra.innerHTML = '<div data-bind="aucme"></div>';
     if (cat && p === 'reveal' && isFinalReveal(st)) {
       const v = S.votes && S.votes[cat.id] && S.votes[cat.id][DB.uid]; const res = S.results[cat.id];
-      const won = winVoters(cat, res).includes(DB.uid) && winCoins() ? `<div class="status-ok">Tu voto ganó. Te llevas ${coinHTML(winCoins(), 's')}.</div>` : '';
+      const mine = placeVoters(cat, res).find(x => x.u === DB.uid);
+      const won = mine ? `<div class="status-ok">${mine.place === 1 ? 'Tu voto ganó' : `Tu voto quedó en ${mine.place}° lugar`}. Te llevas ${coinHTML(mine.coins, 's')}.</div>` : '';
       if (won) extra.innerHTML = won;
       if (v && v.predict && res) extra.innerHTML = won + `<div class="status-ok" style="${(res.winners || []).includes(v.predict) ? '' : 'border-color:var(--comb);background:#ff5a3622;color:#ffd0c4'}">${(res.winners || []).includes(v.predict) ? `Le atinaste en la quiniela. Ganaste ${coinHTML(oracleCoins(), 's')} y +1 para el Oráculo.` : 'No le atinaste en la quiniela esta vez.'}</div>`;
     }
@@ -4010,7 +4025,7 @@ function buildSettings(el) {
     <div class="row" style="gap:10px"><label class="field grow"><span>Nombre de las monedas</span><input type="text" data-c="coinName" placeholder="Pollo Monedas"></label>
       <label class="field" style="max-width:170px"><span>Letra en la moneda</span><input type="text" data-c="coinSymbol" maxlength="2" placeholder="P"></label>
       <label class="field" style="max-width:200px"><span>Premio por atinarle a la quiniela</span><input type="number" min="0" max="500" data-c="oracleCoins" placeholder="20"></label></div>
-    <p class="muted" style="font-size:12.5px;margin-top:-6px">Votar por la opción que gana paga el doble de ese premio. La quiniela y el voto se cobran por aparte, así que atinarle a las dos paga el triple.</p>
+    <p class="muted" style="font-size:12.5px;margin-top:-6px">Votar por una opción del podio también paga: el 1° lugar el doble de ese premio, el 2° lo mismo y el 3° la mitad. La quiniela y el voto se cobran por aparte.</p>
     <label class="field"><span>PIN del host</span><input type="text" data-c="pin"></label>
     <label class="row" style="margin-top:12px"><input type="checkbox" id="allowDoodle" ${c.allowDoodle === false ? '' : 'checked'}> Permitir garabatos sobre la pantalla compartida</label>
     <div class="now-label" style="margin-top:20px">Cámara del presentador</div>
