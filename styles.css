@@ -310,6 +310,9 @@ body.stage-view { overflow: hidden; background: #000; }
 .cand .cb button[data-act=pick].on { background: var(--gold); border-color: var(--gold); color: var(--ongold); }
 .cand .cb button[data-act=predict].on { background: var(--blue); border-color: var(--blue); color: #021; }
 .cand .cb button:disabled { opacity: .35; }
+.cand .cb button[data-act=both].on { background: linear-gradient(135deg, var(--gold), var(--blue)); border-color: var(--gold); color: #021; }
+.cand .cb { flex-wrap: wrap; }
+.cand .cb button { min-width: 0; }
 .mirror .qr { visibility: hidden; }
 a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .pslot .pcard .gi { aspect-ratio: auto; height: 230px; }
@@ -489,7 +492,7 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .shop-item .btn[disabled] { opacity: .6; font-size: 12px; }
 .si-meta { display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--muted); margin-top: 4px; }
 .pick-row { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
-.pick { width: 48px; height: 48px; border-radius: 12px; border: 1px solid #ffffff2a; background: var(--field); font-size: 26px; display: grid; place-items: center; cursor: pointer; font-family: 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif; }
+.pick-row .pick { width: 48px; height: 48px; border-radius: 12px; border: 1px solid #ffffff2a; background: var(--field); font-size: 26px; display: grid; place-items: center; cursor: pointer; font-family: 'Noto Color Emoji', 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif; }
 .inv-mini { display: flex; gap: 4px; flex-wrap: wrap; }
 .ichip { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 6px; background: #ffffff12; border: 1px solid #ffffff1f; white-space: nowrap; }
 .ichip.k-shield, .ichip.k-steal, .ichip.k-double { background: var(--sk); color: var(--deep); border-color: transparent; }
@@ -528,7 +531,7 @@ a.btn { color: var(--text); text-decoration: none; display: inline-block; }
 .pend.duel { border-color: var(--comb); background: linear-gradient(135deg, #3d1a24, var(--panel2)); }
 .rps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 6px; }
 .rps .btn { font-size: 16px; padding: 14px 0; }
-.pick.on { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold) inset; }
+.pick-row .pick.on { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold) inset; }
 .shop-item .use-box { margin-top: 4px; }
 #pduel { position: sticky; top: 8px; z-index: 20; }
 #pduel .pend { box-shadow: 0 10px 30px #000a; }

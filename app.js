@@ -554,7 +554,7 @@ function coinBalances() {
   const bal = {};
   const add = (u, n) => { bal[u] = (bal[u] ?? START_COINS) + n; };
   Object.keys(S.players || {}).forEach(u => add(u, 0));
-  Object.entries(oracleScores()).forEach(([u, n]) => add(u, n * 20));
+  Object.entries(oracleScores()).forEach(([u, n]) => add(u, n * oracleCoins()));
   Object.entries(detectiveScores()).forEach(([u, n]) => add(u, n * 10));
   for (const [cid, res] of Object.entries(S.results || {})) {
     const c = S.cats && S.cats[cid]; if (!c || !res) continue;
@@ -563,6 +563,8 @@ function coinBalances() {
   Object.values(S.ledger || {}).forEach(l => { if (l && l.u) add(l.u, l.amt || 0); });
   return bal;
 }
+// coins paid for each correct quiniela pick (editable in Ajustes)
+function oracleCoins() { const v = Number(S.config && S.config.oracleCoins); return Number.isFinite(v) && S.config.oracleCoins !== '' && S.config.oracleCoins != null ? Math.max(0, Math.round(v)) : 20; }
 function coinsOf(u) { const b = coinBalances(); return b[u] ?? START_COINS; }
 // the coins' name and the letter on them can be changed per event in Ajustes
 function COIN() { return String((S.config && S.config.coinName) || '').trim() || 'Pollo Monedas'; }
@@ -1834,7 +1836,7 @@ function revealHTML(cat, st) {
   const win = (groups[0] || { ids: [], votes: 0 });
   const winners = win.ids.map(id => byId[id]).filter(Boolean);
   const predictors = Object.entries((S.votes && S.votes[cat.id]) || {}).filter(([, v]) => v && v.predict && win.ids.includes(v.predict)).map(([u]) => u);
-  const oracle = `<div class="oracle-line">${predictors.length ? `Le atinaron en la quiniela: ${predictors.map(u => avatarHTML(u, 38)).join('')}` : 'Nadie le atinó en la quiniela'}</div>`;
+  const oracle = `<div class="oracle-line">${predictors.length ? `Le atinaron en la quiniela${oracleCoins() ? ` (ganan ${coinHTML(oracleCoins(), 's')} cada uno)` : ''}: ${predictors.map(u => avatarHTML(u, 38)).join('')}` : 'Nadie le atinó en la quiniela'}</div>`;
   const maxV = Math.max(1, ...(res.ranking || []).map(r => r.votes));
   const bars = `<div class="bars">${(res.ranking || []).slice(0, 6).map(r => { const c = byId[r.id]; const nm = c ? candLabel(cat, c, true) : r.name; return `<div class="bar"><span class="bn">${esc(nm)}</span><span class="bt"><i style="width:${r.votes / maxV * 100}%"></i></span><span class="bv">${r.votes}</span></div>`; }).join('')}</div>`;
   if (winners.length === 1) {
@@ -2475,7 +2477,7 @@ const PlayerView = {
     if (cat && p === 'auctionReveal') extra.innerHTML = '<div data-bind="aucme"></div>';
     if (cat && p === 'reveal' && isFinalReveal(st)) {
       const v = S.votes && S.votes[cat.id] && S.votes[cat.id][DB.uid]; const res = S.results[cat.id];
-      if (v && v.predict && res) extra.innerHTML = `<div class="status-ok" style="${(res.winners || []).includes(v.predict) ? '' : 'border-color:var(--comb);background:#ff5a3622;color:#ffd0c4'}">${(res.winners || []).includes(v.predict) ? 'Le atinaste en la quiniela. +1 para el Oráculo.' : 'No le atinaste en la quiniela esta vez.'}</div>`;
+      if (v && v.predict && res) extra.innerHTML = `<div class="status-ok" style="${(res.winners || []).includes(v.predict) ? '' : 'border-color:var(--comb);background:#ff5a3622;color:#ffd0c4'}">${(res.winners || []).includes(v.predict) ? `Le atinaste en la quiniela. Ganaste ${coinHTML(oracleCoins(), 's')} y +1 para el Oráculo.` : 'No le atinaste en la quiniela esta vez.'}</div>`;
     }
     if (p === 'oracle' || p === 'end') {
       const o = oracleScores()[DB.uid] || 0, d = detectiveScores()[DB.uid] || 0;
@@ -2802,11 +2804,11 @@ function buildJoin(el, editing) {
 
 function buildVoting(el, cat) {
   const cs = candidates(cat);
-  el.innerHTML = `<div class="p-title">${esc(cat.title)}</div><div class="p-sub">Elegí tu voto y apostá quién creés que va a ganar (quiniela).</div>
+  el.innerHTML = `<div class="p-title">${esc(cat.title)}</div><div class="p-sub">Elige tu voto y quién crees que va a ganar (quiniela). Pueden ser la misma opción: usa "Las dos".</div>
     <div class="cands">${cs.map(c => {
       const own = cat.type === 'draw' && c.id === DB.uid;
       return `<div class="cand" data-id="${esc(c.id)}"><div class="ci">${imgBox(himg(c)[0], c.name, cardFit(himg(c)[1]))}</div><div class="cn">${esc(own ? 'Tu dibujo' : candLabel(cat, c, false))}</div>
-        <div class="cb"><button data-act="pick" ${own ? 'disabled' : ''}>Mi voto</button><button data-act="predict">Va a ganar</button></div></div>`;
+        <div class="cb"><button data-act="pick" ${own ? 'disabled' : ''}>Mi voto</button><button data-act="predict">Va a ganar</button><button data-act="both" ${own ? 'disabled' : ''} title="Votar por esta opción y ponerla en la quiniela a la vez">Las dos</button></div></div>`;
     }).join('') || '<div class="muted">No hay nominados.</div>'}</div><div data-bind="vstatus"></div><div data-bind="vmult"></div>
     <div class="bet-box"><div class="section-label" style="margin-top:0">Apuesta de monedas (opcional)</div>
       <div class="muted" style="font-size:12.5px">El pozo se lo reparten los que le atinen al ganador, según cuánto apostó cada uno. Mientras menos gente le apueste al ganador, más paga.</div>
@@ -2818,7 +2820,7 @@ function buildVoting(el, cat) {
   $('.cands', el).onclick = e => {
     const b = e.target.closest('button[data-act]'); if (!b || b.disabled) return;
     const id = b.closest('.cand').dataset.id;
-    DB.update(`votes/${cat.id}/${DB.uid}`, { [b.dataset.act]: id, t: DB.now() });
+    DB.update(`votes/${cat.id}/${DB.uid}`, b.dataset.act === 'both' ? { pick: id, predict: id, t: DB.now() } : { [b.dataset.act]: id, t: DB.now() });
   };
 }
 function patchVoting(el, cat) {
@@ -2826,9 +2828,9 @@ function patchVoting(el, cat) {
   $$('.cand', el).forEach(c => {
     const id = c.dataset.id;
     c.classList.toggle('pick', v.pick === id); c.classList.toggle('pred', v.predict === id);
-    $('[data-act=pick]', c).classList.toggle('on', v.pick === id); $('[data-act=predict]', c).classList.toggle('on', v.predict === id);
+    $('[data-act=pick]', c).classList.toggle('on', v.pick === id); $('[data-act=predict]', c).classList.toggle('on', v.predict === id); $('[data-act=both]', c).classList.toggle('on', v.pick === id && v.predict === id);
   });
-  const msg = v.pick && v.predict ? 'Listo. Voto y quiniela guardados. Podés cambiarlos hasta que cierre.' : v.pick ? 'Voto guardado. Te falta la quiniela.' : v.predict ? 'Quiniela guardada. Te falta votar.' : '';
+  const msg = v.pick && v.predict ? 'Listo. Voto y quiniela guardados. Puedes cambiarlos hasta que cierre.' : v.pick ? 'Voto guardado. Te falta la quiniela.' : v.predict ? 'Quiniela guardada. Te falta votar.' : '';
   setBind(el, 'vstatus', msg ? `<div class="status-ok">${msg}</div>` : '');
   { const m = activeMult(DB.uid), mine = invOf(DB.uid).filter(i => i.k === 'double' || i.k === 'triple');
     setBind(el, 'vmult', m ? `<div class="status-ok">${multText(m)}</div>` : mine.length ? `<div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">${mine.map(i => `<button class="btn small gold grow" data-vm="${i.id}">Usar ${i.k === 'triple' ? 'voto triple' : 'voto doble'} aquí</button>`).join('')}</div>` : ''); }
@@ -3994,7 +3996,8 @@ function buildSettings(el) {
     <label class="field"><span>Subtítulo del cierre</span><input type="text" data-c="endSubtitle" placeholder="Nos vemos en el próximo año"></label>
     <label class="field"><span>Año (para guardar los ganadores en el Salón de la Fama)</span><input type="number" data-c="year"></label>
     <div class="row" style="gap:10px"><label class="field grow"><span>Nombre de las monedas</span><input type="text" data-c="coinName" placeholder="Pollo Monedas"></label>
-      <label class="field" style="max-width:170px"><span>Letra en la moneda</span><input type="text" data-c="coinSymbol" maxlength="2" placeholder="P"></label></div>
+      <label class="field" style="max-width:170px"><span>Letra en la moneda</span><input type="text" data-c="coinSymbol" maxlength="2" placeholder="P"></label>
+      <label class="field" style="max-width:200px"><span>Premio por atinarle a la quiniela</span><input type="number" min="0" max="500" data-c="oracleCoins" placeholder="20"></label></div>
     <label class="field"><span>PIN del host</span><input type="text" data-c="pin"></label>
     <label class="row" style="margin-top:12px"><input type="checkbox" id="allowDoodle" ${c.allowDoodle === false ? '' : 'checked'}> Permitir garabatos sobre la pantalla compartida</label>
     <div class="now-label" style="margin-top:20px">Cámara del presentador</div>
@@ -4054,7 +4057,7 @@ function buildSettings(el) {
   $$('[data-c]', el).forEach(inp => {
     const f = inp.dataset.c; inp.value = (c[f] ?? '') || (inp.dataset.def || '');
     inp.addEventListener('input', debounce(async () => {
-      const v = f === 'year' ? (+inp.value || new Date().getFullYear()) : inp.value;
+      const v = f === 'year' ? (+inp.value || new Date().getFullYear()) : f === 'oracleCoins' ? (inp.value.trim() === '' ? null : Math.max(0, Math.min(500, Math.round(+inp.value) || 0))) : inp.value;
       if (f === 'pin' && !String(v).trim()) return;
       await DB.update('config', { [f]: v }); if (f === 'pin') sessionStorage.setItem('pollo_host' + (EVENT ? '_' + EVENT : ''), String(v));
     }, 500));
