@@ -558,13 +558,22 @@ function coinBalances() {
   Object.entries(detectiveScores()).forEach(([u, n]) => add(u, n * 10));
   for (const [cid, res] of Object.entries(S.results || {})) {
     const c = S.cats && S.cats[cid]; if (!c || !res) continue;
-    if ((c.type === 'draw' && res.kind === 'vote') || (c.type === 'guess' && res.kind === 'guess')) (res.winners || []).forEach(u => add(u, 30));
+    if (c.type === 'guess' && res.kind === 'guess') (res.winners || []).forEach(u => add(u, 30));
+    else if (res.kind !== 'guess') catWinnerUids(c, res).forEach(u => add(u, winCoins()));
   }
   Object.values(S.ledger || {}).forEach(l => { if (l && l.u) add(l.u, l.amt || 0); });
   return bal;
 }
 // coins paid for each correct quiniela pick (editable in Ajustes)
 function oracleCoins() { const v = Number(S.config && S.config.oracleCoins); return Number.isFinite(v) && S.config.oracleCoins !== '' && S.config.oracleCoins != null ? Math.max(0, Math.round(v)) : 20; }
+// winning a vote pays double the quiniela prize: drawings pay their author, classic nominees pay the player linked to them
+function winCoins() { return oracleCoins() * 2; }
+function catWinnerUids(c, res) {
+  if (!c || !res) return [];
+  if (c.type === 'draw') return (res.winners || []).filter(u => S.players && S.players[u]);
+  if (c.type === 'classic') return [...new Set((res.winners || []).map(id => c.nominees && c.nominees[id] && c.nominees[id].u).filter(u => u && S.players && S.players[u]))];
+  return [];
+}
 function coinsOf(u) { const b = coinBalances(); return b[u] ?? START_COINS; }
 // the coins' name and the letter on them can be changed per event in Ajustes
 function COIN() { return String((S.config && S.config.coinName) || '').trim() || 'Pollo Monedas'; }
@@ -1837,16 +1846,18 @@ function revealHTML(cat, st) {
   const winners = win.ids.map(id => byId[id]).filter(Boolean);
   const predictors = Object.entries((S.votes && S.votes[cat.id]) || {}).filter(([, v]) => v && v.predict && win.ids.includes(v.predict)).map(([u]) => u);
   const oracle = `<div class="oracle-line">${predictors.length ? `Le atinaron en la quiniela${oracleCoins() ? ` (ganan ${coinHTML(oracleCoins(), 's')} cada uno)` : ''}: ${predictors.map(u => avatarHTML(u, 38)).join('')}` : 'Nadie le atinó en la quiniela'}</div>`;
+  const paid = catWinnerUids(cat, { winners: win.ids }), wc = winCoins();
+  const prize = paid.length && wc ? `<div class="oracle-line">Premio por ganar: ${paid.map(u => `${avatarHTML(u, 38)} ${esc(playerName(u))}`).join(', ')} ${paid.length > 1 ? 'ganan' : 'gana'} ${coinHTML(wc, 's')}</div>` : '';
   const maxV = Math.max(1, ...(res.ranking || []).map(r => r.votes));
   const bars = `<div class="bars">${(res.ranking || []).slice(0, 6).map(r => { const c = byId[r.id]; const nm = c ? candLabel(cat, c, true) : r.name; return `<div class="bar"><span class="bn">${esc(nm)}</span><span class="bt"><i style="width:${r.votes / maxV * 100}%"></i></span><span class="bv">${r.votes}</span></div>`; }).join('')}</div>`;
   if (winners.length === 1) {
     const w = winners[0];
     return `<div class="sc sc-winner"><div class="nom-img">${imgBox(himg(w)[0], w.name, himg(w)[1])}</div><div class="nom-info"><div class="kicker">${esc(cat.title)}</div>
       <div class="winner-label" style="margin-top:10px">Y el Pollo de Oro es para</div><div class="winner-name">${esc(candLabel(cat, w, true))}</div>
-      ${w.comment ? `<p class="nom-comment" style="font-size:26px;margin:0">${esc(w.comment)}</p>` : ''}${bars}${oracle}</div></div>`;
+      ${w.comment ? `<p class="nom-comment" style="font-size:26px;margin:0">${esc(w.comment)}</p>` : ''}${bars}${prize}${oracle}</div></div>`;
   }
   return `<div class="sc"><div class="kicker">${esc(cat.title)}</div><div class="winner-label" style="font-size:80px">EMPATE</div>
-    <div class="sc-grid" style="${gridStyle(winners.length, 560)}">${winners.map(w => gcard(himg(w)[0], candLabel(cat, w, true), '', 'win', cardFit(himg(w)[1]))).join('') || '<div class="cat-sub">Nadie votó. Nadie gana. Así es la vida.</div>'}</div>${oracle.replace('oracle-line', 'oracle-line" style="justify-content:center')}</div>`;
+    <div class="sc-grid" style="${gridStyle(winners.length, 560)}">${winners.map(w => gcard(himg(w)[0], candLabel(cat, w, true), '', 'win', cardFit(himg(w)[1]))).join('') || '<div class="cat-sub">Nadie votó. Nadie gana. Así es la vida.</div>'}</div>${prize}${oracle.replace('oracle-line', 'oracle-line" style="justify-content:center')}</div>`;
 }
 function guessRevealHTML(cat, st) {
   const ds = drawingsList(S.drawings); const d = ds[st.idx]; if (!d) return '<div class="sc"></div>';
@@ -2477,7 +2488,9 @@ const PlayerView = {
     if (cat && p === 'auctionReveal') extra.innerHTML = '<div data-bind="aucme"></div>';
     if (cat && p === 'reveal' && isFinalReveal(st)) {
       const v = S.votes && S.votes[cat.id] && S.votes[cat.id][DB.uid]; const res = S.results[cat.id];
-      if (v && v.predict && res) extra.innerHTML = `<div class="status-ok" style="${(res.winners || []).includes(v.predict) ? '' : 'border-color:var(--comb);background:#ff5a3622;color:#ffd0c4'}">${(res.winners || []).includes(v.predict) ? `Le atinaste en la quiniela. Ganaste ${coinHTML(oracleCoins(), 's')} y +1 para el Oráculo.` : 'No le atinaste en la quiniela esta vez.'}</div>`;
+      const won = catWinnerUids(cat, res).includes(DB.uid) && winCoins() ? `<div class="status-ok">¡Ganaste la categoría! Te llevas ${coinHTML(winCoins(), 's')}.</div>` : '';
+      if (won) extra.innerHTML = won;
+      if (v && v.predict && res) extra.innerHTML = won + `<div class="status-ok" style="${(res.winners || []).includes(v.predict) ? '' : 'border-color:var(--comb);background:#ff5a3622;color:#ffd0c4'}">${(res.winners || []).includes(v.predict) ? `Le atinaste en la quiniela. Ganaste ${coinHTML(oracleCoins(), 's')} y +1 para el Oráculo.` : 'No le atinaste en la quiniela esta vez.'}</div>`;
     }
     if (p === 'oracle' || p === 'end') {
       const o = oracleScores()[DB.uid] || 0, d = detectiveScores()[DB.uid] || 0;
@@ -3446,6 +3459,7 @@ function buildCatEditor() {
           ${cat.type === 'auction' ? `<div class="img-lbl" style="margin-top:6px">Efecto al ganarlo</div><select data-n="effect">${Object.entries(EFFECTS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>` : ''}
           ${two && cat.fontMode ? `<div class="img-lbl" style="margin-top:6px">Letra instalada en la compu</div><div class="row" style="gap:6px"><input type="text" data-n="font" class="grow" placeholder="Ej: Comic Sans MS" list="fontList"><button class="mini-btn" data-m="fontimg">Dibujar con su letra</button></div>
             <span class="font-ok" style="font-size:12px"></span>` : ''}
+          ${two ? `<div class="img-lbl" style="margin-top:6px">Es uno de los jugadores (si gana, cobra el premio de la votación)</div><select data-n="u"><option value="">No es jugador</option>${Object.keys(S.players || {}).sort((a, b) => realName(a).localeCompare(realName(b))).map(u => `<option value="${u}">${esc(realName(u))}</option>`).join('')}</select>` : ''}
           ${two ? `<div class="img-lbl" style="margin-top:6px">Vista de todos juntos (opcional)</div><input type="text" data-n="nameV" placeholder="Nombre corto. Vacío = el mismo nombre"><input type="text" data-n="commentV" placeholder="Comentario corto, ej: (Super Mario Movie 1993)">` : ''}</div>
         <div class="col"><button class="mini-btn" data-m="noimg">${two ? 'Sin horizontal' : 'Sin imagen'}</button>${two ? '<button class="mini-btn" data-m="noimgv">Sin vertical</button>' : ''}<button class="mini-btn" data-m="del">Quitar</button></div>`;
       const drop = imgDrop(n.img, v => DB.update(`cats/${cat.id}/nominees/${n.id}`, { img: v }), 'Horizontal 16:9', { max: 1280, q: 0.8 });
@@ -3461,7 +3475,7 @@ function buildCatEditor() {
       const checkYt = v => { if (!ytok) return; const y = ytParse(v); ytok.textContent = !v ? '' : y ? `Video listo${y.start ? `, empieza en el segundo ${y.start}` : ''}` : 'Ese link no parece de YouTube'; ytok.style.color = y ? 'var(--ok)' : 'var(--comb)'; };
       if (ytin) { checkYt(n.video); ytin.addEventListener('input', () => checkYt(ytin.value)); }
       $$('[data-n]', row).forEach(inp => {
-        inp.value = n[inp.dataset.n] || (inp.tagName === 'SELECT' ? 'custom' : '');
+        inp.value = n[inp.dataset.n] || (inp.tagName === 'SELECT' && inp.dataset.n === 'effect' ? 'custom' : '');
         if (inp.tagName === 'SELECT') inp.addEventListener('change', () => DB.update(`cats/${cat.id}/nominees/${n.id}`, { [inp.dataset.n]: inp.value }));
         const save = debounce(() => DB.update(`cats/${cat.id}/nominees/${n.id}`, { [inp.dataset.n]: inp.value }), 350);
         inp.addEventListener('input', save);
@@ -3998,6 +4012,7 @@ function buildSettings(el) {
     <div class="row" style="gap:10px"><label class="field grow"><span>Nombre de las monedas</span><input type="text" data-c="coinName" placeholder="Pollo Monedas"></label>
       <label class="field" style="max-width:170px"><span>Letra en la moneda</span><input type="text" data-c="coinSymbol" maxlength="2" placeholder="P"></label>
       <label class="field" style="max-width:200px"><span>Premio por atinarle a la quiniela</span><input type="number" min="0" max="500" data-c="oracleCoins" placeholder="20"></label></div>
+    <p class="muted" style="font-size:12.5px;margin-top:-6px">Ganar una votación paga el doble de ese premio: en las de dibujo lo cobra quien dibujó, y en las clásicas el jugador que marques en el nominado.</p>
     <label class="field"><span>PIN del host</span><input type="text" data-c="pin"></label>
     <label class="row" style="margin-top:12px"><input type="checkbox" id="allowDoodle" ${c.allowDoodle === false ? '' : 'checked'}> Permitir garabatos sobre la pantalla compartida</label>
     <div class="now-label" style="margin-top:20px">Cámara del presentador</div>
