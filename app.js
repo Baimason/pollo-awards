@@ -41,7 +41,7 @@ function avatarHTML(uid, size = 48, extraClass = '') {
   const hp = Math.round(size * 0.62);
   // vandalism is a transparent layer that fades out on its own (a CSS animation with a negative delay picks up where it is)
   const vl = van.map(v => v.until ? `<img class="vandal keep" src="${v.img}" style="width:${size}px;height:${size}px" alt="">` : `<img class="vandal" src="${v.img}" style="width:${size}px;height:${size}px;animation-duration:${VANDAL_MS / 1000}s;animation-delay:-${((DB.now() - v.t) / 1000).toFixed(1)}s" alt="">`).join('');
-  return `<span class="avw${flip ? ' flipped' : ''}">${base}${vl}${ef.rubber ? `<img class="rubber" src="${rubberChickenURL()}" style="width:${hp}px" alt="">` : ''}${hats.slice(0, size >= 80 ? 30 : size >= 44 ? 10 : 5).map((h, i) => hatHTML(h, hp, i)).join('')}</span>`;
+  return `<span class="avw${flip ? ' flipped' : ''}">${base}${vl}${ef.rubber ? `<img class="rubber" src="${rubberChickenURL()}" style="width:${hp}px" alt="">` : ''}${hats.slice(0, size >= 80 ? 30 : 20).map((h, i) => hatHTML(h, hp, i)).join('')}</span>`;
 }
 const VANDAL_MS = 12 * 60 * 1000;
 function vandalsOf(uid) {
@@ -1373,7 +1373,7 @@ function drawPoolTable(ctx, W, H, balls, R, o = {}) {
     const ring = o.me === b.u ? '#ffffff' : (o.ready && o.ready[b.u]) ? '#2ec27e' : uidColor(b.u);
     ctx.lineWidth = (o.me === b.u ? 4 : 3) * k; ctx.strokeStyle = ring; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
     if (S.effects && S.effects[b.u] && S.effects[b.u].rubber) { const rc = rubberChickenImg(); if (rc.complete) ctx.drawImage(rc, x - r * 0.9, y + r * 0.35, r * 1.8, r * 1.8); }
-    hatsOf(b.u).slice(0, 12).forEach((hat, hi_) => {
+    hatsOf(b.u).slice(0, 20).forEach((hat, hi_) => {
       const hn = normHat(hat), up = hi_ * r * 0.62, rot = hi_ % 2 ? 0.15 : -0.2;
       if (hn.startsWith('svg:')) { const hi = hatImg(hn); if (hi.complete) { ctx.save(); ctx.translate(x, y - r * 1.05 - up); ctx.rotate(rot); const hw = r * (hn === 'svg:party' ? 0.85 : 1.5), hh = hw * hi.naturalHeight / (hi.naturalWidth || 1); ctx.drawImage(hi, -hw / 2, -hh / 2, hw, hh); ctx.restore(); } }
       else { ctx.save(); ctx.translate(x, y - r * 0.95 - up); ctx.rotate(rot); ctx.font = `${Math.round(r * 1.25)}px 'Noto Color Emoji','Apple Color Emoji','Segoe UI Emoji',sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(hat, 0, 0); ctx.restore(); }
