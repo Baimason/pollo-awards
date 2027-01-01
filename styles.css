@@ -737,3 +737,6 @@ input[type=datetime-local] { color-scheme: dark; }
 .cr-tag { font-size: 11px; background: var(--comb); color: var(--oncomb); border-radius: 6px; padding: 1px 6px; font-weight: 800; }
 .rc-pres { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
 .rc-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+.tanda-pick { display: flex; flex-direction: column; gap: 4px; max-height: 50vh; overflow: auto; }
+.tanda-it { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; font-size: 14px; }
+.tanda-it input { width: 18px; height: 18px; }

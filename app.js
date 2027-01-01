@@ -706,6 +706,35 @@ async function dropTanda(cat) {
   pick.forEach(k => { const add = tandaStock(k); o[`items/${k}/stock`] = shopStock(k) + add; o[`items/${k}/last`] = add; });
   await DB.update('shop', o);
 }
+// a tanda whenever the host wants, from the Show tab: same restock math as the slides, with the items the host ticks
+async function manualTanda(pick) {
+  if (!pick.length) return toast('Elige al menos un objeto');
+  // items from earlier tandas that still have stock stay on sale next to the new ones
+  const keep = ((S.shop && S.shop.list) || []).filter(k => !pick.includes(k) && shopStock(k) > 0);
+  const o = { cat: 'manual-' + newId(), t: DB.now(), tanda: ((S.shop && S.shop.tanda) || 0) + 1, list: [...pick, ...keep] };
+  pick.forEach(k => { const add = tandaStock(k); o[`items/${k}/stock`] = shopStock(k) + add; o[`items/${k}/last`] = add; });
+  await DB.update('shop', o);
+  await announce(`Llegó la tanda ${o.tanda} a la tienda`);
+  toast(`Tanda ${o.tanda} soltada`);
+}
+function manualTandaModal() {
+  const hasGifts = typeof giftList === 'function' && giftList().length > 0;
+  const keys = SHOP_SALE.filter(k => !GIFT_ITEMS.includes(k) || hasGifts);
+  let saved = null; try { saved = JSON.parse(localStorage.getItem('pollo_tanda_pick') || 'null'); } catch {}
+  const on = k => saved ? saved.includes(k) : true;
+  const bg = document.createElement('div'); bg.className = 'modal-bg';
+  bg.innerHTML = `<div class="modal" style="max-width:560px"><div class="display" style="color:var(--gold);font-size:22px">Nueva tanda en la tienda</div>
+    <p class="muted" style="font-size:13.5px">Se suma stock a lo que marques, igual que en las diapositivas de tienda: la cantidad y el precio se calculan solos según cuánta gente hay y cuánto ya está en juego.</p>
+    <div class="tanda-pick">${keys.map(k => `<label class="tanda-it"><input type="checkbox" value="${k}" ${on(k) ? 'checked' : ''}><span class="grow">${esc(SHOP[k].name)}</span><span class="muted">+${tandaStock(k)} unid.</span>${k === 'kaiju' ? '<span class="muted">pozo</span>' : coinHTML(shopPrice(k), 's')}<span class="muted" style="min-width:64px;text-align:right">quedan ${shopStock(k)}</span></label>`).join('')}</div>
+    <div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap"><button class="mini-btn" id="tdAll">Marcar todo</button><button class="mini-btn" id="tdNone">Desmarcar todo</button><span class="grow"></span><button class="btn small" id="tdX">Cancelar</button><button class="btn small gold" id="tdGo">Soltar tanda</button></div></div>`;
+  document.body.appendChild(bg);
+  const boxes = () => [...bg.querySelectorAll('.tanda-pick input')];
+  bg.onclick = e => { if (e.target === bg) bg.remove(); };
+  $('#tdX', bg).onclick = () => bg.remove();
+  $('#tdAll', bg).onclick = () => boxes().forEach(b => b.checked = true);
+  $('#tdNone', bg).onclick = () => boxes().forEach(b => b.checked = false);
+  $('#tdGo', bg).onclick = async () => { const pick = boxes().filter(b => b.checked).map(b => b.value); try { localStorage.setItem('pollo_tanda_pick', JSON.stringify(pick)); } catch {} if (!pick.length) return toast('Elige al menos un objeto'); bg.remove(); await manualTanda(pick); };
+}
 // returns null when there is no shield, otherwise { left } (null left = the old unlimited auction shield)
 async function tryShield(target) {
   const ef = (S.effects && S.effects[target]) || {};
@@ -3220,11 +3249,13 @@ const HostView = {
       + (st.cat && st.phase === 'poolShot' ? '<button class="btn small gold" data-q="rp-slow">Repetir en cámara lenta</button><button class="btn small" data-q="rp-norm">Repetir a velocidad normal</button>' : '')
       + (currentVideo() ? '<button class="btn small" data-q="v-play">Reproducir</button><button class="btn small" data-q="v-pause">Pausar</button><button class="btn small" data-q="v-restart">Desde el inicio</button>' : '')
       + `<button class="btn small" data-q="doodle">${S.config.allowDoodle === false ? 'Permitir garabatos' : 'Bloquear garabatos'}</button><button class="btn small" data-q="clearink">Borrar garabatos</button>`
+      + `<button class="btn small" data-q="tanda">Nueva tanda en la tienda</button>`
       + `<button class="btn small ${S.overlay && S.overlay.on ? 'gold' : ''}" data-q="rank">${S.overlay && S.overlay.on ? 'Quitar ranking' : 'Ranking en pantalla'}</button>`
       + `<button class="btn small ${S.config.cam && S.config.cam.on ? 'gold' : ''}" data-q="cam">${S.config.cam && S.config.cam.on ? 'Apagar mi cámara' : 'Prender mi cámara'}</button>`;
     q.onchange = e => { if (e.target.id === 'rcDur') MG.raceDur(+e.target.value); };
     q.onclick = async e => {
       const b = e.target.closest('button'); if (!b) return; const s = S.stage || {};
+      if (b.dataset.q === 'tanda') return manualTandaModal();
       if (b.dataset.q === 'rc-go') return MG.raceGo();
       if (b.dataset.q === 'rc-next') return MG.nextRace();
       if (b.dataset.q === 'rc-pres') return MG.racePresent();
